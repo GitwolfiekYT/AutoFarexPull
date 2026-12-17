@@ -567,25 +567,28 @@ public final class AutoFarexPull implements ClientModInitializer {
 
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
+        boolean armorBroke = false;
         for (int slot = 0; slot < 4; slot++) {
             ItemStack current = player.getInventory().getArmorStack(slot);
             boolean present = !current.isEmpty();
             if (armorBreakRescueEnabled && previousArmorPresent[slot] && !present
                     && previousArmorMaxDamage[slot] > 0
                     && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1) {
-                if (localStasis == null) {
-                    feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
-                } else if (HOST_RUNNING.get()) {
-                    RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
-                    feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
-                } else if (clientConnection != null) {
-                    sendClient("ESCAPE");
-                    feedback("Обнаружена поломка брони — отправлен экстренный запрос спасения.", "gold");
-                }
+                armorBroke = true;
             }
             previousArmorPresent[slot] = present;
             previousArmorDamage[slot] = present ? current.getDamage() : 0;
             previousArmorMaxDamage[slot] = present ? current.getMaxDamage() : 0;
+        }
+        if (!armorBroke) return;
+        if (localStasis == null) {
+            feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
+        } else if (HOST_RUNNING.get()) {
+            RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+            feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
+        } else if (clientConnection != null) {
+            sendClient("ESCAPE");
+            feedback("Обнаружена поломка брони — отправлен экстренный запрос спасения.", "gold");
         }
     }
 
