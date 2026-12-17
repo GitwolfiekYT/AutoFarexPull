@@ -249,7 +249,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
                             feedback("Режим: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
-                            feedback("Твой люк: " + (localStasis == null ? "не задан" : localStasis.toShortString()), "aqua");
+                            feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()), "aqua");
                             feedback("Клиентов: " + PEERS.size(), "gray");
                             feedback("Relay: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl) + (hostRelayRoom == null ? "" : " | комната " + hostRelayRoom), "aqua"); return 1;
                         }))
