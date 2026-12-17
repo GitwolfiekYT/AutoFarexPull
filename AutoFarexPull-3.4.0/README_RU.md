@@ -1,47 +1,28 @@
-# AutoFarexPull — Persistent Relay groundwork
+# AutoFarexPull 3.5.0 — Persistent Sessions
 
-Клиентский Fabric-мод для Minecraft 1.21.11 / Java 21. Один клиент может быть Host или Client. Поддерживаются LAN TCP + UDP Discovery и Relay по WSS.
+Клиентский Fabric-мод для Minecraft 1.21.11 / Java 21. Один клиент может работать как Host или Client. Поддерживаются LAN TCP + UDP Discovery и Relay по WSS.
 
-## Уже реализовано в клиенте 3.4.0
+## Возможности 3.5.0
 
-- По умолчанию используется публичный Relay `https://autofarexpull.onrender.com`.
-- Адрес Relay сохраняется локально в `config/autofarexpull-relay.txt`; команда изменения: `/afp relay set https://ваш-сервер`.
-- Код комнаты и owner token сохраняются отдельно для каждого URL Relay в `config/autofarexpull-relay-sessions.properties`.
-- Relay сохраняет комнату при временном отключении Host и показывает состояние online/waiting.
-- При возвращении Host Relay повторно отправляет ему JOIN для клиентов, которые всё ещё подключены к этому процессу Relay.
+- Публичный Relay по умолчанию: `https://autofarexpull.onrender.com`.
+- Адрес Relay меняется в настройках Minecraft: **Настройки → Специальные возможности → AutoFarexPull — Relay и сессии**. Команда `/afp relay set <https://server>` также остаётся доступной.
+- Адрес Relay, автоспасение, SpyMode, точка stasis, настройки автовосстановления и последняя роль сохраняются локально.
+- Код комнаты и owner token сохраняются отдельно для каждого Relay URL. Один Host на одном Relay получает постоянный код комнаты.
+- Relay хранит реестр комнат в Supabase. При перезапуске Node.js процесса комната загружается снова и остаётся в состоянии waiting, пока Host не вернётся.
+- Клиенты Relay и LAN автоматически переподключаются после потери соединения. Клиентские сессии сохраняются локально и восстанавливаются после повторного входа в Minecraft.
+- Relay удерживает подключённых клиентов в комнате во время offline Host и временно буферизует их зашифрованные handshake-пакеты. Когда Host возвращается, он получает JOIN и очередь пакетов.
+- Host-профиль привязан к адресу Minecraft-сервера, dimension ID и координатам. Автозапуск допускается только при совпадении всех этих параметров и отклонении не более 2 блоков по каждой оси. После входа мод проверяет позицию до 30 секунд, чтобы сервер успел перевести игрока из хаба в нужный мир.
+- Игровой AFP-протокол шифруется AES-GCM на уровне Host↔Client. Логин и пароль не передаются Relay в открытом виде; Relay видит технические метаданные комнаты и маршрутизирует непрозрачные пакеты.
 
-## Изменения в ветке persistent-sessions-3.5.0
+## Локальные данные и безопасность
 
-- Добавлено хранение реестра комнат в Supabase через серверный REST API. Сохраняются только код комнаты, display name и SHA-256 hash owner token.
-- Supabase Secret key используется только на стороне Node.js Relay через переменные окружения Render. Ключ не должен попадать в Minecraft, GitHub или переписку.
-- Добавлена SQL-миграция: `render-relay/supabase/migrations/001_create_afp_rooms.sql`.
-- Если Supabase env vars не заданы, Relay использует локальный JSON fallback. На Render без Persistent Disk этот fallback не гарантирует сохранность после перезапуска.
+Файл `config/autofarexpull-session.properties` хранит настройки и сохранённые AFP логины/пароли на компьютере пользователя. Он нужен для автоматического восстановления Host/Client после перезапуска Minecraft.
 
-### Настройка Supabase
+**Не публикуйте и не отправляйте этот файл.** Пароли хранятся в нём локально в формате Properties (не зашифрованы на диске). На системах с POSIX permissions мод ограничивает права файла владельцем; на Windows действует ACL папки профиля Minecraft. Для максимальной безопасности используйте отдельный пароль AFP, не совпадающий с паролем Microsoft/Minecraft.
 
-1. Открой Supabase SQL Editor своего проекта.
-2. Выполни содержимое файла `render-relay/supabase/migrations/001_create_afp_rooms.sql`.
-3. В Render открой Environment для Relay-сервиса и задай:
-   - `SUPABASE_URL` = URL проекта вида `https://<project-ref>.supabase.co`
-   - `SUPABASE_SECRET_KEY` = Secret key проекта (не Publishable key).
-4. Для этого репозитория Root Directory Render: `AutoFarexPull-3.4.0/render-relay`.
-5. Build Command: `npm install`; Start Command: `npm start`.
-6. После настройки проверь `/health`: JSON должен показывать `"persistence":"supabase"`.
+Файл `config/autofarexpull-relay-sessions.properties` содержит коды комнат и owner tokens. Не удаляйте его, если хотите сохранить постоянную комнату.
 
-Не присылай Secret key в чат и не добавляй его в GitHub. Он должен находиться только в Render Environment.
-
-## Что ещё НЕ реализовано
-
-Эта ветка пока не является завершённым обновлением AFP. В частности, ещё отсутствуют:
-
-- автоподключение клиента после перезапуска Minecraft или перезапуска Node.js Relay;
-- автоматический запуск Host после возвращения в тот же Minecraft-сервер/измерение/область координат;
-- сохранение Host login/password для auto-host в безопасном локальном хранилище;
-- экран управления Relay и сессией в «Специальных возможностях».
-
-Важно: сохранение записи комнаты в Supabase переживает рестарт Relay, но WebSocket-соединения не переживают рестарт процесса. Для полного восстановления клиентов нужен клиентский reconnect loop и корректная повторная аутентификация с Host. Эти части будут добавлены отдельно; текущий код их не имитирует.
-
-## Команды текущего клиента
+## Команды
 
 ```text
 /afp host <login> <password>
@@ -57,15 +38,53 @@
 /afp stop
 /afp enable
 /afp disable
+/afp info
 ```
 
-## Сборка
+`/afp disconnect` и `/afp stop` отключают автоматическое восстановление соответствующей последней сессии. Чтобы снова сохранить Host-сессию, запустите `/afp host`; для Client — выполните команду подключения.
 
-Требуется Java 21:
+## Развёртывание Relay на Render + Supabase
+
+В репозитории Node.js проект находится в `AutoFarexPull-3.4.0/render-relay`.
+
+**Render settings:**
+
+- Root Directory: `AutoFarexPull-3.4.0/render-relay`
+- Build Command: `npm install`
+- Start Command: `npm start`
+
+Environment Variables:
+
+- `SUPABASE_URL` = URL проекта Supabase, например `https://your-project.supabase.co`
+- `SUPABASE_SECRET_KEY` = Secret key проекта вида `sb_secret_...`
+
+Secret key используется только на стороне Relay и отправляется в Supabase в заголовке `apikey`. Не добавляйте его в GitHub, Minecraft-клиент или этот README. Publishable key для Relay не нужен.
+
+**Обязательная настройка базы:**
+
+1. Откройте Supabase → SQL Editor.
+2. Выполните SQL из `render-relay/supabase/migrations/001_create_afp_rooms.sql`.
+3. Убедитесь, что таблица `public.afp_rooms` создана.
+4. После этого выполните redeploy Relay на Render.
+5. Откройте `https://ваш-render-домен/health`. В JSON должно быть `"persistence":"supabase"`.
+
+Supabase хранит только код комнаты, display name и SHA-256 hash owner token. Игровые логины и пароли в Supabase не записываются.
+
+Если переменные Supabase отсутствуют, Relay использует локальный JSON fallback. На Render без Persistent Disk такой fallback не гарантирует сохранность данных после перезапуска. Для постоянных комнат используйте Supabase.
+
+## Сборка мода
+
+Требуется Java 21.
+
+Из корня скачанной папки проекта:
 
 ```bat
 gradle wrapper --gradle-version 9.2.1
 .\\gradlew.bat build
 ```
 
-JAR появится в `build/libs/`.
+JAR появится в `build/libs/`, файл с версией 3.5.0 можно положить в папку `mods` клиента Minecraft.
+
+## Совместимость
+
+Для работы нового шифрованного протокола и автоматического восстановления **Host и все подключающиеся Client должны использовать AFP 3.5.0**. Старые версии AFP 3.4.x используют незашифрованный wire-протокол и не смогут пройти новую Relay/LAN-аутентификацию.
