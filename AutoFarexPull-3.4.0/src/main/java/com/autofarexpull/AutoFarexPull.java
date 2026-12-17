@@ -1113,7 +1113,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(armorBreakLabel());
                 Arrays.fill(previousArmorPresent, false);
                 savePersistentSettings();
-            }).dimensions(center - 145, 294, 290, 20).build());
+            }).dimensions(center - 145, 290, 290, 20).build());
         }
 
         private void addHpSetting(int center, int y, boolean withTotem) {
@@ -1188,7 +1188,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 285, 0x888888);
+                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0x888888);
             } else {
                 context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xAAAAAA);
             }
