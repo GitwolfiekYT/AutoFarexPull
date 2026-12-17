@@ -120,6 +120,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String savedClientMode = "RELAY", savedClientAddress;
     private static volatile long reconnectGeneration;
     private static long sessionRestoreStartedAt;
+    private static long hostWorldMissingSince;
     private static final String EOF = "\u0000AFP_EOF";
 
     @Override public void onInitializeClient() {
@@ -224,7 +225,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Соединение закрыто. Автовосстановление Client отключено.", "yellow"); return 1;
                         }))
                         .then(ClientCommandManager.literal("stop").executes(ctx -> {
-                            savedRole = ""; stopHost(); savePersistentSettings();
+                            savedRole = ""; spyMode = false; stopHost(); savePersistentSettings();
                             feedback("Host остановлен. Автозапуск Host отключён.", "yellow"); return 1;
                         }))
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
@@ -436,7 +437,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (connection != null) connection.close();
     }
     private static void stopHost() {
-        HOST_RUNNING.set(false); spyMode = false;
+        HOST_RUNNING.set(false);
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
         ServerSocket server = hostServer; if (server != null) try { server.close(); } catch (IOException ignored) { }
         DatagramSocket ds = discoverySocket; if (ds != null) ds.close();
@@ -445,6 +446,15 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tick(MinecraftClient mc) {
         maybeRestoreSession(mc);
+        if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
+            if (hostWorldMissingSince == 0L) hostWorldMissingSince = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - hostWorldMissingSince > 3000L) {
+                stopHost();
+                feedback("Мир закрыт. Host временно остановлен, но постоянная сессия сохранена для следующего входа.", "yellow");
+            }
+        } else {
+            hostWorldMissingSince = 0L;
+        }
         while (pullKey.wasPressed()) {
             if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE");
         }
