@@ -19,6 +19,7 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
@@ -109,6 +110,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float returnSavedPitch;
     private static volatile DatagramSocket discoverySocket;
     private static volatile boolean autoEnabled;
+    private static volatile int autoRescueNoTotemHp = 12;
+    private static volatile int autoRescueWithTotemHp = 9;
+    private static volatile boolean armorBreakRescueEnabled;
+    private static final boolean[] previousArmorPresent = new boolean[4];
+    private static final int[] previousArmorDamage = new int[4];
+    private static final int[] previousArmorMaxDamage = new int[4];
     private static long lastAutoPull;
     private static long lastMissingStasisNotice;
     private static KeyBinding pullKey;
@@ -151,6 +158,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                                             feedback("Host запускается на порту " + PORT + ". Пароль комнаты установлен.", "gold");
                                             return 1;
                                         })))
+                        .then(ClientCommandManager.literal("settings").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new RelaySettingsScreen(mc.currentScreen)));
+                            return 1;
+                        }))
                         .then(ClientCommandManager.literal("spymode").executes(ctx -> {
                             spyMode = !spyMode;
                             savePersistentSettings();
@@ -262,6 +274,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Relay по умолчанию: https://autofarexpull.onrender.com; смена: /afp relay set <https://server>", "aqua");
                             feedback("/afp relay connect <room> <пароль> — подключиться через Relay", "aqua");
                             feedback("/afp relay status — адрес сервера и текущая комната", "aqua");
+                            feedback("/afp settings — открыть настройки AutoFarexPull", "aqua");
                             feedback("/afp spymode — включить/выключить SpyMode (Shift)", "light_purple");
                             feedback("/afp stasisat — сохранить люк, кнопку или рычаг; /afp discover — поиск в LAN и Relay", "green");
                             feedback("/afp pull — тест спасения; /afp clients; /afp disconnect", "light_purple");
@@ -524,15 +537,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         tickReturnToAnchor(mc);
         ClientPlayerEntity player = mc.player;
+        if (player == null) Arrays.fill(previousArmorPresent, false);
+        else if (player.isAlive() && !player.isCreative() && !player.isSpectator()) checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
             int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
-            // If a Totem is already in either hand, preserve the existing behaviour: do not pull.
-            // Otherwise use the requested thresholds: inventory Totem <= 9 HP; no Totem <= 12 HP.
+            // A Totem in either hand suppresses automatic rescue. Otherwise use the configurable thresholds.
             boolean hasInventoryTotem = total > 0;
             boolean danger = !handTotem && (hasInventoryTotem
-                    ? player.getHealth() <= 9.0f
-                    : player.getHealth() <= 12.0f);
+                    ? player.getHealth() <= autoRescueWithTotemHp
+                    : player.getHealth() <= autoRescueNoTotemHp);
             long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
                 lastAutoPull = now;
                 if (localStasis == null) {
@@ -548,6 +562,30 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (HOST_RUNNING.get() && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) aimAndInteract(mc, request);
+        }
+    }
+
+
+    private static void checkArmorBreakRescue(ClientPlayerEntity player) {
+        for (int slot = 0; slot < 4; slot++) {
+            ItemStack current = player.getInventory().getArmorStack(slot);
+            boolean present = !current.isEmpty();
+            if (armorBreakRescueEnabled && previousArmorPresent[slot] && !present
+                    && previousArmorMaxDamage[slot] > 0
+                    && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1) {
+                if (localStasis == null) {
+                    feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
+                } else if (HOST_RUNNING.get()) {
+                    RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                    feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
+                } else if (clientConnection != null) {
+                    sendClient("ESCAPE");
+                    feedback("Обнаружена поломка брони — отправлен экстренный запрос спасения.", "gold");
+                }
+            }
+            previousArmorPresent[slot] = present;
+            previousArmorDamage[slot] = present ? current.getDamage() : 0;
+            previousArmorMaxDamage[slot] = present ? current.getMaxDamage() : 0;
         }
     }
 
@@ -715,7 +753,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RelayHostTransport transport = new RelayHostTransport();
                 try {
                     String room = ensureRelayIdentity();
-                    transport.connect(relayWebSocketUri("host", room, "Host", relayOwnerToken));
+                    transport.connect(relayWebSocketUri("host", room, currentPlayerName(), relayOwnerToken));
                     if (!HOST_RUNNING.get()) { transport.close(); return; }
                     relayHostTransport = transport; hostRelayRoom = room;
                     feedback("[Relay] Host опубликован! Сервер: " + relayBaseUrl + " | Комната: " + room, "green");
@@ -850,6 +888,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
             autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
             autoEnabled = Boolean.parseBoolean(p.getProperty("autoRescue", "false"));
+            autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
+            autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
+            armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
             spyMode = Boolean.parseBoolean(p.getProperty("spyMode", "false"));
             if (Boolean.parseBoolean(p.getProperty("stasis.set", "false"))) {
                 localStasis = new BlockPos(Integer.parseInt(p.getProperty("stasis.x", "0")),
@@ -884,6 +925,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
             p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
             p.setProperty("autoRescue", Boolean.toString(autoEnabled));
+            p.setProperty("autoRescue.noTotemHp", Integer.toString(autoRescueNoTotemHp));
+            p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
+            p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
             p.setProperty("spyMode", Boolean.toString(spyMode));
             p.setProperty("stasis.set", Boolean.toString(localStasis != null));
             if (localStasis != null) {
@@ -912,6 +956,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Не удалось сохранить настройки AFP: " + e.getMessage(), "red");
         }
     }
+
+    private static int clampHp(int hp) { return Math.max(1, Math.min(20, hp)); }
 
     private static void put(Properties p, String key, String value) {
         if (value != null) p.setProperty(key, value);
@@ -989,20 +1035,37 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static final class RelaySettingsScreen extends Screen {
         private final Screen parent;
+        private final String tab;
         private TextFieldWidget relayField;
-        private ButtonWidget autoHostButton;
-        private ButtonWidget autoClientButton;
-        private ButtonWidget autoRescueButton;
-        private ButtonWidget spyModeButton;
 
-        RelaySettingsScreen(Screen parent) {
-            super(Text.literal("AutoFarexPull — настройки"));
+        RelaySettingsScreen(Screen parent) { this(parent, "general"); }
+        RelaySettingsScreen(Screen parent, String tab) {
+            super(Text.literal("AutoFarexPull — Настройки"));
             this.parent = parent;
+            this.tab = tab;
         }
 
         @Override protected void init() {
             int center = width / 2;
-            relayField = new TextFieldWidget(textRenderer, center - 145, 62, 290, 20, Text.literal("Relay URL"));
+            addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> openTab("general"))
+                    .dimensions(center - 150, 34, 96, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Клиент"), b -> openTab("client"))
+                    .dimensions(center - 48, 34, 96, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Хост"), b -> openTab("host"))
+                    .dimensions(center + 54, 34, 96, 22).build());
+
+            if ("general".equals(tab)) initGeneral(center);
+            else if ("client".equals(tab)) initClient(center);
+            else initHost(center);
+
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
+                    .dimensions(center - 100, height - 28, 200, 20).build());
+        }
+
+        private void openTab(String next) { client.setScreen(new RelaySettingsScreen(parent, next)); }
+
+        private void initGeneral(int center) {
+            relayField = new TextFieldWidget(textRenderer, center - 145, 94, 290, 20, Text.literal("Relay URL"));
             relayField.setMaxLength(200);
             relayField.setText(relayBaseUrl);
             addDrawableChild(relayField);
@@ -1014,8 +1077,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (HOST_RUNNING.get() && active != null) active.close();
                     feedback("[Relay] Адрес сохранён: " + relayBaseUrl, "green");
                 } catch (Exception e) { feedback("Некорректный URL. Нужен адрес вида https://server", "red"); }
-            }).dimensions(center - 145, 90, 140, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить на Render"), button -> {
+            }).dimensions(center - 145, 124, 140, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
                 relayField.setText(DEFAULT_RELAY);
                 relayBaseUrl = DEFAULT_RELAY;
                 try {
@@ -1023,57 +1086,129 @@ public final class AutoFarexPull implements ClientModInitializer {
                     RelayHostTransport active = relayHostTransport;
                     if (HOST_RUNNING.get() && active != null) active.close();
                 } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
-            }).dimensions(center + 5, 90, 140, 20).build());
-            autoHostButton = addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
-                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
-                if (autoHostEnabled) sessionRestoreChecked = false;
-                savePersistentSettings();
-            }).dimensions(center - 145, 122, 290, 20).build());
-            autoClientButton = addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
+            }).dimensions(center + 5, 124, 140, 20).build());
+        }
+
+        private void initClient(int center) {
+            addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
                 autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
                 if (autoResumeClient) sessionRestoreChecked = false;
                 savePersistentSettings();
-            }).dimensions(center - 145, 148, 290, 20).build());
-            autoRescueButton = addDrawableChild(ButtonWidget.builder(autoRescueLabel(), button -> {
+            }).dimensions(center - 145, 62, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(autoRescueLabel(), button -> {
                 autoEnabled = !autoEnabled; button.setMessage(autoRescueLabel());
                 savePersistentSettings();
-            }).dimensions(center - 145, 174, 290, 20).build());
-            spyModeButton = addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
-                spyMode = !spyMode; button.setMessage(spyModeLabel());
+            }).dimensions(center - 145, 88, 290, 20).build());
+
+            addHpSetting(center, 124, false);
+            addHpSetting(center, 214, true);
+
+            addDrawableChild(ButtonWidget.builder(armorBreakLabel(), button -> {
+                armorBreakRescueEnabled = !armorBreakRescueEnabled;
+                button.setMessage(armorBreakLabel());
+                Arrays.fill(previousArmorPresent, false);
                 savePersistentSettings();
-            }).dimensions(center - 145, 200, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
-                    .dimensions(center - 100, height - 28, 200, 20).build());
+            }).dimensions(center - 145, 294, 290, 20).build());
         }
 
-        private Text autoHostLabel() { return Text.literal("Авто-Host при совпадении мира: " + (autoHostEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private void addHpSetting(int center, int y, boolean withTotem) {
+            int value = withTotem ? autoRescueWithTotemHp : autoRescueNoTotemHp;
+            String label = withTotem
+                    ? "Спасение, если тотем есть в инвентаре"
+                    : "Спасение, если тотема нет в инвентаре";
+            addDrawableChild(ButtonWidget.builder(Text.literal(label), button -> { }).dimensions(center - 145, y - 2, 290, 18).build());
+            TextFieldWidget valueField = new TextFieldWidget(textRenderer, center - 145, y + 17, 54, 20, Text.literal("HP"));
+            valueField.setMaxLength(2);
+            valueField.setText(Integer.toString(value));
+            HpSlider slider = new HpSlider(center - 82, y + 17, 154, 20, value, hp -> {
+                if (withTotem) autoRescueWithTotemHp = hp; else autoRescueNoTotemHp = hp;
+                if (!valueField.getText().equals(Integer.toString(hp))) valueField.setText(Integer.toString(hp));
+                savePersistentSettings();
+            });
+            valueField.setChangedListener(text -> {
+                if (text.matches("\\d{1,2}")) {
+                    int parsed = Integer.parseInt(text);
+                    if (parsed >= 1 && parsed <= 20) {
+                        if (withTotem) autoRescueWithTotemHp = parsed; else autoRescueNoTotemHp = parsed;
+                        slider.setHp(parsed);
+                        savePersistentSettings();
+                    }
+                }
+            });
+            addDrawableChild(valueField);
+            addDrawableChild(slider);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
+                int reset = withTotem ? 9 : 12;
+                if (withTotem) autoRescueWithTotemHp = reset; else autoRescueNoTotemHp = reset;
+                valueField.setText(Integer.toString(reset));
+                slider.setHp(reset);
+                savePersistentSettings();
+            }).dimensions(center + 82, y + 17, 63, 20).build());
+        }
+
         private Text autoClientLabel() { return Text.literal("Автовосстановление Client: " + (autoResumeClient ? "ВКЛ" : "ВЫКЛ")); }
         private Text autoRescueLabel() { return Text.literal("Автоспасение по здоровью: " + (autoEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text armorBreakLabel() { return Text.literal("Спасение при поломке брони: " + (armorBreakRescueEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text autoHostLabel() { return Text.literal("Авто-Host при совпадении мира: " + (autoHostEnabled ? "ВКЛ" : "ВЫКЛ")); }
         private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
+
+        private void initHost(int center) {
+            addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
+                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
+                if (autoHostEnabled) sessionRestoreChecked = false;
+                savePersistentSettings();
+            }).dimensions(center - 145, 76, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
+                spyMode = !spyMode; button.setMessage(spyModeLabel());
+                savePersistentSettings();
+            }).dimensions(center - 145, 104, 290, 20).build());
+        }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 28, 0xFFFFFF);
-            context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер (по умолчанию публичный Render):"), width / 2 - 145, 48, 0xAAAAAA);
-            String visibleRoom = HOST_RUNNING.get()
-                    ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
-                    : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
-            String connectionState = HOST_RUNNING.get()
-                    ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
-                    : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
-            context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom)
-                            + "   |   " + connectionState),
-                    width / 2, 230, 0x55FFFF);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFF);
+            if ("general".equals(tab)) {
+                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xAAAAAA);
+                String visibleRoom = HOST_RUNNING.get()
+                        ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
+                        : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
+                String connectionState = HOST_RUNNING.get()
+                        ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
+                        : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
+                        width / 2, 178, 0x55FFFF);
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
+                        width / 2, 202, 0xAAAAAA);
+            } else if ("client".equals(tab)) {
+                drawHpSummary(context, width / 2 - 145, 113, "Без тотема: ", autoRescueNoTotemHp);
+                drawHpSummary(context, width / 2 - 145, 203, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
+                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 285, 0x888888);
+            } else {
+                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xAAAAAA);
+            }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
-                    width / 2, 244, 0xAAAAAA);
-            context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Настройки и секреты находятся в папке config."),
-                    width / 2, 258, 0xAAAAAA);
-            context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Не отправляй файлы autofarexpull-*.properties другим."),
-                    width / 2, 272, 0xFFAA00);
+                    width / 2, height - 48, 0xAAAAAA);
+        }
+
+        private void drawHpSummary(DrawContext context, int x, int y, String prefix, int hp) {
+            String hearts = (hp % 2 == 0) ? Integer.toString(hp / 2) : (hp / 2) + ".5";
+            context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, y, 0xFFAA55);
+        }
+
+        private static final class HpSlider extends SliderWidget {
+            private final java.util.function.IntConsumer consumer;
+            HpSlider(int x, int y, int width, int height, int hp, java.util.function.IntConsumer consumer) {
+                super(x, y, width, height, Text.literal(hp + " HP"), (clampHp(hp) - 1) / 19.0);
+                this.consumer = consumer;
+                updateMessage();
+            }
+            protected void updateMessage() { setMessage(Text.literal(getHp() + " HP")); }
+            protected void applyValue() { consumer.accept(getHp()); }
+            private int getHp() { return clampHp(1 + (int)Math.round(value * 19.0)); }
+            void setHp(int hp) { setValue((clampHp(hp) - 1) / 19.0); updateMessage(); }
         }
     }
 
