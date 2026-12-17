@@ -7,9 +7,17 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.network.ServerInfo;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.entity.player.PlayerEntity;
@@ -26,7 +34,9 @@ import net.minecraft.world.World;
 import net.minecraft.registry.RegistryKey;
 import org.lwjgl.glfw.GLFW;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -51,6 +61,7 @@ import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -97,11 +108,28 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastAutoPull;
     private static KeyBinding pullKey;
     private static RestoreView restoreView;
+    private static final String DEFAULT_RELAY = "https://autofarexpull.onrender.com";
+    private static volatile boolean autoHostEnabled = true;
+    private static volatile boolean autoResumeClient = true;
+    private static volatile boolean sessionRestoreChecked;
+    private static volatile String savedRole = "";
+    private static volatile String savedHostLogin, savedHostPassword;
+    private static volatile String savedHostServer, savedHostDimension;
+    private static volatile double savedHostX, savedHostY, savedHostZ;
+    private static volatile String savedClientRoom, savedClientLogin, savedClientPassword, savedClientRelay;
     private static final String EOF = "\u0000AFP_EOF";
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
         loadRelaySession();
+        loadPersistentSettings();
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            if (screen instanceof AccessibilityOptionsScreen) {
+                Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Relay и сессии"),
+                        button -> client.setScreen(new RelaySettingsScreen(screen)))
+                        .dimensions(width / 2 - 100, height - 60, 200, 20).build());
+            }
+        });
         KeyBinding.Category category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("autofarexpull", "controls"));
         pullKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.pull", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_PAGE_UP, category));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
@@ -163,6 +191,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                                 relayBaseUrl = normalizeRelayBase(url);
                                                 loadRelaySession();
                                                 saveRelayConfig();
+                                                savePersistentSettings();
                                                 feedback("[Relay] Сервер сохранён: " + relayBaseUrl, "green");
                                             } catch (Exception e) { feedback("[Relay] Неверный адрес. Используй https://адрес-сервера", "red"); }
                                             return 1;
@@ -183,8 +212,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Подключено клиентов: " + PEERS.size(), "aqua");
                             PEERS.keySet().forEach(n -> feedback(" • " + n, "gray")); return 1;
                         }))
-                        .then(ClientCommandManager.literal("disconnect").executes(ctx -> { disconnect(); feedback("Соединение закрыто.", "yellow"); return 1; }))
-                        .then(ClientCommandManager.literal("stop").executes(ctx -> { stopHost(); feedback("Host остановлен.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("disconnect").executes(ctx -> {
+                            savedRole = ""; savePersistentSettings(); disconnect();
+                            feedback("Соединение закрыто. Автовосстановление Client отключено.", "yellow"); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("stop").executes(ctx -> {
+                            savedRole = ""; savePersistentSettings(); stopHost();
+                            feedback("Host остановлен. Автозапуск Host отключён.", "yellow"); return 1;
+                        }))
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
                             feedback("Режим: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
                             feedback("Твой люк: " + (localStasis == null ? "не задан" : localStasis.toShortString()), "aqua");
@@ -209,9 +244,16 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void startHost(String login, String password) {
+        startHost(login, password, true);
+    }
+
+    private static void startHost(String login, String password, boolean captureProfile) {
         if (HOST_RUNNING.get()) { feedback("Host уже запущен.", "yellow"); return; }
         if (login.length() > 32 || password.length() < 4 || password.length() > 128) { feedback("Логин до 32 символов, пароль 4–128 символов.", "red"); return; }
         localLogin = login; localPassword = password;
+        savedRole = "HOST"; savedHostLogin = login; savedHostPassword = password;
+        if (captureProfile) saveHostWorldProfile(MinecraftClient.getInstance());
+        savePersistentSettings();
         Thread t = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
                 hostServer = server;
@@ -230,8 +272,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 while (HOST_RUNNING.get()) {
                     Socket socket = server.accept();
                     Thread peerThread = new Thread(() -> {
-                        try { handlePeer(new TcpLineConnection(socket)); }
-                        catch (IOException e) { try { socket.close(); } catch (IOException ignored) { } }
+                        try { handlePeer(new EncryptedLineConnection(new TcpLineConnection(socket), localPassword)); }
+                        catch (Exception e) { try { socket.close(); } catch (IOException ignored) { } }
                     }, "AFP-peer-" + socket.getRemoteSocketAddress());
                     peerThread.setDaemon(true); peerThread.start();
                 }
@@ -285,25 +327,44 @@ public final class AutoFarexPull implements ClientModInitializer {
             TcpLineConnection connection = null;
             try {
                 connection = new TcpLineConnection(new Socket(host, port));
-                authenticateAndRunClient(connection, login, password, "Подключено к Host как " + login);
+                authenticateAndRunClient(new EncryptedLineConnection(connection, password), login, password, "Подключено к Host как " + login);
             } catch (Exception e) { feedback("Не удалось подключиться: " + e.getMessage(), "red"); if (connection != null) connection.close(); }
         }, "AFP-connect"); t.setDaemon(true); t.start();
     }
 
     private static void connectRelay(String room, String login, String password) {
+        connectRelay(room, login, password, true);
+    }
+
+    private static void connectRelay(String room, String login, String password, boolean remember) {
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
         disconnect();
+        if (remember) {
+            savedRole = "CLIENT"; savedClientRoom = room; savedClientLogin = login;
+            savedClientPassword = password; savedClientRelay = relayBaseUrl;
+            savePersistentSettings();
+        }
+        final String relay = relayBaseUrl;
         Thread t = new Thread(() -> {
-            RelayClientTransport transport = null;
-            try {
-                transport = new RelayClientTransport();
-                transport.connect(relayWebSocketUri("client", room, login));
-                authenticateAndRunClient(transport, login, password, "[Relay] Подключено к комнате " + room + " как " + login);
-            } catch (Exception e) { feedback("[Relay] Не удалось подключиться: " + e.getMessage(), "red"); if (transport != null) transport.close(); }
+            while ("CLIENT".equals(savedRole) && autoResumeClient) {
+                RelayClientTransport transport = null;
+                try {
+                    relayBaseUrl = relay;
+                    transport = new RelayClientTransport();
+                    transport.connect(relayWebSocketUri("client", room, "Client"));
+                    authenticateAndRunClient(new EncryptedLineConnection(transport, password), login, password,
+                            "[Relay] Подключено к комнате " + room + " как " + login);
+                } catch (Exception e) {
+                    if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
+                    if (transport != null) transport.close();
+                }
+                if (!"CLIENT".equals(savedRole) || !autoResumeClient) break;
+                try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+            }
         }, "AFP-relay-connect"); t.setDaemon(true); t.start();
     }
 
-    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
+    private static void performHandshake(LineConnection connection, String login, String password) throws Exception {
         connection.writeLine("HELLO|" + login);
         String challenge = connection.readLine();
         if (challenge == null || challenge.equals("DENIED")) throw new IOException("Host отклонил логин");
@@ -312,13 +373,20 @@ public final class AutoFarexPull implements ClientModInitializer {
         byte[] salt = Base64.getDecoder().decode(parts[1]), nonce = Base64.getDecoder().decode(parts[2]);
         connection.writeLine(Base64.getEncoder().encodeToString(hmac(derive(password.toCharArray(), salt), nonce)));
         if (!"WELCOME".equals(connection.readLine())) throw new IOException("Неверный логин или пароль");
+    }
+
+    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
+        performHandshake(connection, login, password);
         connection.setReadTimeout(0);
         clientConnection = connection; connectedName = login;
         feedback(successMessage, "green");
         try {
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
-                if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
+                if ("REAUTH".equals(line)) {
+                    performHandshake(connection, login, password);
+                    feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
@@ -338,6 +406,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
+        maybeRestoreSession(mc);
         while (pullKey.wasPressed()) {
             if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE");
         }
@@ -523,7 +592,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RelayHostTransport transport = new RelayHostTransport();
                 try {
                     String room = ensureRelayIdentity();
-                    transport.connect(relayWebSocketUri("host", room, localLogin == null ? "Host" : localLogin, relayOwnerToken));
+                    transport.connect(relayWebSocketUri("host", room, "Host", relayOwnerToken));
                     if (!HOST_RUNNING.get()) { transport.close(); return; }
                     relayHostTransport = transport; hostRelayRoom = room;
                     feedback("[Relay] Host опубликован! Сервер: " + relayBaseUrl + " | Комната: " + room, "green");
@@ -588,7 +657,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
-                Thread t = new Thread(() -> handlePeer(c), "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
+                Thread t = new Thread(() -> {
+                    try { handlePeer(new EncryptedLineConnection(c, localPassword)); }
+                    catch (Exception e) { c.close(); }
+                }, "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
             }
             if (msg.startsWith("C|")) {
                 int split = msg.indexOf('|', 2); if (split > 0) {
@@ -610,7 +682,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "host stopped"); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
     }
     private static final class RelayClientTransport implements LineConnection, WebSocket.Listener {
-        private volatile WebSocket ws; private volatile String failure; private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
+        private volatile WebSocket ws; private volatile String failure; private volatile boolean authenticated;
+        private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
         void connect(URI uri) throws Exception {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
             if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Комната не найдена на указанном Relay-сервере");
@@ -624,16 +697,235 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (msg.startsWith("READY|")) ready.countDown();
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
+                else if (msg.equals("STATUS|WAITING")) {
+                    if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
+                    feedback("[Relay] Host отключён. Ожидаю его возвращения.", "yellow");
+                }
                 else if (msg.equals("CLOSED")) incoming.offer("CLOSED");
                 else if (msg.startsWith("STATUS|")) feedback("[Relay] " + (msg.endsWith("WAITING") ? "Host отключён. Ожидаю его возвращения; переподключение будет автоматическим." : "Host снова в сети. Восстанавливаю сессию."), "aqua");
             }
             webSocket.request(1); return null;
         }
         public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
+        void setAuthenticated(boolean value) { authenticated = value; }
         public void writeLine(String line) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("DATA|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true); }
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "client disconnected"); incoming.offer(EOF); }
+    }
+
+    private static Path persistentSettingsFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-session.properties");
+    }
+
+    private static synchronized void loadPersistentSettings() {
+        Properties p = new Properties();
+        Path file = persistentSettingsFile();
+        try {
+            if (Files.exists(file)) try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { p.load(reader); }
+            relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
+            autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
+            autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
+            savedRole = p.getProperty("role", "");
+            savedHostLogin = p.getProperty("host.login");
+            savedHostPassword = p.getProperty("host.password");
+            savedHostServer = p.getProperty("host.server");
+            savedHostDimension = p.getProperty("host.dimension");
+            savedHostX = Double.parseDouble(p.getProperty("host.x", "0"));
+            savedHostY = Double.parseDouble(p.getProperty("host.y", "0"));
+            savedHostZ = Double.parseDouble(p.getProperty("host.z", "0"));
+            savedClientRoom = p.getProperty("client.room");
+            savedClientLogin = p.getProperty("client.login");
+            savedClientPassword = p.getProperty("client.password");
+            savedClientRelay = p.getProperty("client.relay");
+            if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
+            if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
+        } catch (Exception e) {
+            System.out.println(TAG + "Could not load persistent settings: " + e.getMessage());
+        }
+    }
+
+    private static synchronized void savePersistentSettings() {
+        try {
+            Properties p = new Properties();
+            p.setProperty("relay.url", relayBaseUrl == null ? DEFAULT_RELAY : relayBaseUrl);
+            p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
+            p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
+            p.setProperty("role", savedRole == null ? "" : savedRole);
+            put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
+            put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
+            p.setProperty("host.x", Double.toString(savedHostX));
+            p.setProperty("host.y", Double.toString(savedHostY));
+            p.setProperty("host.z", Double.toString(savedHostZ));
+            put(p, "client.room", savedClientRoom); put(p, "client.login", savedClientLogin);
+            put(p, "client.password", savedClientPassword); put(p, "client.relay", savedClientRelay);
+            Path file = persistentSettingsFile();
+            Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                p.store(writer, "AutoFarexPull local session settings. Contains credentials; do not share this file.");
+            }
+            try {
+                Files.setPosixFilePermissions(file, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+            } catch (UnsupportedOperationException ignored) { }
+        } catch (Exception e) {
+            feedback("Не удалось сохранить настройки AFP: " + e.getMessage(), "red");
+        }
+    }
+
+    private static void put(Properties p, String key, String value) {
+        if (value != null) p.setProperty(key, value);
+    }
+
+    private static void saveHostWorldProfile(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null) return;
+        ServerInfo entry = mc.getCurrentServerEntry();
+        if (entry == null || entry.address == null || entry.address.isBlank()) {
+            savedHostServer = null;
+            savedHostDimension = null;
+            feedback("Автозапуск Host не привязан: это не внешний Minecraft-сервер.", "yellow");
+            return;
+        }
+        savedHostServer = entry.address.trim().toLowerCase(Locale.ROOT);
+        savedHostDimension = mc.world.getRegistryKey().getValue().toString();
+        savedHostX = mc.player.getX(); savedHostY = mc.player.getY(); savedHostZ = mc.player.getZ();
+        feedback("Профиль авто-Host сохранён для " + savedHostServer + " / " + savedHostDimension
+                + " около " + mc.player.getBlockPos().toShortString(), "light_purple");
+    }
+
+    private static void maybeRestoreSession(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) { sessionRestoreChecked = false; return; }
+        if (sessionRestoreChecked) return;
+        sessionRestoreChecked = true;
+        if ("HOST".equals(savedRole) && autoHostEnabled && savedHostLogin != null && savedHostPassword != null) {
+            ServerInfo entry = mc.getCurrentServerEntry();
+            if (entry == null || savedHostServer == null || savedHostDimension == null) return;
+            String server = entry.address.trim().toLowerCase(Locale.ROOT);
+            String dimension = mc.world.getRegistryKey().getValue().toString();
+            boolean sameWorld = savedHostServer.equals(server) && savedHostDimension.equals(dimension);
+            boolean samePosition = Math.abs(mc.player.getX() - savedHostX) <= 2.0
+                    && Math.abs(mc.player.getY() - savedHostY) <= 2.0
+                    && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
+            if (sameWorld && samePosition) {
+                feedback("Узнал прежний мир и позицию. Восстанавливаю Host и комнату...", "green");
+                startHost(savedHostLogin, savedHostPassword, false);
+            } else {
+                feedback("Авто-Host пропущен: сервер, измерение или координаты не совпали. Защита от запуска в хабе сработала.", "yellow");
+            }
+        } else if ("CLIENT".equals(savedRole) && autoResumeClient && savedClientRoom != null
+                && savedClientLogin != null && savedClientPassword != null && savedClientRelay != null) {
+            try {
+                relayBaseUrl = normalizeRelayBase(savedClientRelay);
+                loadRelaySession();
+                feedback("Восстанавливаю последнюю Relay-сессию: " + savedClientRoom + "...", "aqua");
+                connectRelay(savedClientRoom, savedClientLogin, savedClientPassword, false);
+            } catch (Exception e) {
+                feedback("Не удалось восстановить Client-сессию: " + e.getMessage(), "red");
+            }
+        }
+    }
+
+    private static final class RelaySettingsScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget relayField;
+        private ButtonWidget autoHostButton;
+        private ButtonWidget autoClientButton;
+
+        RelaySettingsScreen(Screen parent) {
+            super(Text.literal("AutoFarexPull — настройки"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            relayField = new TextFieldWidget(textRenderer, center - 145, 62, 290, 20, Text.literal("Relay URL"));
+            relayField.setMaxLength(200);
+            relayField.setText(relayBaseUrl);
+            addDrawableChild(relayField);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить Relay"), button -> {
+                try {
+                    relayBaseUrl = normalizeRelayBase(relayField.getText());
+                    saveRelayConfig(); loadRelaySession(); savePersistentSettings();
+                    feedback("[Relay] Адрес сохранён: " + relayBaseUrl, "green");
+                } catch (Exception e) { feedback("Некорректный URL. Нужен адрес вида https://server", "red"); }
+            }).dimensions(center - 145, 90, 140, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить на Render"), button -> {
+                relayField.setText(DEFAULT_RELAY);
+                relayBaseUrl = DEFAULT_RELAY;
+                try { saveRelayConfig(); loadRelaySession(); savePersistentSettings(); }
+                catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
+            }).dimensions(center + 5, 90, 140, 20).build());
+            autoHostButton = addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
+                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel()); savePersistentSettings();
+            }).dimensions(center - 145, 122, 290, 20).build());
+            autoClientButton = addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
+                autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel()); savePersistentSettings();
+            }).dimensions(center - 145, 148, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
+                    .dimensions(center - 100, height - 28, 200, 20).build());
+        }
+
+        private Text autoHostLabel() { return Text.literal("Авто-Host при совпадении мира: " + (autoHostEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text autoClientLabel() { return Text.literal("Автовосстановление Client: " + (autoResumeClient ? "ВКЛ" : "ВЫКЛ")); }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            renderBackground(context, mouseX, mouseY, delta);
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 28, 0xFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер (по умолчанию публичный Render):"), width / 2 - 145, 48, 0xAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Комната: " + (relayRoomCode == null ? "ещё не создана" : relayRoomCode)
+                            + "   |   Host: " + (HOST_RUNNING.get() ? "online" : "offline")),
+                    width / 2, 184, 0x55FFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Секреты хранятся только локально в config/autofarexpull-session.properties."),
+                    width / 2, 202, 0xAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Не отправляй этот файл другим: в нём сохранены логины и пароли AFP."),
+                    width / 2, 216, 0xFFAA00);
+        }
+    }
+
+    private static final class EncryptedLineConnection implements LineConnection {
+        private final LineConnection delegate;
+        private final javax.crypto.SecretKey key;
+
+        EncryptedLineConnection(LineConnection delegate, String password) throws Exception {
+            this.delegate = delegate;
+            byte[] salt = "AFP-RELAY-E2E-v1".getBytes(StandardCharsets.UTF_8);
+            this.key = new SecretKeySpec(derive(password.toCharArray(), salt), "AES");
+        }
+
+        public String readLine() throws Exception {
+            String wire = delegate.readLine();
+            if (wire == null) return null;
+            if ("REAUTH".equals(wire)) return wire;
+            if (!wire.startsWith("E1|")) throw new IOException("Некорректный зашифрованный пакет AFP");
+            byte[] packed = Base64.getDecoder().decode(wire.substring(3));
+            if (packed.length < 28) throw new IOException("Слишком короткий зашифрованный пакет AFP");
+            byte[] iv = Arrays.copyOfRange(packed, 0, 12);
+            byte[] encrypted = Arrays.copyOfRange(packed, 12, packed.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            String line = new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+            if (delegate instanceof RelayClientTransport relay) relay.setAuthenticated("WELCOME".equals(line));
+            return line;
+        }
+
+        public void writeLine(String line) {
+            try {
+                byte[] iv = new byte[12]; RANDOM.nextBytes(iv);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+                byte[] encrypted = cipher.doFinal(line.getBytes(StandardCharsets.UTF_8));
+                byte[] packed = new byte[iv.length + encrypted.length];
+                System.arraycopy(iv, 0, packed, 0, iv.length);
+                System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
+                delegate.writeLine("E1|" + Base64.getEncoder().encodeToString(packed));
+            } catch (Exception e) { throw new IllegalStateException("Не удалось зашифровать пакет AFP", e); }
+        }
+
+        public void setReadTimeout(int millis) { delegate.setReadTimeout(millis); }
+        public void close() { delegate.close(); }
     }
 
     /** Walks back to the position where Host was started. This is intentionally conservative. */
