@@ -22,6 +22,7 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -116,6 +117,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
+    private static final EquipmentSlot[] ARMOR_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     private static long lastAutoPull;
     private static long lastMissingStasisNotice;
     private static KeyBinding pullKey;
@@ -569,7 +571,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
         boolean armorBroke = false;
         for (int slot = 0; slot < 4; slot++) {
-            ItemStack current = player.getInventory().getArmorStack(slot);
+            ItemStack current = player.getEquippedStack(ARMOR_SLOTS[slot]);
             boolean present = !current.isEmpty();
             if (armorBreakRescueEnabled && previousArmorPresent[slot] && !present
                     && previousArmorMaxDamage[slot] > 0
