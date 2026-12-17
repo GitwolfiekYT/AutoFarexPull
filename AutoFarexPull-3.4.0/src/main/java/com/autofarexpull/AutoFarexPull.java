@@ -141,7 +141,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof AccessibilityOptionsScreen) {
-                Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Relay и сессии"),
+                Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Настройки"),
                         button -> client.setScreen(new RelaySettingsScreen(screen)))
                         .dimensions(width / 2 - 100, height - 60, 200, 20).build());
             }
@@ -1113,9 +1113,6 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private void addHpSetting(int center, int y, boolean withTotem) {
             int value = withTotem ? autoRescueWithTotemHp : autoRescueNoTotemHp;
-            String label = withTotem
-                    ? "Спасение, если тотем есть в инвентаре"
-                    : "Спасение, если тотема нет в инвентаре";
             TextFieldWidget valueField = new TextFieldWidget(textRenderer, center - 145, y + 17, 54, 20, Text.literal("HP"));
             valueField.setMaxLength(2);
             valueField.setText(Integer.toString(value));
