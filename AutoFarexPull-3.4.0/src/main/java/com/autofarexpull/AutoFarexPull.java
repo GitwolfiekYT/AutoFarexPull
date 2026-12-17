@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ServerInfo;
@@ -186,16 +187,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 feedback("Сначала наведи прицел на блок.", "red"); return 0;
                             }
                             BlockPos pos = hit.getBlockPos().toImmutable();
-                            if (mc.world == null || !mc.world.getBlockState(pos).isIn(BlockTags.TRAPDOORS)) {
-                                feedback("Это не люк. Координаты не сохранены.", "red"); return 0;
+                            if (mc.world == null || !isValidStasisBlock(mc.world.getBlockState(pos))) {
+                                feedback("Это не точка спасения. Подойдут люки, кнопки и рычаги.", "red"); return 0;
                             }
                             localStasis = pos;
                             savePersistentSettings();
                             if (clientConnection != null) sendClient("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
-                            feedback("Люк сохранён: " + pos.toShortString(), "green");
+                            feedback("Точка спасения сохранена (" + stasisType(mc.world.getBlockState(pos)) + "): " + pos.toShortString(), "green");
                             return 1;
                         }))
                         .then(ClientCommandManager.literal("pull").executes(ctx -> {
+                            if (localStasis == null) {
+                                feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
+                                return 0;
+                            }
                             if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
                             else sendClient("ESCAPE");
                             feedback("Запрос спасения отправлен.", "gold"); return 1;
@@ -257,9 +262,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("/afp relay connect <room> <пароль> — подключиться через Relay", "aqua");
                             feedback("/afp relay status — адрес сервера и текущая комната", "aqua");
                             feedback("/afp spymode — включить/выключить SpyMode (Shift)", "light_purple");
-                            feedback("/afp stasisat — сохранить люк; /afp discover — поиск в LAN и Relay", "green");
+                            feedback("/afp stasisat — сохранить люк, кнопку или рычаг; /afp discover — поиск в LAN и Relay", "green");
                             feedback("/afp pull — тест спасения; /afp clients; /afp disconnect", "light_purple");
-                            feedback("/afp host spymode — переключить постоянный Shift.", "light_purple"); return 1;
+                            feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()) + ". Поддерживаются люки, кнопки и рычаги.", "gray"); return 1;
                         }))
         ));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
@@ -344,9 +349,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String[] parts = line.split("\\|");
                     if (parts.length == 4) {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
-                        peer.stasis = pos; feedback(name + " назначил люк " + pos.toShortString(), "light_purple");
+                        peer.stasis = pos; feedback(name + " назначил точку спасения (" + stasisType(MinecraftClient.getInstance().world == null ? null : MinecraftClient.getInstance().world.getBlockState(pos)) + ") " + pos.toShortString(), "light_purple");
                     }
-                } else if (line.equals("ESCAPE")) RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
+                } else if (line.equals("ESCAPE")) {
+                    if (peer.stasis == null) {
+                        connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
+                    } else {
+                        RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
+                    }
+                }
             }
         } catch (Exception e) { System.out.println(TAG + "peer disconnected: " + name + " (" + e.getMessage() + ")"); }
         finally {
@@ -492,7 +503,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostWorldMissingSince = 0L;
         }
         while (pullKey.wasPressed()) {
-            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE");
+            if (localStasis == null) {
+                feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
+            } else if (HOST_RUNNING.get()) {
+                RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+            } else {
+                sendClient("ESCAPE");
+            }
         }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
@@ -515,7 +532,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean danger = !handTotem && (hasInventoryTotem
                     ? player.getHealth() <= 9.0f
                     : player.getHealth() <= 12.0f);
-            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) { lastAutoPull = now; if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE"); }
+            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
+                lastAutoPull = now;
+                if (localStasis == null) feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
+                else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                else sendClient("ESCAPE");
+            }
         }
         if (HOST_RUNNING.get() && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
@@ -955,11 +977,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static Screen createModMenuScreen(Screen parent) {
+        return new RelaySettingsScreen(parent);
+    }
+
     private static final class RelaySettingsScreen extends Screen {
         private final Screen parent;
         private TextFieldWidget relayField;
         private ButtonWidget autoHostButton;
         private ButtonWidget autoClientButton;
+        private ButtonWidget autoRescueButton;
+        private ButtonWidget spyModeButton;
 
         RelaySettingsScreen(Screen parent) {
             super(Text.literal("AutoFarexPull — настройки"));
@@ -1000,12 +1028,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (autoResumeClient) sessionRestoreChecked = false;
                 savePersistentSettings();
             }).dimensions(center - 145, 148, 290, 20).build());
+            autoRescueButton = addDrawableChild(ButtonWidget.builder(autoRescueLabel(), button -> {
+                autoEnabled = !autoEnabled; button.setMessage(autoRescueLabel());
+                savePersistentSettings();
+            }).dimensions(center - 145, 174, 290, 20).build());
+            spyModeButton = addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
+                spyMode = !spyMode; button.setMessage(spyModeLabel());
+                savePersistentSettings();
+            }).dimensions(center - 145, 200, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
                     .dimensions(center - 100, height - 28, 200, 20).build());
         }
 
         private Text autoHostLabel() { return Text.literal("Авто-Host при совпадении мира: " + (autoHostEnabled ? "ВКЛ" : "ВЫКЛ")); }
         private Text autoClientLabel() { return Text.literal("Автовосстановление Client: " + (autoResumeClient ? "ВКЛ" : "ВЫКЛ")); }
+        private Text autoRescueLabel() { return Text.literal("Автоспасение по здоровью: " + (autoEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             renderBackground(context, mouseX, mouseY, delta);
@@ -1021,13 +1059,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom)
                             + "   |   " + connectionState),
-                    width / 2, 184, 0x55FFFF);
+                    width / 2, 230, 0x55FFFF);
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Секреты хранятся только локально в config/autofarexpull-session.properties."),
-                    width / 2, 202, 0xAAAAAA);
+                    Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
+                    width / 2, 244, 0xAAAAAA);
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Не отправляй этот файл другим: в нём сохранён пароль комнаты AFP."),
-                    width / 2, 216, 0xFFAA00);
+                    Text.literal("Настройки и секреты находятся в папке config."),
+                    width / 2, 258, 0xAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Не отправляй файлы autofarexpull-*.properties другим."),
+                    width / 2, 272, 0xFFAA00);
         }
     }
 
@@ -1182,13 +1223,25 @@ public final class AutoFarexPull implements ClientModInitializer {
         returningToAnchor = false;
     }
 
+    private static boolean isValidStasisBlock(BlockState state) {
+        return state != null && (state.isIn(BlockTags.TRAPDOORS) || state.isIn(BlockTags.BUTTONS) || state.isOf(Blocks.LEVER));
+    }
+
+    private static String stasisType(BlockState state) {
+        if (state == null) return "блок";
+        if (state.isIn(BlockTags.TRAPDOORS)) return "люк";
+        if (state.isIn(BlockTags.BUTTONS)) return "кнопка";
+        if (state.isOf(Blocks.LEVER)) return "рычаг";
+        return "блок";
+    }
+
     private static void aimAndInteract(MinecraftClient mc, RescueRequest request) {
         ClientPlayerEntity player = mc.player;
         if (player == null || mc.world == null || mc.interactionManager == null) return;
         BlockPos target = request.pos;
-        if (target == null) { feedback("У клиента " + request.owner + " ещё не задан люк!", "red"); return; }
+        if (target == null) { feedback("У клиента " + request.owner + " не задана точка спасения!", "red"); return; }
         BlockState state = mc.world.getBlockState(target);
-        if (!state.isIn(BlockTags.TRAPDOORS)) { feedback("Цель " + request.owner + " больше не является люком: " + target.toShortString(), "red"); return; }
+        if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
         Vec3d eye = player.getEyePos(); Vec3d center = Vec3d.ofCenter(target);
         double dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
         double horizontal = Math.sqrt(dx * dx + dz * dz);
@@ -1198,10 +1251,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         player.setYaw(yaw); player.setPitch(pitch);
         HitResult hit = player.raycast(5.0, 1.0f, false);
         if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)
-                && mc.world.getBlockState(target).isIn(BlockTags.TRAPDOORS)) {
+                && isValidStasisBlock(mc.world.getBlockState(target))) {
             mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             restoreView = new RestoreView(oldYaw, oldPitch);
-            feedback("Спасение: " + request.owner + " — ПКМ по " + target.toShortString(), "gold");
+            feedback("Спасение: " + request.owner + " — взаимодействие с " + stasisType(state) + " " + target.toShortString(), "gold");
         } else {
             player.setYaw(oldYaw); player.setPitch(oldPitch);
             feedback("Не удалось точно навестись на люк " + request.owner + ". ПКМ НЕ нажимали.", "red");
