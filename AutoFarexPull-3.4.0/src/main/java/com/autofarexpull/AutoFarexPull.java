@@ -977,7 +977,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
-    private static Screen createModMenuScreen(Screen parent) {
+    public static Screen createModMenuScreen(Screen parent) {
         return new RelaySettingsScreen(parent);
     }
 
