@@ -30,8 +30,9 @@ function closeQuietly(ws, code, reason) {
 }
 function supabaseHeaders(extra = {}) {
   return {
+    // Supabase's new sb_secret_* keys are opaque API keys, not JWTs.
+    // Send them only as apikey; do not put them in Authorization: Bearer.
     apikey: SUPABASE_SECRET_KEY,
-    Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
     'Content-Type': 'application/json',
     ...extra
   };
