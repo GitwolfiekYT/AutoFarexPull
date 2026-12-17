@@ -1115,6 +1115,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             int value = withTotem ? autoRescueWithTotemHp : autoRescueNoTotemHp;
             TextFieldWidget valueField = new TextFieldWidget(textRenderer, center - 145, y + 17, 54, 20, Text.literal("HP"));
             valueField.setMaxLength(2);
+            valueField.setTextPredicate(text -> text.isEmpty() || (text.matches("\\d{1,2}") && Integer.parseInt(text) <= 20));
             valueField.setText(Integer.toString(value));
             HpSlider slider = new HpSlider(center - 82, y + 17, 154, 20, value, hp -> {
                 if (withTotem) autoRescueWithTotemHp = hp; else autoRescueNoTotemHp = hp;
