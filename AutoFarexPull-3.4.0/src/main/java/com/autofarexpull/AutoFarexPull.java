@@ -25,6 +25,9 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.text.Text;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.OrderedText;
+import net.minecraft.text.Style;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -165,6 +168,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                                                             feedback("Подключение к " + StringArgumentType.getString(ctx, "address") + ":" + PORT + "...", "aqua");
                                                             return 1;
                                                         })))))
+                        .then(ClientCommandManager.literal("joinrelay")
+                                .then(ClientCommandManager.argument("room", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("host", StringArgumentType.word()).executes(ctx -> {
+                                            String room = StringArgumentType.getString(ctx, "room");
+                                            String host = StringArgumentType.getString(ctx, "host");
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            mc.execute(() -> mc.setScreen(new ConnectPromptScreen(mc.currentScreen, true, room, host, null)));
+                                            return 1;
+                                        }))))
+                        .then(ClientCommandManager.literal("joinlan")
+                                .then(ClientCommandManager.argument("address", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("host", StringArgumentType.word()).executes(ctx -> {
+                                            String address = StringArgumentType.getString(ctx, "address");
+                                            String host = StringArgumentType.getString(ctx, "host");
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            mc.execute(() -> mc.setScreen(new ConnectPromptScreen(mc.currentScreen, false, null, host, address)));
+                                            return 1;
+                                        }))))
                         .then(ClientCommandManager.literal("stasisat").executes(ctx -> {
                             MinecraftClient mc = MinecraftClient.getInstance();
                             if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
@@ -415,11 +436,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         try {
             performHandshake(connection, login, password);
             connection.setReadTimeout(0);
+            sendSavedStasis(connection);
             feedback(successMessage, "green");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if ("REAUTH".equals(line)) {
                     performHandshake(connection, login, password);
+                    sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
                 } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
@@ -428,6 +451,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (clientConnection == connection) { clientConnection = null; connectedName = null; }
             connection.close();
         }
+    }
+
+    private static void sendSavedStasis(LineConnection connection) {
+        BlockPos pos = localStasis;
+        if (pos != null) connection.writeLine("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
@@ -546,10 +574,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
                 String[] details = host.getValue().split("\\|", 2);
                 String hostLogin = details.length > 1 ? details[1] : "<логин>";
-                feedback("[LAN] Host: " + host.getKey() + " (" + host.getValue() + "). /afp connect " + host.getKey() + " " + hostLogin + " <пароль>", "green");
+                sendDiscoveryCard("LAN • Локальная сеть", "Host: " + hostLogin + "   Адрес: " + host.getKey() + ":" + PORT,
+                        "/afp joinlan " + host.getKey() + " " + hostLogin);
             }
             if (foundHosts.isEmpty()) feedback("[LAN] Локальные Host не найдены.", "yellow");
         } catch (Exception e) { feedback("[LAN] Поиск не удался: " + e.getMessage(), "red"); }
+    }
+
+    private static void sendDiscoveryCard(String heading, String description, String command) {
+        Text card = Text.literal(heading + "\\n").styled(style -> style.withColor(0x55FFFF).withBold(true))
+                .append(Text.literal("   " + description + "\\n").styled(style -> style.withColor(0xCCCCCC)))
+                .append(Text.literal("   [ ПОДКЛЮЧИТЬСЯ ]").styled(style -> style.withColor(0x55FF55)
+                        .withBold(true).withUnderline(true).withClickEvent(new ClickEvent.RunCommand(command))));
+        feedback(card);
     }
 
     private static void discoverRelayRooms() {
@@ -561,10 +598,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             int count = 0;
             for (String line : body.split("\\R")) {
                 if (line.isBlank()) continue;
-                String[] fields = line.split("\\|", 3); if (fields.length < 2) continue;
+                String[] fields = line.split("\\|", 4); if (fields.length < 2) continue;
                 String room = fields[0], host = fields[1], clients = fields.length > 2 ? fields[2] : "0";
-                String state = fields.length > 3 && fields[3].equals("waiting") ? "Host offline — клиенты могут ждать" : "Host online";
-                feedback("[Relay] Комната " + room + " — " + state + ", Host: " + host + ", игроков: " + clients + ". /afp relay connect " + room + " " + host + " <пароль>  (сервер: " + relayBaseUrl + ")", "aqua");
+                boolean online = fields.length <= 3 || !fields[3].equalsIgnoreCase("waiting");
+                String state = online ? "Host в сети" : "Host ожидается";
+                sendDiscoveryCard("Relay • Интернет", "Комната: " + room + "   Host: " + host + "   " + state + "   Игроков: " + clients,
+                        "/afp joinrelay " + room + " " + host);
                 count++;
             }
             if (count == 0) feedback("[Relay] На сервере " + relayBaseUrl + " сейчас нет открытых комнат.", "yellow");
@@ -984,6 +1023,72 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static final class ConnectPromptScreen extends Screen {
+        private final Screen parent;
+        private final boolean relay;
+        private final String room;
+        private final String suggestedLogin;
+        private final String address;
+        private TextFieldWidget loginField;
+        private TextFieldWidget passwordField;
+
+        ConnectPromptScreen(Screen parent, boolean relay, String room, String suggestedLogin, String address) {
+            super(Text.literal("Подключение AutoFarexPull"));
+            this.parent = parent;
+            this.relay = relay;
+            this.room = room;
+            this.suggestedLogin = suggestedLogin;
+            this.address = address;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            loginField = new TextFieldWidget(textRenderer, center - 110, 82, 220, 20, Text.literal("Логин AFP"));
+            loginField.setMaxLength(32);
+            loginField.setText(suggestedLogin == null ? "" : suggestedLogin);
+            addDrawableChild(loginField);
+
+            passwordField = new TextFieldWidget(textRenderer, center - 110, 124, 220, 20, Text.literal("Пароль AFP"));
+            passwordField.setMaxLength(128);
+            passwordField.setPlaceholder(Text.literal("Пароль AFP"));
+            passwordField.addFormatter((value, firstCharacterIndex) ->
+                    OrderedText.styledForwardsVisitedString("•".repeat(value.length()), Style.EMPTY));
+            addDrawableChild(passwordField);
+
+            addDrawableChild(ButtonWidget.builder(Text.literal("ПОДКЛЮЧИТЬСЯ"), button -> {
+                String login = loginField.getText().trim();
+                String password = passwordField.getText();
+                if (login.isBlank() || password.length() < 4 || password.length() > 128) {
+                    feedback("Укажи логин и пароль AFP (4–128 символов).", "red");
+                    return;
+                }
+                if (relay) {
+                    relayBaseUrl = normalizeRelayBase(relayBaseUrl);
+                    connectRelay(room, login, password);
+                } else {
+                    connect(address, PORT, login, password);
+                }
+                client.setScreen(parent);
+            }).dimensions(center - 110, 164, 220, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Отмена"), button -> client.setScreen(parent))
+                    .dimensions(center - 110, 190, 220, 20).build());
+            setInitialFocus(loginField);
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            renderBackground(context, mouseX, mouseY, delta);
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 38, 0xFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal(relay
+                    ? "Relay: " + relayBaseUrl + "   •   Комната: " + room
+                    : "LAN: " + address + ":" + PORT), width / 2 - 110, 62, 0xAAAAAA);
+            context.drawTextWithShadow(textRenderer, Text.literal("Логин Host:"), width / 2 - 110, 70, 0xCCCCCC);
+            context.drawTextWithShadow(textRenderer, Text.literal("Пароль AFP:"), width / 2 - 110, 112, 0xCCCCCC);
+        }
+
+        @Override public void close() { client.setScreen(parent); }
+    }
+
     private static final class EncryptedLineConnection implements LineConnection {
         private final LineConnection delegate;
         private final javax.crypto.SecretKey key;
@@ -1113,6 +1218,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static byte[] hmac(byte[] key, byte[] data) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256"); mac.init(new SecretKeySpec(key, "HmacSHA256")); return mac.doFinal(data);
     }
+    private static void feedback(Text message) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc != null) mc.execute(() -> { if (mc.player != null) mc.player.sendMessage(Text.literal(TAG).append(message), false); });
+    }
+
     private static void feedback(String message, String color) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc != null) mc.execute(() -> { if (mc.player != null) mc.player.sendMessage(Text.literal(TAG + message).styled(s -> s.withColor(switch (color) {
