@@ -251,11 +251,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; savePersistentSettings(); feedback("Автоспасение включено.", "green"); return 1; }))
                         .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; savePersistentSettings(); feedback("Автоспасение выключено.", "yellow"); return 1; }))
                         .then(ClientCommandManager.literal("info").executes(ctx -> {
-                            feedback("/afp host <login> <password> — запустить Host (порт 25586)", "gold");
-                            feedback("/afp connect <ip> <login> <password> — прямое LAN TCP подключение", "aqua");
+                            feedback("/afp host <пароль> — запустить Host (порт 25586)", "gold");
+                            feedback("/afp connect <ip> <пароль> — прямое LAN TCP подключение", "aqua");
                             feedback("Relay по умолчанию: https://autofarexpull.onrender.com; смена: /afp relay set <https://server>", "aqua");
-                            feedback("/afp relay connect <room> <login> <password> — подключиться через Relay", "aqua");
+                            feedback("/afp relay connect <room> <пароль> — подключиться через Relay", "aqua");
                             feedback("/afp relay status — адрес сервера и текущая комната", "aqua");
+                            feedback("/afp spymode — включить/выключить SpyMode (Shift)", "light_purple");
                             feedback("/afp stasisat — сохранить люк; /afp discover — поиск в LAN и Relay", "green");
                             feedback("/afp pull — тест спасения; /afp clients; /afp disconnect", "light_purple");
                             feedback("/afp host spymode — переключить постоянный Shift.", "light_purple"); return 1;
@@ -580,7 +581,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
                 String[] details = host.getValue().split("\\|", 2);
-                String hostLogin = details.length > 1 ? details[1] : "<логин>";
+                String hostLogin = details.length > 1 ? details[1] : "<никнейм>";
                 sendDiscoveryCard("LAN • Локальная сеть", "Host: " + hostLogin + "   Адрес: " + host.getKey() + ":" + PORT,
                         "/afp joinlan " + host.getKey() + " " + hostLogin);
             }
@@ -1025,7 +1026,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     Text.literal("Секреты хранятся только локально в config/autofarexpull-session.properties."),
                     width / 2, 202, 0xAAAAAA);
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Не отправляй этот файл другим: в нём сохранены логины и пароли AFP."),
+                    Text.literal("Не отправляй этот файл другим: в нём сохранён пароль комнаты AFP."),
                     width / 2, 216, 0xFFAA00);
         }
     }
