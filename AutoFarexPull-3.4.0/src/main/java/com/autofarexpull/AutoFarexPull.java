@@ -1052,7 +1052,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-            renderBackground(context, mouseX, mouseY, delta);
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 28, 0xFFFFFF);
             context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер (по умолчанию публичный Render):"), width / 2 - 145, 48, 0xAAAAAA);
@@ -1122,7 +1121,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-            renderBackground(context, mouseX, mouseY, delta);
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 38, 0xFFFFFF);
             context.drawTextWithShadow(textRenderer, Text.literal(relay
