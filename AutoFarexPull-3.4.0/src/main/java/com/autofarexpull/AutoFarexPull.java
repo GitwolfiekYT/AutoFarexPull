@@ -1064,6 +1064,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private void openTab(String next) { client.setScreen(new RelaySettingsScreen(parent, next)); }
 
+        @Override public void close() { client.setScreen(parent); }
+
         private void initGeneral(int center) {
             relayField = new TextFieldWidget(textRenderer, center - 145, 94, 290, 20, Text.literal("Relay URL"));
             relayField.setMaxLength(200);
