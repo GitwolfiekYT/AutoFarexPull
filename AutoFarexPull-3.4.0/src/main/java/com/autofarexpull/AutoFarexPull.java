@@ -117,12 +117,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String savedHostServer, savedHostDimension;
     private static volatile double savedHostX, savedHostY, savedHostZ;
     private static volatile String savedClientRoom, savedClientLogin, savedClientPassword, savedClientRelay;
+    private static volatile String savedClientMode = "RELAY", savedClientAddress;
+    private static long sessionRestoreStartedAt;
     private static final String EOF = "\u0000AFP_EOF";
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
-        loadRelaySession();
         loadPersistentSettings();
+        loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof AccessibilityOptionsScreen) {
                 Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Relay и сессии"),
@@ -322,13 +324,32 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void connect(String host, int port, String login, String password) {
+        connect(host, port, login, password, true);
+    }
+
+    private static void connect(String host, int port, String login, String password, boolean remember) {
         disconnect();
+        if (remember) {
+            savedRole = "LAN_CLIENT"; savedClientMode = "LAN"; savedClientAddress = host;
+            savedClientLogin = login; savedClientPassword = password;
+            savePersistentSettings();
+        }
         Thread t = new Thread(() -> {
-            TcpLineConnection connection = null;
-            try {
-                connection = new TcpLineConnection(new Socket(host, port));
-                authenticateAndRunClient(new EncryptedLineConnection(connection, password), login, password, "Подключено к Host как " + login);
-            } catch (Exception e) { feedback("Не удалось подключиться: " + e.getMessage(), "red"); if (connection != null) connection.close(); }
+            while ("LAN_CLIENT".equals(savedRole) && autoResumeClient) {
+                TcpLineConnection connection = null;
+                try {
+                    Socket socket = new Socket();
+                    socket.connect(new InetSocketAddress(host, port), 5000);
+                    connection = new TcpLineConnection(socket);
+                    authenticateAndRunClient(new EncryptedLineConnection(connection, password), login, password,
+                            "Подключено к LAN Host как " + login);
+                } catch (Exception e) {
+                    if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
+                    if (connection != null) connection.close();
+                }
+                if (!"LAN_CLIENT".equals(savedRole) || !autoResumeClient) break;
+                try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+            }
         }, "AFP-connect"); t.setDaemon(true); t.start();
     }
 
@@ -342,6 +363,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (remember) {
             savedRole = "CLIENT"; savedClientRoom = room; savedClientLogin = login;
             savedClientPassword = password; savedClientRelay = relayBaseUrl;
+            savedClientMode = "RELAY"; savedClientAddress = null;
             savePersistentSettings();
         }
         final String relay = relayBaseUrl;
@@ -738,6 +760,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientLogin = p.getProperty("client.login");
             savedClientPassword = p.getProperty("client.password");
             savedClientRelay = p.getProperty("client.relay");
+            savedClientMode = p.getProperty("client.mode", "RELAY");
+            savedClientAddress = p.getProperty("client.address");
             if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
             if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
         } catch (Exception e) {
@@ -759,6 +783,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("host.z", Double.toString(savedHostZ));
             put(p, "client.room", savedClientRoom); put(p, "client.login", savedClientLogin);
             put(p, "client.password", savedClientPassword); put(p, "client.relay", savedClientRelay);
+            put(p, "client.mode", savedClientMode); put(p, "client.address", savedClientAddress);
             Path file = persistentSettingsFile();
             Files.createDirectories(file.getParent());
             try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
@@ -793,25 +818,39 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void maybeRestoreSession(MinecraftClient mc) {
-        if (mc.player == null || mc.world == null) { sessionRestoreChecked = false; return; }
+        if (mc.player == null || mc.world == null) {
+            sessionRestoreChecked = false;
+            sessionRestoreStartedAt = 0L;
+            return;
+        }
         if (sessionRestoreChecked) return;
-        sessionRestoreChecked = true;
         if ("HOST".equals(savedRole) && autoHostEnabled && savedHostLogin != null && savedHostPassword != null) {
+            if (sessionRestoreStartedAt == 0L) sessionRestoreStartedAt = System.currentTimeMillis();
             ServerInfo entry = mc.getCurrentServerEntry();
-            if (entry == null || savedHostServer == null || savedHostDimension == null) return;
-            String server = entry.address.trim().toLowerCase(Locale.ROOT);
-            String dimension = mc.world.getRegistryKey().getValue().toString();
-            boolean sameWorld = savedHostServer.equals(server) && savedHostDimension.equals(dimension);
-            boolean samePosition = Math.abs(mc.player.getX() - savedHostX) <= 2.0
-                    && Math.abs(mc.player.getY() - savedHostY) <= 2.0
-                    && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
-            if (sameWorld && samePosition) {
-                feedback("Узнал прежний мир и позицию. Восстанавливаю Host и комнату...", "green");
-                startHost(savedHostLogin, savedHostPassword, false);
-            } else {
-                feedback("Авто-Host пропущен: сервер, измерение или координаты не совпали. Защита от запуска в хабе сработала.", "yellow");
+            if (entry != null && savedHostServer != null && savedHostDimension != null) {
+                String server = entry.address.trim().toLowerCase(Locale.ROOT);
+                String dimension = mc.world.getRegistryKey().getValue().toString();
+                boolean sameWorld = savedHostServer.equals(server) && savedHostDimension.equals(dimension);
+                boolean samePosition = Math.abs(mc.player.getX() - savedHostX) <= 2.0
+                        && Math.abs(mc.player.getY() - savedHostY) <= 2.0
+                        && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
+                if (sameWorld && samePosition) {
+                    sessionRestoreChecked = true;
+                    feedback("Узнал прежний мир и позицию. Восстанавливаю Host и комнату...", "green");
+                    startHost(savedHostLogin, savedHostPassword, false);
+                    return;
+                }
             }
-        } else if ("CLIENT".equals(savedRole) && autoResumeClient && savedClientRoom != null
+            // Some servers first place the player in a hub and teleport them into the saved world.
+            // Keep checking briefly after join, but never start Host at a mismatched hub spawn.
+            if (System.currentTimeMillis() - sessionRestoreStartedAt > 30000L) {
+                sessionRestoreChecked = true;
+                feedback("Авто-Host не запущен: за 30 секунд не совпали сервер, измерение и координаты. Защита от хаба сработала.", "yellow");
+            }
+            return;
+        }
+        sessionRestoreChecked = true;
+        if ("CLIENT".equals(savedRole) && autoResumeClient && savedClientRoom != null
                 && savedClientLogin != null && savedClientPassword != null && savedClientRelay != null) {
             try {
                 relayBaseUrl = normalizeRelayBase(savedClientRelay);
@@ -821,6 +860,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             } catch (Exception e) {
                 feedback("Не удалось восстановить Client-сессию: " + e.getMessage(), "red");
             }
+        } else if ("LAN_CLIENT".equals(savedRole) && autoResumeClient && savedClientAddress != null
+                && savedClientLogin != null && savedClientPassword != null) {
+            feedback("Восстанавливаю последнюю LAN-сессию...", "aqua");
+            connect(savedClientAddress, PORT, savedClientLogin, savedClientPassword, false);
         }
     }
 
