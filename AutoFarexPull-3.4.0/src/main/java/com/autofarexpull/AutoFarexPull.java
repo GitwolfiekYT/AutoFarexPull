@@ -537,8 +537,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         tickReturnToAnchor(mc);
         ClientPlayerEntity player = mc.player;
-        if (player == null) Arrays.fill(previousArmorPresent, false);
-        else if (player.isAlive() && !player.isCreative() && !player.isSpectator()) checkArmorBreakRescue(player);
+        if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
+        else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
             int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
@@ -1116,7 +1116,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             String label = withTotem
                     ? "Спасение, если тотем есть в инвентаре"
                     : "Спасение, если тотема нет в инвентаре";
-            addDrawableChild(ButtonWidget.builder(Text.literal(label), button -> { }).dimensions(center - 145, y - 2, 290, 18).build());
             TextFieldWidget valueField = new TextFieldWidget(textRenderer, center - 145, y + 17, 54, 20, Text.literal("HP"));
             valueField.setMaxLength(2);
             valueField.setText(Integer.toString(value));
@@ -1182,8 +1181,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
                         width / 2, 202, 0xAAAAAA);
             } else if ("client".equals(tab)) {
-                drawHpSummary(context, width / 2 - 145, 113, "Без тотема: ", autoRescueNoTotemHp);
-                drawHpSummary(context, width / 2 - 145, 203, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFF);
+                drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
+                drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 285, 0x888888);
             } else {
                 context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xAAAAAA);
