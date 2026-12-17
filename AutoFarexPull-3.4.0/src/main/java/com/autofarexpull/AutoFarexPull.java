@@ -955,9 +955,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 28, 0xFFFFFF);
             context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер (по умолчанию публичный Render):"), width / 2 - 145, 48, 0xAAAAAA);
+            String visibleRoom = HOST_RUNNING.get()
+                    ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
+                    : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
+            String connectionState = HOST_RUNNING.get()
+                    ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
+                    : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Комната: " + (relayRoomCode == null ? "ещё не создана" : relayRoomCode)
-                            + "   |   Host: " + (HOST_RUNNING.get() ? "online" : "offline")),
+                    Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom)
+                            + "   |   " + connectionState),
                     width / 2, 184, 0x55FFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Секреты хранятся только локально в config/autofarexpull-session.properties."),
