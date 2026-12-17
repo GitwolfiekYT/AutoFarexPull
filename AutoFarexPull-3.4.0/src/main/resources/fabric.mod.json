@@ -3,12 +3,21 @@
   "id": "autofarexpull",
   "version": "${version}",
   "name": "AutoFarexPull",
-  "description": "All-in-one client-side Host/Client stasis rescue mod.",
-  "authors": ["AutoFarexPull"],
+  "description": "Клиентский Fabric-мод для Minecraft 1.21.11: объединяет Host и Client для эвакуации по локальной сети и интернету через Relay. Защищённые паролем комнаты, автоматическое восстановление соединений и сессий, синхронизация точки спасения (люк, кнопка или рычаг), автоспасение и SpyMode. Настройки доступны через Mod Menu и сохраняются локально.",
+  "authors": [
+    "wolfiekYT"
+  ],
+  "contact": {
+    "sources": "https://github.com/GitwolfiekYT/AutoFarexPull",
+    "issues": "https://github.com/GitwolfiekYT/AutoFarexPull/issues"
+  },
   "environment": "client",
   "entrypoints": {
     "client": [
       "com.autofarexpull.AutoFarexPull"
+    ],
+    "modmenu": [
+      "com.autofarexpull.AutoFarexPullModMenu"
     ]
   },
   "depends": {
@@ -16,5 +25,16 @@
     "minecraft": "1.21.11",
     "java": ">=21",
     "fabric-api": ">=0.141.1"
+  },
+  "suggests": {
+    "modmenu": ">=17.0.1"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "autofarexpull.github": "https://github.com/GitwolfiekYT/AutoFarexPull",
+        "autofarexpull.issues": "https://github.com/GitwolfiekYT/AutoFarexPull/issues"
+      }
+    }
   }
 }
