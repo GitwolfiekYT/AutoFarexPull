@@ -118,6 +118,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile double savedHostX, savedHostY, savedHostZ;
     private static volatile String savedClientRoom, savedClientLogin, savedClientPassword, savedClientRelay;
     private static volatile String savedClientMode = "RELAY", savedClientAddress;
+    private static volatile long reconnectGeneration;
     private static long sessionRestoreStartedAt;
     private static final String EOF = "\u0000AFP_EOF";
 
@@ -334,8 +335,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientLogin = login; savedClientPassword = password;
             savePersistentSettings();
         }
+        final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while ("LAN_CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole) && autoResumeClient) {
                 TcpLineConnection connection = null;
                 try {
                     Socket socket = new Socket();
@@ -347,7 +349,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
                     if (connection != null) connection.close();
                 }
-                if (!"LAN_CLIENT".equals(savedRole) || !autoResumeClient) break;
+                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) break;
                 try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
             }
         }, "AFP-connect"); t.setDaemon(true); t.start();
@@ -367,8 +369,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             savePersistentSettings();
         }
         final String relay = relayBaseUrl;
+        final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while ("CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole) && autoResumeClient) {
                 RelayClientTransport transport = null;
                 try {
                     relayBaseUrl = relay;
@@ -380,7 +383,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
                     if (transport != null) transport.close();
                 }
-                if (!"CLIENT".equals(savedRole) || !autoResumeClient) break;
+                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) break;
                 try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
             }
         }, "AFP-relay-connect"); t.setDaemon(true); t.start();
@@ -418,7 +421,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
-    private static void disconnect() { LineConnection connection = clientConnection; clientConnection = null; connectedName = null; if (connection != null) connection.close(); }
+    private static void disconnect() {
+        reconnectGeneration++;
+        LineConnection connection = clientConnection; clientConnection = null; connectedName = null;
+        if (connection != null) connection.close();
+    }
     private static void stopHost() {
         HOST_RUNNING.set(false); spyMode = false;
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
