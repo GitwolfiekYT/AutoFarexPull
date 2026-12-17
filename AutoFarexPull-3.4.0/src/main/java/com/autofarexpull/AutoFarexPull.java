@@ -140,6 +140,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .then(ClientCommandManager.literal("host")
                                 .then(ClientCommandManager.literal("spymode").executes(ctx -> {
                             spyMode = !spyMode;
+                            savePersistentSettings();
                             feedback("SpyMode " + (spyMode ? "ВКЛЮЧЁН — Farex удерживает Shift." : "ВЫКЛЮЧЕН — Shift отпущен."), spyMode ? "light_purple" : "yellow");
                             return 1;
                         }))
@@ -173,6 +174,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 feedback("Это не люк. Координаты не сохранены.", "red"); return 0;
                             }
                             localStasis = pos;
+                            savePersistentSettings();
                             if (clientConnection != null) sendClient("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
                             feedback("Люк сохранён: " + pos.toShortString(), "green");
                             return 1;
@@ -229,8 +231,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Клиентов: " + PEERS.size(), "gray");
                             feedback("Relay: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl) + (hostRelayRoom == null ? "" : " | комната " + hostRelayRoom), "aqua"); return 1;
                         }))
-                        .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; feedback("Автоспасение включено.", "green"); return 1; }))
-                        .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; feedback("Автоспасение выключено.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; savePersistentSettings(); feedback("Автоспасение включено.", "green"); return 1; }))
+                        .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; savePersistentSettings(); feedback("Автоспасение выключено.", "yellow"); return 1; }))
                         .then(ClientCommandManager.literal("info").executes(ctx -> {
                             feedback("/afp host <login> <password> — запустить Host (порт 25586)", "gold");
                             feedback("/afp connect <ip> <login> <password> — прямое LAN TCP подключение", "aqua");
@@ -755,6 +757,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
             autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
             autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
+            autoEnabled = Boolean.parseBoolean(p.getProperty("autoRescue", "false"));
+            spyMode = Boolean.parseBoolean(p.getProperty("spyMode", "false"));
+            if (Boolean.parseBoolean(p.getProperty("stasis.set", "false"))) {
+                localStasis = new BlockPos(Integer.parseInt(p.getProperty("stasis.x", "0")),
+                        Integer.parseInt(p.getProperty("stasis.y", "0")),
+                        Integer.parseInt(p.getProperty("stasis.z", "0")));
+            }
             savedRole = p.getProperty("role", "");
             savedHostLogin = p.getProperty("host.login");
             savedHostPassword = p.getProperty("host.password");
@@ -782,6 +791,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("relay.url", relayBaseUrl == null ? DEFAULT_RELAY : relayBaseUrl);
             p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
             p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
+            p.setProperty("autoRescue", Boolean.toString(autoEnabled));
+            p.setProperty("spyMode", Boolean.toString(spyMode));
+            p.setProperty("stasis.set", Boolean.toString(localStasis != null));
+            if (localStasis != null) {
+                p.setProperty("stasis.x", Integer.toString(localStasis.getX()));
+                p.setProperty("stasis.y", Integer.toString(localStasis.getY()));
+                p.setProperty("stasis.z", Integer.toString(localStasis.getZ()));
+            }
             p.setProperty("role", savedRole == null ? "" : savedRole);
             put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
             put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
@@ -957,7 +974,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
             String line = new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
-            if (delegate instanceof RelayClientTransport relay) relay.setAuthenticated("WELCOME".equals(line));
+            if (delegate instanceof RelayClientTransport relay && "WELCOME".equals(line)) relay.setAuthenticated(true);
             return line;
         }
 
