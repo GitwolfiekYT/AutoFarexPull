@@ -408,11 +408,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
-        performHandshake(connection, login, password);
-        connection.setReadTimeout(0);
+        // Publish the transport before the handshake so /afp disconnect can cancel a client
+        // that is waiting for an offline Host to return.
         clientConnection = connection; connectedName = login;
-        feedback(successMessage, "green");
         try {
+            performHandshake(connection, login, password);
+            connection.setReadTimeout(0);
+            feedback(successMessage, "green");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if ("REAUTH".equals(line)) {
