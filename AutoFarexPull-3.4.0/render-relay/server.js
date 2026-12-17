@@ -79,6 +79,17 @@ async function persistRoom(code, room) {
     persistRoomsToDisk();
   }
 }
+
+async function updateRoomDisplayName(code, room) {
+  if (USE_SUPABASE) {
+    await supabaseRequest(
+      `afp_rooms?room_code=eq.${encodeURIComponent(code)}&owner_hash=eq.${encodeURIComponent(room.ownerHash)}`,
+      { method: 'PATCH', body: JSON.stringify({ display_name: room.name }) }
+    );
+  } else {
+    persistRoomsToDisk();
+  }
+}
 async function loadRooms() {
   if (USE_SUPABASE) {
     const rows = await supabaseRequest('afp_rooms?select=room_code,owner_hash,display_name&order=created_at.asc');
@@ -168,6 +179,15 @@ wss.on('connection', async (ws, req, url) => {
     if (room) {
       if (room.ownerHash !== ownerHash(token)) return closeQuietly(ws, 1008, 'room belongs to another host');
       if (room.host && room.host.readyState === WebSocket.OPEN) return closeQuietly(ws, 1008, 'host already online');
+      const hostName = clean(url.searchParams.get('name') || room.name || 'Host', 32);
+      if (room.name !== hostName) {
+        room.name = hostName;
+        try {
+          await updateRoomDisplayName(roomCode, room);
+        } catch (error) {
+          console.error('[AFP Relay] Could not update Host display name:', error.message);
+        }
+      }
     } else {
       if (rooms.size >= MAX_ROOMS) return closeQuietly(ws, 1013, 'relay full');
       room = {
