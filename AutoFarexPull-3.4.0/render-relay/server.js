@@ -136,7 +136,7 @@ const server = http.createServer((req, res) => {
       'cache-control': 'no-store',
       'access-control-allow-origin': '*'
     });
-    return res.end(lines.length ? `${lines.join('\\n')}\\n` : '');
+    return res.end(lines.length ? `${lines.join('\n')}\n` : '');
   }
   res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
   res.end('not found\\n');
