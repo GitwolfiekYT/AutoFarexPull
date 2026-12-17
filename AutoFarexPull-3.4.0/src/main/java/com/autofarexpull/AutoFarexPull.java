@@ -197,6 +197,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                                                 loadRelaySession();
                                                 saveRelayConfig();
                                                 savePersistentSettings();
+                                                RelayHostTransport active = relayHostTransport;
+                                                if (HOST_RUNNING.get() && active != null) active.close();
                                                 feedback("[Relay] Сервер сохранён: " + relayBaseUrl, "green");
                                             } catch (Exception e) { feedback("[Relay] Неверный адрес. Используй https://адрес-сервера", "red"); }
                                             return 1;
@@ -222,7 +224,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Соединение закрыто. Автовосстановление Client отключено.", "yellow"); return 1;
                         }))
                         .then(ClientCommandManager.literal("stop").executes(ctx -> {
-                            savedRole = ""; savePersistentSettings(); stopHost();
+                            savedRole = ""; stopHost(); savePersistentSettings();
                             feedback("Host остановлен. Автозапуск Host отключён.", "yellow"); return 1;
                         }))
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
@@ -255,6 +257,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void startHost(String login, String password, boolean captureProfile) {
         if (HOST_RUNNING.get()) { feedback("Host уже запущен.", "yellow"); return; }
         if (login.length() > 32 || password.length() < 4 || password.length() > 128) { feedback("Логин до 32 символов, пароль 4–128 символов.", "red"); return; }
+        disconnect();
         localLogin = login; localPassword = password;
         savedRole = "HOST"; savedHostLogin = login; savedHostPassword = password;
         if (captureProfile) saveHostWorldProfile(MinecraftClient.getInstance());
@@ -331,6 +334,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void connect(String host, int port, String login, String password, boolean remember) {
+        if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         disconnect();
         if (remember) {
             savedRole = "LAN_CLIENT"; savedClientMode = "LAN"; savedClientAddress = host;
@@ -362,6 +366,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void connectRelay(String room, String login, String password, boolean remember) {
+        if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
         disconnect();
         if (remember) {
@@ -912,20 +917,29 @@ public final class AutoFarexPull implements ClientModInitializer {
                 try {
                     relayBaseUrl = normalizeRelayBase(relayField.getText());
                     saveRelayConfig(); loadRelaySession(); savePersistentSettings();
+                    RelayHostTransport active = relayHostTransport;
+                    if (HOST_RUNNING.get() && active != null) active.close();
                     feedback("[Relay] Адрес сохранён: " + relayBaseUrl, "green");
                 } catch (Exception e) { feedback("Некорректный URL. Нужен адрес вида https://server", "red"); }
             }).dimensions(center - 145, 90, 140, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить на Render"), button -> {
                 relayField.setText(DEFAULT_RELAY);
                 relayBaseUrl = DEFAULT_RELAY;
-                try { saveRelayConfig(); loadRelaySession(); savePersistentSettings(); }
-                catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
+                try {
+                    saveRelayConfig(); loadRelaySession(); savePersistentSettings();
+                    RelayHostTransport active = relayHostTransport;
+                    if (HOST_RUNNING.get() && active != null) active.close();
+                } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
             }).dimensions(center + 5, 90, 140, 20).build());
             autoHostButton = addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
-                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel()); savePersistentSettings();
+                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
+                if (autoHostEnabled) sessionRestoreChecked = false;
+                savePersistentSettings();
             }).dimensions(center - 145, 122, 290, 20).build());
             autoClientButton = addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
-                autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel()); savePersistentSettings();
+                autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
+                if (autoResumeClient) sessionRestoreChecked = false;
+                savePersistentSettings();
             }).dimensions(center - 145, 148, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
                     .dimensions(center - 100, height - 28, 200, 20).build());
