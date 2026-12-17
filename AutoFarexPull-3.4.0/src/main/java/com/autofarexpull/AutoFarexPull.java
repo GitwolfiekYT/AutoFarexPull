@@ -208,7 +208,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
                         .then(ClientCommandManager.literal("discover").executes(ctx -> {
                             discoverHosts();
-                            feedback("Ищем Host одновременно в LAN и на настроенном Relay-сервере...", "aqua"); return 1;
+                            feedback("Ищем серверы в локальной сети и через Relay...", "aqua"); return 1;
                         }))
                         .then(ClientCommandManager.literal("relay")
                                 .then(ClientCommandManager.literal("set")
@@ -577,8 +577,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendDiscoveryCard("LAN • Локальная сеть", "Host: " + hostLogin + "   Адрес: " + host.getKey() + ":" + PORT,
                         "/afp joinlan " + host.getKey() + " " + hostLogin);
             }
-            if (foundHosts.isEmpty()) feedback("[LAN] Локальные Host не найдены.", "yellow");
-        } catch (Exception e) { feedback("[LAN] Поиск не удался: " + e.getMessage(), "red"); }
+            if (foundHosts.isEmpty()) feedback("В локальной сети серверы не найдены.", "yellow");
+        } catch (Exception e) { feedback("Не удалось выполнить поиск в локальной сети.", "red"); }
     }
 
     private static void sendDiscoveryCard(String heading, String description, String command) {
@@ -590,7 +590,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void discoverRelayRooms() {
-        if (relayBaseUrl.isBlank()) { feedback("[Relay] Сервер не настроен. Выполни /afp relay set <https://server>", "yellow"); return; }
+        if (relayBaseUrl.isBlank()) { feedback("Relay-сервер не настроен.", "yellow"); return; }
         try {
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
             HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(90)).GET().build();
@@ -606,8 +606,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         "/afp joinrelay " + room + " " + host);
                 count++;
             }
-            if (count == 0) feedback("[Relay] На сервере " + relayBaseUrl + " сейчас нет открытых комнат.", "yellow");
-        } catch (Exception e) { feedback("[Relay] Не удалось получить список комнат с " + relayBaseUrl + ": " + e.getMessage(), "red"); }
+            if (count == 0) feedback("На Relay сейчас нет доступных комнат.", "yellow");
+        } catch (Exception e) { feedback("Relay сейчас недоступен. Проверь подключение к интернету.", "red"); }
     }
 
     private static void loadRelayConfig() {
