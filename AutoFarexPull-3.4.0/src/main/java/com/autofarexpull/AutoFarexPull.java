@@ -110,6 +110,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile DatagramSocket discoverySocket;
     private static volatile boolean autoEnabled;
     private static long lastAutoPull;
+    private static long lastMissingStasisNotice;
     private static KeyBinding pullKey;
     private static RestoreView restoreView;
     private static final String DEFAULT_RELAY = "https://autofarexpull.onrender.com";
@@ -534,7 +535,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     : player.getHealth() <= 12.0f);
             long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
                 lastAutoPull = now;
-                if (localStasis == null) feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
+                if (localStasis == null) {
+                    if (now - lastMissingStasisNotice > 30_000_000_000L) {
+                        lastMissingStasisNotice = now;
+                        feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
+                    }
+                }
                 else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
                 else sendClient("ESCAPE");
             }
