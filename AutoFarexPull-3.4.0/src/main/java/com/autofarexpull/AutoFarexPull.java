@@ -582,8 +582,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendDiscoveryCard(String heading, String description, String command) {
-        Text card = Text.literal(heading + "\\n").styled(style -> style.withColor(0x55FFFF).withBold(true))
-                .append(Text.literal("   " + description + "\\n").styled(style -> style.withColor(0xCCCCCC)))
+        Text card = Text.literal(heading + "\n").styled(style -> style.withColor(0x55FFFF).withBold(true))
+                .append(Text.literal("   " + description + "\n").styled(style -> style.withColor(0xCCCCCC)))
                 .append(Text.literal("   [ ПОДКЛЮЧИТЬСЯ ]").styled(style -> style.withColor(0x55FF55)
                         .withBold(true).withUnderline(true).withClickEvent(new ClickEvent.RunCommand(command))));
         feedback(card);
