@@ -1,3 +1,8 @@
 {
-  "key.autofarexpull.pull": "AutoFarexPull: Спасение"
+  "key.autofarexpull.pull": "AutoFarexPull: Спасение",
+  "modmenu.nameTranslation.autofarexpull": "AutoFarexPull",
+  "modmenu.summaryTranslation.autofarexpull": "All-In-One эвакуация Minecraft по LAN и интернету.",
+  "modmenu.descriptionTranslation.autofarexpull": "Клиентский Fabric-мод: Host и Client в одном моде, комнаты с паролем, LAN Discovery и Relay, автопереподключение, сохранение сессий, эвакуация через люки, кнопки и рычаги, автоспасение и SpyMode.",
+  "autofarexpull.github": "Исходный код",
+  "autofarexpull.issues": "Сообщить об ошибке"
 }
