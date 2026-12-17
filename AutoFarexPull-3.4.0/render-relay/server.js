@@ -188,6 +188,9 @@ wss.on('connection', async (ws, req, url) => {
       if (client.readyState === WebSocket.OPEN) {
         send(client, 'STATUS|ONLINE');
         send(ws, `JOIN|${id}`);
+        const pending = client._afpPending || [];
+        client._afpPending = [];
+        for (const payload of pending) send(ws, `C|${id}|${payload}`);
       }
     }
     ws.on('message', raw => {
@@ -232,8 +235,15 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
-      if (message.startsWith('DATA|') && room.host && room.host.readyState === WebSocket.OPEN) {
-        send(room.host, `C|${clientId}|${message.slice(5)}`);
+      if (message.startsWith('DATA|')) {
+        const payload = message.slice(5);
+        if (room.host && room.host.readyState === WebSocket.OPEN) {
+          send(room.host, `C|${clientId}|${payload}`);
+        } else {
+          // Keep the client's encrypted authentication frame until its Host returns.
+          const pending = ws._afpPending || (ws._afpPending = []);
+          if (pending.length < 32) pending.push(payload);
+        }
       }
     });
     ws.on('close', () => {
