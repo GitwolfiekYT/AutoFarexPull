@@ -71,6 +71,10 @@ async function persistRoom(code, room) {
         display_name: room.name
       })
     });
+    const rows = await supabaseRequest(`afp_rooms?room_code=eq.${encodeURIComponent(code)}&select=owner_hash`);
+    if (!rows.length || rows[0].owner_hash !== room.ownerHash) {
+      throw new Error('room code is already permanently assigned to another Host');
+    }
   } else {
     persistRoomsToDisk();
   }
