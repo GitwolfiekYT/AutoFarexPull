@@ -1,0 +1,738 @@
+package com.autofarexpull;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.minecraft.block.BlockState;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.text.Text;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+import net.minecraft.registry.RegistryKey;
+import org.lwjgl.glfw.GLFW;
+
+import javax.crypto.Mac;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.*;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.InterfaceAddress;
+import java.net.Inet4Address;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.WebSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletionStage;
+
+/**
+ * AutoFarexPull All-In-One. Networking is entirely inside the Fabric client.
+ * Host exposes both direct LAN TCP and an optional outbound WebSocket relay connection.
+ */
+public final class AutoFarexPull implements ClientModInitializer {
+    private static final String TAG = "[AFP] ";
+    private static final int PORT = 25586;
+    private static final int DISCOVERY_PORT = 25587;
+    private static final long AUTO_COOLDOWN_NANOS = 4_000_000_000L;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final AtomicBoolean HOST_RUNNING = new AtomicBoolean(false);
+    private static final Map<String, ClientPeer> PEERS = new ConcurrentHashMap<>();
+    private static final Queue<RescueRequest> RESCUE_QUEUE = new ConcurrentLinkedQueue<>();
+    private static volatile String localLogin;
+    private static volatile ServerSocket hostServer;
+    private static volatile String localPassword;
+    private static volatile String connectedName;
+    private static volatile LineConnection clientConnection;
+    private static volatile String relayBaseUrl = "https://autofarexpull.onrender.com";
+    private static volatile String relayRoomCode;
+    private static volatile String relayOwnerToken;
+    private static volatile RelayHostTransport relayHostTransport;
+    private static volatile String hostRelayRoom;
+    private static volatile BlockPos localStasis;
+    private static volatile boolean spyMode;
+    private static boolean spySneakForced;
+    private static volatile Vec3d hostAnchor;
+    private static volatile RegistryKey<World> hostAnchorDimension;
+    private static volatile boolean returningToAnchor;
+    private static float returnSavedYaw;
+    private static float returnSavedPitch;
+    private static volatile DatagramSocket discoverySocket;
+    private static volatile boolean autoEnabled;
+    private static long lastAutoPull;
+    private static KeyBinding pullKey;
+    private static RestoreView restoreView;
+    private static final String EOF = "\u0000AFP_EOF";
+
+    @Override public void onInitializeClient() {
+        loadRelayConfig();
+        loadRelaySession();
+        KeyBinding.Category category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("autofarexpull", "controls"));
+        pullKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.pull", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_PAGE_UP, category));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
+                ClientCommandManager.literal("afp")
+                        .then(ClientCommandManager.literal("host")
+                                .then(ClientCommandManager.literal("spymode").executes(ctx -> {
+                            spyMode = !spyMode;
+                            feedback("SpyMode " + (spyMode ? "ВКЛЮЧЁН — Farex удерживает Shift." : "ВЫКЛЮЧЕН — Shift отпущен."), spyMode ? "light_purple" : "yellow");
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.argument("login", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("password", StringArgumentType.word())
+                                                .executes(ctx -> {
+                                                    String login = StringArgumentType.getString(ctx, "login");
+                                                    String password = StringArgumentType.getString(ctx, "password");
+                                                    startHost(login, password);
+                                                    feedback("Host запускается на порту " + PORT + ". Логин: " + login, "gold");
+                                                    return 1;
+                                                }))))
+                        .then(ClientCommandManager.literal("connect")
+                                .then(ClientCommandManager.argument("address", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("login", StringArgumentType.word())
+                                                .then(ClientCommandManager.argument("password", StringArgumentType.word())
+                                                        .executes(ctx -> {
+                                                            connect(StringArgumentType.getString(ctx, "address"), PORT,
+                                                                    StringArgumentType.getString(ctx, "login"),
+                                                                    StringArgumentType.getString(ctx, "password"));
+                                                            feedback("Подключение к " + StringArgumentType.getString(ctx, "address") + ":" + PORT + "...", "aqua");
+                                                            return 1;
+                                                        })))))
+                        .then(ClientCommandManager.literal("stasisat").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+                                feedback("Сначала наведи прицел на блок.", "red"); return 0;
+                            }
+                            BlockPos pos = hit.getBlockPos().toImmutable();
+                            if (mc.world == null || !mc.world.getBlockState(pos).isIn(BlockTags.TRAPDOORS)) {
+                                feedback("Это не люк. Координаты не сохранены.", "red"); return 0;
+                            }
+                            localStasis = pos;
+                            if (clientConnection != null) sendClient("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
+                            feedback("Люк сохранён: " + pos.toShortString(), "green");
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("pull").executes(ctx -> {
+                            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                            else sendClient("ESCAPE");
+                            feedback("Запрос спасения отправлен.", "gold"); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("discover").executes(ctx -> {
+                            discoverHosts();
+                            feedback("Ищем Host одновременно в LAN и на настроенном Relay-сервере...", "aqua"); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("relay")
+                                .then(ClientCommandManager.literal("set")
+                                        .then(ClientCommandManager.argument("url", StringArgumentType.greedyString()).executes(ctx -> {
+                                            String url = StringArgumentType.getString(ctx, "url");
+                                            try {
+                                                relayBaseUrl = normalizeRelayBase(url);
+                                                loadRelaySession();
+                                                saveRelayConfig();
+                                                feedback("[Relay] Сервер сохранён: " + relayBaseUrl, "green");
+                                            } catch (Exception e) { feedback("[Relay] Неверный адрес. Используй https://адрес-сервера", "red"); }
+                                            return 1;
+                                        })))
+                                .then(ClientCommandManager.literal("connect")
+                                        .then(ClientCommandManager.argument("room", StringArgumentType.word())
+                                                .then(ClientCommandManager.argument("login", StringArgumentType.word())
+                                                        .then(ClientCommandManager.argument("password", StringArgumentType.word()).executes(ctx -> {
+                                                            connectRelay(StringArgumentType.getString(ctx, "room"), StringArgumentType.getString(ctx, "login"), StringArgumentType.getString(ctx, "password"));
+                                                            feedback("[Relay] Подключаемся к комнате " + StringArgumentType.getString(ctx, "room") + " на " + relayBaseUrl, "aqua");
+                                                            return 1;
+                                                        })))))
+                                .then(ClientCommandManager.literal("status").executes(ctx -> {
+                                    feedback("[Relay] Сервер: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl), "aqua");
+                                    feedback("[Relay] Комната Host: " + (hostRelayRoom == null ? (relayRoomCode == null ? "ещё не создана" : relayRoomCode + " (сохранена)") : hostRelayRoom), "gray"); return 1;
+                                })))
+                        .then(ClientCommandManager.literal("clients").executes(ctx -> {
+                            feedback("Подключено клиентов: " + PEERS.size(), "aqua");
+                            PEERS.keySet().forEach(n -> feedback(" • " + n, "gray")); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("disconnect").executes(ctx -> { disconnect(); feedback("Соединение закрыто.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("stop").executes(ctx -> { stopHost(); feedback("Host остановлен.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("status").executes(ctx -> {
+                            feedback("Режим: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
+                            feedback("Твой люк: " + (localStasis == null ? "не задан" : localStasis.toShortString()), "aqua");
+                            feedback("Клиентов: " + PEERS.size(), "gray");
+                            feedback("Relay: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl) + (hostRelayRoom == null ? "" : " | комната " + hostRelayRoom), "aqua"); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; feedback("Автоспасение включено.", "green"); return 1; }))
+                        .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; feedback("Автоспасение выключено.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("info").executes(ctx -> {
+                            feedback("/afp host <login> <password> — запустить Host (порт 25586)", "gold");
+                            feedback("/afp connect <ip> <login> <password> — прямое LAN TCP подключение", "aqua");
+                            feedback("Relay по умолчанию: https://autofarexpull.onrender.com; смена: /afp relay set <https://server>", "aqua");
+                            feedback("/afp relay connect <room> <login> <password> — подключиться через Relay", "aqua");
+                            feedback("/afp relay status — адрес сервера и текущая комната", "aqua");
+                            feedback("/afp stasisat — сохранить люк; /afp discover — поиск в LAN и Relay", "green");
+                            feedback("/afp pull — тест спасения; /afp clients; /afp disconnect", "light_purple");
+                            feedback("/afp host spymode — переключить постоянный Shift.", "light_purple"); return 1;
+                        }))
+        ));
+        ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
+        System.out.println(TAG + "All-In-One initialized");
+    }
+
+    private static void startHost(String login, String password) {
+        if (HOST_RUNNING.get()) { feedback("Host уже запущен.", "yellow"); return; }
+        if (login.length() > 32 || password.length() < 4 || password.length() > 128) { feedback("Логин до 32 символов, пароль 4–128 символов.", "red"); return; }
+        localLogin = login; localPassword = password;
+        Thread t = new Thread(() -> {
+            try (ServerSocket server = new ServerSocket(PORT)) {
+                hostServer = server;
+                HOST_RUNNING.set(true);
+                MinecraftClient mc = MinecraftClient.getInstance();
+                mc.execute(() -> {
+                    if (mc.player != null && mc.world != null) {
+                        hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
+                        hostAnchorDimension = mc.world.getRegistryKey();
+                        feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
+                    }
+                });
+                startDiscoveryResponder();
+                startRelayHost();
+                feedback("Host готов. LAN порт " + PORT + ". Relay запускается параллельно.", "green");
+                while (HOST_RUNNING.get()) {
+                    Socket socket = server.accept();
+                    Thread peerThread = new Thread(() -> {
+                        try { handlePeer(new TcpLineConnection(socket)); }
+                        catch (IOException e) { try { socket.close(); } catch (IOException ignored) { } }
+                    }, "AFP-peer-" + socket.getRemoteSocketAddress());
+                    peerThread.setDaemon(true); peerThread.start();
+                }
+            } catch (IOException e) { if (HOST_RUNNING.get()) feedback("Ошибка Host: " + e.getMessage(), "red"); }
+            finally {
+                HOST_RUNNING.set(false); hostServer = null;
+                for (ClientPeer peer : PEERS.values()) peer.connection.close();
+                PEERS.clear();
+                RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null;
+                if (relay != null) relay.close();
+                DatagramSocket ds = discoverySocket; discoverySocket = null;
+                if (ds != null) ds.close();
+            }
+        }, "AFP-host"); t.setDaemon(true); t.start();
+    }
+
+    private static void handlePeer(LineConnection connection) {
+        String name = "unknown";
+        try (connection) {
+            String hello = connection.readLine();
+            if (hello == null || !hello.startsWith("HELLO|")) return;
+            name = hello.substring(6).replaceAll("[^A-Za-z0-9_.-]", "_");
+            if (localLogin == null || !localLogin.equals(name)) { connection.writeLine("DENIED"); return; }
+            byte[] salt = new byte[16], nonce = new byte[32]; RANDOM.nextBytes(salt); RANDOM.nextBytes(nonce);
+            connection.writeLine("CHALLENGE|" + Base64.getEncoder().encodeToString(salt) + "|" + Base64.getEncoder().encodeToString(nonce));
+            String proof = connection.readLine();
+            byte[] expected = hmac(derive(localPassword.toCharArray(), salt), nonce);
+            if (proof == null || !MessageDigest.isEqual(expected, Base64.getDecoder().decode(proof))) { connection.writeLine("DENIED"); return; }
+            connection.writeLine("WELCOME");
+            connection.setReadTimeout(0);
+            name = name + "-" + Long.toUnsignedString(RANDOM.nextLong(), 36);
+            ClientPeer peer = new ClientPeer(name, connection); PEERS.put(name, peer);
+            feedback("Подключился клиент: " + name, "aqua");
+            String line;
+            while ((line = connection.readLine()) != null && !EOF.equals(line)) {
+                if (line.startsWith("SET|")) {
+                    String[] parts = line.split("\\|");
+                    if (parts.length == 4) {
+                        BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+                        peer.stasis = pos; feedback(name + " назначил люк " + pos.toShortString(), "light_purple");
+                    }
+                } else if (line.equals("ESCAPE")) RESCUE_QUEUE.add(new RescueRequest(name, peer.stasis));
+            }
+        } catch (Exception e) { System.out.println(TAG + "peer disconnected: " + name + " (" + e.getMessage() + ")"); }
+        finally { PEERS.remove(name); feedback("Отключился клиент: " + name, "gray"); }
+    }
+
+    private static void connect(String host, int port, String login, String password) {
+        disconnect();
+        Thread t = new Thread(() -> {
+            TcpLineConnection connection = null;
+            try {
+                connection = new TcpLineConnection(new Socket(host, port));
+                authenticateAndRunClient(connection, login, password, "Подключено к Host как " + login);
+            } catch (Exception e) { feedback("Не удалось подключиться: " + e.getMessage(), "red"); if (connection != null) connection.close(); }
+        }, "AFP-connect"); t.setDaemon(true); t.start();
+    }
+
+    private static void connectRelay(String room, String login, String password) {
+        if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
+        disconnect();
+        Thread t = new Thread(() -> {
+            RelayClientTransport transport = null;
+            try {
+                transport = new RelayClientTransport();
+                transport.connect(relayWebSocketUri("client", room, login));
+                authenticateAndRunClient(transport, login, password, "[Relay] Подключено к комнате " + room + " как " + login);
+            } catch (Exception e) { feedback("[Relay] Не удалось подключиться: " + e.getMessage(), "red"); if (transport != null) transport.close(); }
+        }, "AFP-relay-connect"); t.setDaemon(true); t.start();
+    }
+
+    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
+        connection.writeLine("HELLO|" + login);
+        String challenge = connection.readLine();
+        if (challenge == null || challenge.equals("DENIED")) throw new IOException("Host отклонил логин");
+        String[] parts = challenge.split("\\|");
+        if (parts.length != 3 || !parts[0].equals("CHALLENGE")) throw new IOException("Некорректный ответ Host");
+        byte[] salt = Base64.getDecoder().decode(parts[1]), nonce = Base64.getDecoder().decode(parts[2]);
+        connection.writeLine(Base64.getEncoder().encodeToString(hmac(derive(password.toCharArray(), salt), nonce)));
+        if (!"WELCOME".equals(connection.readLine())) throw new IOException("Неверный логин или пароль");
+        connection.setReadTimeout(0);
+        clientConnection = connection; connectedName = login;
+        feedback(successMessage, "green");
+        try {
+            String line;
+            while ((line = connection.readLine()) != null && !EOF.equals(line)) {
+                if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
+                else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
+            }
+        } finally {
+            if (clientConnection == connection) { clientConnection = null; connectedName = null; }
+            connection.close();
+        }
+    }
+
+    private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+    private static void disconnect() { LineConnection connection = clientConnection; clientConnection = null; connectedName = null; if (connection != null) connection.close(); }
+    private static void stopHost() {
+        HOST_RUNNING.set(false); spyMode = false;
+        MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
+        ServerSocket server = hostServer; if (server != null) try { server.close(); } catch (IOException ignored) { }
+        DatagramSocket ds = discoverySocket; if (ds != null) ds.close();
+        RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null; if (relay != null) relay.close();
+    }
+
+    private static void tick(MinecraftClient mc) {
+        while (pullKey.wasPressed()) {
+            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE");
+        }
+        if (restoreView != null && mc.player != null) {
+            mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
+        }
+        if (spyMode && HOST_RUNNING.get()) {
+            mc.options.sneakKey.setPressed(true);
+            spySneakForced = true;
+        } else if (spySneakForced) {
+            mc.options.sneakKey.setPressed(false);
+            spySneakForced = false;
+        }
+        tickReturnToAnchor(mc);
+        ClientPlayerEntity player = mc.player;
+        if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
+            boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
+            int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
+            // If a Totem is already in either hand, preserve the existing behaviour: do not pull.
+            // Otherwise use the requested thresholds: inventory Totem <= 9 HP; no Totem <= 12 HP.
+            boolean hasInventoryTotem = total > 0;
+            boolean danger = !handTotem && (hasInventoryTotem
+                    ? player.getHealth() <= 9.0f
+                    : player.getHealth() <= 12.0f);
+            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) { lastAutoPull = now; if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE"); }
+        }
+        if (HOST_RUNNING.get() && !RESCUE_QUEUE.isEmpty()) {
+            RescueRequest request = RESCUE_QUEUE.poll();
+            if (request != null) aimAndInteract(mc, request);
+        }
+    }
+
+    /** LAN discovery is broadcast-based; it never exposes credentials. */
+    private static void startDiscoveryResponder() {
+        Thread t = new Thread(() -> {
+            try (DatagramSocket socket = new DatagramSocket(null)) {
+                socket.setReuseAddress(true);
+                socket.bind(new InetSocketAddress(DISCOVERY_PORT));
+                socket.setBroadcast(true);
+                discoverySocket = socket;
+                byte[] buf = new byte[256];
+                while (HOST_RUNNING.get() && !socket.isClosed()) {
+                    DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                    socket.receive(packet);
+                    String msg = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8);
+                    if ("AFP_DISCOVER".equals(msg)) {
+                        byte[] reply = ("AFP_HOST|" + PORT + "|" + (localLogin == null ? "Farex" : localLogin)).getBytes(StandardCharsets.UTF_8);
+                        socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
+                    }
+                }
+            } catch (IOException e) {
+                if (HOST_RUNNING.get()) feedback("LAN discovery: " + e.getMessage(), "red");
+            }
+        }, "AFP-LAN-discovery");
+        t.setDaemon(true); t.start();
+    }
+
+    private static void discoverHosts() {
+        Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-search"); lan.setDaemon(true); lan.start();
+        Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-search"); relay.setDaemon(true); relay.start();
+    }
+
+    private static void discoverLanHosts() {
+        Set<String> targets = new LinkedHashSet<>(); targets.add("255.255.255.255");
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface ni = interfaces.nextElement();
+                try {
+                    if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                    for (InterfaceAddress address : ni.getInterfaceAddresses()) {
+                        if (address.getAddress() instanceof Inet4Address && address.getBroadcast() != null) targets.add(address.getBroadcast().getHostAddress());
+                    }
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        Map<String, String> foundHosts = new LinkedHashMap<>();
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setBroadcast(true); socket.setSoTimeout(350);
+            byte[] ask = "AFP_DISCOVER".getBytes(StandardCharsets.UTF_8);
+            for (String target : targets) try { socket.send(new DatagramPacket(ask, ask.length, InetAddress.getByName(target), DISCOVERY_PORT)); } catch (IOException ignored) { }
+            long until = System.currentTimeMillis() + 3200;
+            while (System.currentTimeMillis() < until) {
+                byte[] data = new byte[512]; DatagramPacket response = new DatagramPacket(data, data.length);
+                try { socket.receive(response); } catch (java.net.SocketTimeoutException timeout) { continue; }
+                String value = new String(response.getData(), response.getOffset(), response.getLength(), StandardCharsets.UTF_8);
+                if (value.startsWith("AFP_HOST|")) foundHosts.put(response.getAddress().getHostAddress(), value.substring(9));
+            }
+            for (Map.Entry<String, String> host : foundHosts.entrySet()) {
+                String[] details = host.getValue().split("\\|", 2);
+                String hostLogin = details.length > 1 ? details[1] : "<логин>";
+                feedback("[LAN] Host: " + host.getKey() + " (" + host.getValue() + "). /afp connect " + host.getKey() + " " + hostLogin + " <пароль>", "green");
+            }
+            if (foundHosts.isEmpty()) feedback("[LAN] Локальные Host не найдены.", "yellow");
+        } catch (Exception e) { feedback("[LAN] Поиск не удался: " + e.getMessage(), "red"); }
+    }
+
+    private static void discoverRelayRooms() {
+        if (relayBaseUrl.isBlank()) { feedback("[Relay] Сервер не настроен. Выполни /afp relay set <https://server>", "yellow"); return; }
+        try {
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(90)).GET().build();
+            String body = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body();
+            int count = 0;
+            for (String line : body.split("\\R")) {
+                if (line.isBlank()) continue;
+                String[] fields = line.split("\\|", 3); if (fields.length < 2) continue;
+                String room = fields[0], host = fields[1], clients = fields.length > 2 ? fields[2] : "0";
+                String state = fields.length > 3 && fields[3].equals("waiting") ? "Host offline — клиенты могут ждать" : "Host online";
+                feedback("[Relay] Комната " + room + " — " + state + ", Host: " + host + ", игроков: " + clients + ". /afp relay connect " + room + " " + host + " <пароль>  (сервер: " + relayBaseUrl + ")", "aqua");
+                count++;
+            }
+            if (count == 0) feedback("[Relay] На сервере " + relayBaseUrl + " сейчас нет открытых комнат.", "yellow");
+        } catch (Exception e) { feedback("[Relay] Не удалось получить список комнат с " + relayBaseUrl + ": " + e.getMessage(), "red"); }
+    }
+
+    private static void loadRelayConfig() {
+        try {
+            Path file = FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay.txt");
+            if (Files.exists(file)) relayBaseUrl = normalizeRelayBase(Files.readString(file, StandardCharsets.UTF_8).trim());
+            else relayBaseUrl = "https://autofarexpull.onrender.com";
+        } catch (Exception e) { System.out.println(TAG + "Could not load relay config: " + e.getMessage()); }
+    }
+    private static void saveRelayConfig() throws IOException {
+        Path file = FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay.txt");
+        Files.createDirectories(file.getParent()); Files.writeString(file, relayBaseUrl, StandardCharsets.UTF_8);
+    }
+    private static String normalizeRelayBase(String value) {
+        String url = value.trim().replaceAll("/+$", "");
+        if (url.startsWith("wss://")) url = "https://" + url.substring(6);
+        if (url.startsWith("ws://")) url = "http://" + url.substring(5);
+        URI uri = URI.create(url);
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) || uri.getHost() == null || !uri.getRawPath().isEmpty() || uri.getRawQuery() != null || uri.getRawFragment() != null)
+            throw new IllegalArgumentException("Expected http(s) URL");
+        return url;
+    }
+    private static URI relayWebSocketUri(String role, String room, String name) {
+        return relayWebSocketUri(role, room, name, null);
+    }
+    private static URI relayWebSocketUri(String role, String room, String name, String ownerToken) {
+        String base = relayBaseUrl.startsWith("https://") ? "wss://" + relayBaseUrl.substring(8) : "ws://" + relayBaseUrl.substring(7);
+        String uri = base + "/relay?role=" + role + "&room=" + encode(room) + "&name=" + encode(name);
+        if (ownerToken != null) uri += "&owner=" + encode(ownerToken);
+        return URI.create(uri);
+    }
+    private static String ensureRelayIdentity() throws IOException {
+        if (relayRoomCode == null || relayOwnerToken == null) {
+            relayRoomCode = newRoomCode();
+            relayOwnerToken = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+            saveRelaySession();
+        }
+        return relayRoomCode;
+    }
+    private static Path relaySessionFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay-sessions.properties"); }
+    private static String relaySessionKey() {
+        try { byte[] hash = MessageDigest.getInstance("SHA-256").digest(relayBaseUrl.getBytes(StandardCharsets.UTF_8)); return "relay." + HexFormat.of().formatHex(hash); }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
+    private static synchronized void loadRelaySession() {
+        try {
+            Properties props = new Properties(); Path file = relaySessionFile();
+            if (Files.exists(file)) try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { props.load(r); }
+            String key = relaySessionKey(); relayRoomCode = props.getProperty(key + ".room"); relayOwnerToken = props.getProperty(key + ".owner");
+            if (relayRoomCode != null && !relayRoomCode.matches("[A-Z0-9]{6,16}")) relayRoomCode = null;
+            if (relayOwnerToken != null && !relayOwnerToken.matches("[A-Fa-f0-9]{32,128}")) relayOwnerToken = null;
+        } catch (Exception e) { feedback("[Relay] Не удалось загрузить сохранённую комнату: " + e.getMessage(), "red"); }
+    }
+    private static synchronized void saveRelaySession() throws IOException {
+        Properties props = new Properties(); Path file = relaySessionFile();
+        if (Files.exists(file)) try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { props.load(r); }
+        String key = relaySessionKey(); props.setProperty(key + ".room", relayRoomCode); props.setProperty(key + ".owner", relayOwnerToken);
+        Files.createDirectories(file.getParent()); try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) { props.store(w, "AutoFarexPull persistent Relay identities"); }
+    }
+    private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+    private static String newRoomCode() {
+        final String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        StringBuilder out = new StringBuilder(6); for (int i = 0; i < 6; i++) out.append(alphabet.charAt(RANDOM.nextInt(alphabet.length()))); return out.toString();
+    }
+    private static void startRelayHost() {
+        if (relayBaseUrl.isBlank()) { feedback("[Relay] Не настроен. LAN работает; настрой Render: /afp relay set <https://server>", "yellow"); return; }
+        Thread t = new Thread(() -> {
+            while (HOST_RUNNING.get()) {
+                RelayHostTransport transport = new RelayHostTransport();
+                try {
+                    String room = ensureRelayIdentity();
+                    transport.connect(relayWebSocketUri("host", room, localLogin == null ? "Host" : localLogin, relayOwnerToken));
+                    if (!HOST_RUNNING.get()) { transport.close(); return; }
+                    relayHostTransport = transport; hostRelayRoom = room;
+                    feedback("[Relay] Host опубликован! Сервер: " + relayBaseUrl + " | Комната: " + room, "green");
+                    transport.awaitClosed();
+                    if (relayHostTransport == transport) { relayHostTransport = null; hostRelayRoom = null; }
+                    if (!HOST_RUNNING.get()) return;
+                    feedback("[Relay] Соединение потеряно. Переподключаю Host; LAN продолжает работать.", "red");
+                    transport.close();
+                    Thread.sleep(5000);
+                } catch (Exception e) {
+                    transport.close();
+                    if (!HOST_RUNNING.get()) return;
+                    feedback("[Relay] Не удалось подключиться к " + relayBaseUrl + ": " + e.getMessage() + ". Повтор через 10 секунд; LAN работает.", "red");
+                    try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                }
+            }
+        }, "AFP-relay-host"); t.setDaemon(true); t.start();
+    }
+
+    private interface LineConnection extends AutoCloseable {
+        String readLine() throws Exception;
+        void writeLine(String line);
+        default void setReadTimeout(int millis) { }
+        @Override void close();
+    }
+    private static final class TcpLineConnection implements LineConnection {
+        private final Socket socket; private final BufferedReader in; private final PrintWriter out;
+        TcpLineConnection(Socket socket) throws IOException {
+            this.socket = socket; socket.setSoTimeout(15000);
+            in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+        }
+        public String readLine() throws IOException { return in.readLine(); }
+        public void writeLine(String line) { synchronized (out) { out.println(line); } }
+        public void setReadTimeout(int millis) { try { socket.setSoTimeout(millis); } catch (IOException ignored) { } }
+        public void close() { try { socket.close(); } catch (IOException ignored) { } }
+    }
+    private static final class RelayVirtualConnection implements LineConnection {
+        private final RelayHostTransport owner; private final String clientId; private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>();
+        RelayVirtualConnection(RelayHostTransport owner, String clientId) { this.owner = owner; this.clientId = clientId; }
+        void offer(String line) { incoming.offer(line); }
+        public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
+        public void writeLine(String line) { owner.sendTo(clientId, line); }
+        public void close() { incoming.offer(EOF); owner.remove(clientId); }
+    }
+    private static final class RelayHostTransport implements WebSocket.Listener, AutoCloseable {
+        private volatile WebSocket ws; private volatile String failure; private final CountDownLatch ready = new CountDownLatch(1); private final CountDownLatch closed = new CountDownLatch(1);
+        private final Map<String, RelayVirtualConnection> clients = new ConcurrentHashMap<>(); private final StringBuilder fragments = new StringBuilder();
+        void connect(URI uri) throws Exception {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
+            if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Relay не подтвердил создание комнаты");
+            if (failure != null) throw new IOException(failure);
+        }
+        public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
+        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            fragments.append(data);
+            if (last) { String msg = fragments.toString(); fragments.setLength(0); handle(msg); }
+            webSocket.request(1); return null;
+        }
+        private void handle(String msg) {
+            if (msg.startsWith("READY|")) { ready.countDown(); return; }
+            if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.startsWith("JOIN|")) {
+                String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
+                Thread t = new Thread(() -> handlePeer(c), "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
+            }
+            if (msg.startsWith("C|")) {
+                int split = msg.indexOf('|', 2); if (split > 0) {
+                    RelayVirtualConnection c = clients.get(msg.substring(2, split));
+                    if (c != null) try { c.offer(new String(Base64.getDecoder().decode(msg.substring(split + 1)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
+                }
+                return;
+            }
+            if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
+        }
+        void sendTo(String id, String line) {
+            WebSocket socket = ws; if (socket != null && socket.isOutputClosed() == false)
+                socket.sendText("H|" + id + "|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true);
+        }
+        void remove(String id) { RelayVirtualConnection c = clients.remove(id); if (c != null) c.offer(EOF); }
+        void awaitClosed() throws InterruptedException { closed.await(); }
+        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Relay отклонил Host: " + reason; closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); return null; }
+        public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); ready.countDown(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
+        public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "host stopped"); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
+    }
+    private static final class RelayClientTransport implements LineConnection, WebSocket.Listener {
+        private volatile WebSocket ws; private volatile String failure; private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
+        void connect(URI uri) throws Exception {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
+            if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Комната не найдена на указанном Relay-сервере");
+            if (failure != null) throw new IOException(failure);
+        }
+        public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
+        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            fragments.append(data);
+            if (last) {
+                String msg = fragments.toString(); fragments.setLength(0);
+                if (msg.startsWith("READY|")) ready.countDown();
+                else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
+                else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
+                else if (msg.equals("CLOSED")) incoming.offer("CLOSED");
+                else if (msg.startsWith("STATUS|")) feedback("[Relay] " + (msg.endsWith("WAITING") ? "Host отключён. Ожидаю его возвращения; переподключение будет автоматическим." : "Host снова в сети. Восстанавливаю сессию."), "aqua");
+            }
+            webSocket.request(1); return null;
+        }
+        public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
+        public void writeLine(String line) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("DATA|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true); }
+        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
+        public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
+        public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "client disconnected"); incoming.offer(EOF); }
+    }
+
+    /** Walks back to the position where Host was started. This is intentionally conservative. */
+    private static void tickReturnToAnchor(MinecraftClient mc) {
+        ClientPlayerEntity p = mc.player;
+        if (!HOST_RUNNING.get() || p == null || mc.world == null) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
+        if (hostAnchor == null || hostAnchorDimension == null) {
+            hostAnchor = new Vec3d(p.getX(), p.getY(), p.getZ());
+            hostAnchorDimension = mc.world.getRegistryKey();
+            feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
+        }
+        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle() || p.isTouchingWater() || !p.isOnGround() || mc.currentScreen != null) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
+        double dx = hostAnchor.x - p.getX(), dz = hostAnchor.z - p.getZ();
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        if (distance <= 0.65) {
+            if (returningToAnchor) {
+                releaseReturnKeys(mc);
+                p.setYaw(returnSavedYaw); p.setPitch(returnSavedPitch);
+                feedback("Farex вернулся на исходную позицию.", "green");
+            }
+            returningToAnchor = false;
+            return;
+        }
+        if (!returningToAnchor) {
+            returningToAnchor = true; returnSavedYaw = p.getYaw(); returnSavedPitch = p.getPitch();
+            feedback("Farex смещён. Возвращаюсь на исходную позицию...", "yellow");
+        }
+        float targetYaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        p.setYaw(targetYaw);
+        p.setPitch(0.0f);
+        mc.options.forwardKey.setPressed(true);
+        mc.options.sprintKey.setPressed(false);
+        // Jump only when an obstacle is directly ahead and the player is grounded.
+        if (p.horizontalCollision) mc.options.jumpKey.setPressed(true);
+        else mc.options.jumpKey.setPressed(false);
+    }
+
+    private static void releaseReturnKeys(MinecraftClient mc) {
+        mc.options.forwardKey.setPressed(false); mc.options.jumpKey.setPressed(false);
+        mc.options.sprintKey.setPressed(false);
+    }
+
+    private static void abortReturn(MinecraftClient mc) {
+        releaseReturnKeys(mc);
+        if (mc.player != null) { mc.player.setYaw(returnSavedYaw); mc.player.setPitch(returnSavedPitch); }
+        returningToAnchor = false;
+    }
+
+    private static void aimAndInteract(MinecraftClient mc, RescueRequest request) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null) return;
+        BlockPos target = request.pos;
+        if (target == null) { feedback("У клиента " + request.owner + " ещё не задан люк!", "red"); return; }
+        BlockState state = mc.world.getBlockState(target);
+        if (!state.isIn(BlockTags.TRAPDOORS)) { feedback("Цель " + request.owner + " больше не является люком: " + target.toShortString(), "red"); return; }
+        Vec3d eye = player.getEyePos(); Vec3d center = Vec3d.ofCenter(target);
+        double dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float pitch = (float)-Math.toDegrees(Math.atan2(dy, horizontal));
+        float oldYaw = player.getYaw(), oldPitch = player.getPitch();
+        player.setYaw(yaw); player.setPitch(pitch);
+        HitResult hit = player.raycast(5.0, 1.0f, false);
+        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)
+                && mc.world.getBlockState(target).isIn(BlockTags.TRAPDOORS)) {
+            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            restoreView = new RestoreView(oldYaw, oldPitch);
+            feedback("Спасение: " + request.owner + " — ПКМ по " + target.toShortString(), "gold");
+        } else {
+            player.setYaw(oldYaw); player.setPitch(oldPitch);
+            feedback("Не удалось точно навестись на люк " + request.owner + ". ПКМ НЕ нажимали.", "red");
+        }
+    }
+
+    private static byte[] derive(char[] password, byte[] salt) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(password, salt, 120_000, 256);
+        try { return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded(); }
+        finally { spec.clearPassword(); Arrays.fill(password, '\0'); }
+    }
+    private static byte[] hmac(byte[] key, byte[] data) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256"); mac.init(new SecretKeySpec(key, "HmacSHA256")); return mac.doFinal(data);
+    }
+    private static void feedback(String message, String color) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc != null) mc.execute(() -> { if (mc.player != null) mc.player.sendMessage(Text.literal(TAG + message).styled(s -> s.withColor(switch (color) {
+            case "green" -> 0x55FF55; case "red" -> 0xFF5555; case "aqua" -> 0x55FFFF; case "gold" -> 0xFFAA00;
+            case "light_purple" -> 0xFF55FF; case "yellow" -> 0xFFFF55; default -> 0xAAAAAA;
+        })), false); });
+    }
+    private record RescueRequest(String owner, BlockPos pos) { }
+    private record RestoreView(float yaw, float pitch) { }
+    private static final class ClientPeer {
+        final String name; final LineConnection connection; volatile BlockPos stasis;
+        ClientPeer(String name, LineConnection connection) { this.name = name; this.connection = connection; }
+    }
+}

@@ -1,0 +1,151 @@
+'use strict';
+
+const http = require('node:http');
+const { WebSocketServer, WebSocket } = require('ws');
+const { randomUUID, createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PORT = Number(process.env.PORT || 10000);
+const MAX_CLIENTS_PER_ROOM = Number(process.env.MAX_CLIENTS_PER_ROOM || 20);
+const MAX_ROOMS = Number(process.env.MAX_ROOMS || 500);
+const MAX_MESSAGE_BYTES = 8192;
+// On Render, set AFP_DATA_FILE=/var/data/rooms.json and attach a persistent disk at /var/data.
+const DATA_FILE = process.env.AFP_DATA_FILE || path.join(__dirname, 'data', 'rooms.json');
+const rooms = new Map();
+
+function clean(value, max = 32) {
+  return String(value || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, max);
+}
+function ownerHash(token) { return createHash('sha256').update(String(token || '')).digest('hex'); }
+function send(ws, value) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(value);
+}
+function closeQuietly(ws, code, reason) {
+  try { if (ws && ws.readyState < WebSocket.CLOSING) ws.close(code, reason); } catch (_) { }
+}
+function persistRooms() {
+  try {
+    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    const data = [...rooms.entries()].map(([code, room]) => ({ code, name: room.name, ownerHash: room.ownerHash }));
+    const temp = `${DATA_FILE}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify({ version: 1, rooms: data }), { mode: 0o600 });
+    fs.renameSync(temp, DATA_FILE);
+  } catch (error) {
+    console.error('[AFP Relay] Could not persist room registry:', error.message);
+  }
+}
+function loadRooms() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    for (const item of (parsed.rooms || [])) {
+      if (/^[A-Z0-9]{4,16}$/.test(item.code) && /^[a-f0-9]{64}$/.test(item.ownerHash || '')) {
+        rooms.set(item.code, { name: clean(item.name || 'Host', 32), ownerHash: item.ownerHash, host: null, clients: new Map() });
+      }
+    }
+    console.log(`[AFP Relay] Restored ${rooms.size} persistent rooms from ${DATA_FILE}`);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('[AFP Relay] Could not load room registry:', error.message);
+  }
+}
+loadRooms();
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (req.method === 'GET' && url.pathname === '/health') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end('ok\n');
+  }
+  if (req.method === 'GET' && url.pathname === '/rooms') {
+    const lines = [];
+    for (const [code, room] of rooms) lines.push(`${code}|${room.name}|${room.clients.size}|${room.host?.readyState === WebSocket.OPEN ? 'online' : 'waiting'}`);
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    return res.end(lines.length ? `${lines.join('\n')}\n` : '');
+  }
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end('not found\n');
+});
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) send(ws, 'PING');
+}, 30000);
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (url.pathname !== '/relay') { socket.write('HTTP/1.1 404 Not Found\r\n\r\n'); return socket.destroy(); }
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, url));
+});
+
+wss.on('connection', (ws, req, url) => {
+  const role = url.searchParams.get('role');
+  const roomCode = clean(url.searchParams.get('room'), 16).toUpperCase();
+  if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) return closeQuietly(ws, 1008, 'invalid room');
+
+  if (role === 'host') {
+    const token = url.searchParams.get('owner') || '';
+    if (token.length < 32 || token.length > 128) return closeQuietly(ws, 1008, 'host identity required');
+    let room = rooms.get(roomCode);
+    if (room) {
+      if (room.ownerHash !== ownerHash(token)) return closeQuietly(ws, 1008, 'room belongs to another host');
+      if (room.host && room.host.readyState === WebSocket.OPEN) return closeQuietly(ws, 1008, 'host already online');
+    } else {
+      if (rooms.size >= MAX_ROOMS) return closeQuietly(ws, 1013, 'relay full');
+      room = { name: clean(url.searchParams.get('name') || 'Host', 32), ownerHash: ownerHash(token), host: null, clients: new Map() };
+      rooms.set(roomCode, room);
+      persistRooms();
+    }
+    room.host = ws;
+    ws._afpRole = 'host'; ws._afpRoom = roomCode;
+    send(ws, `READY|${roomCode}`);
+    for (const [id, client] of room.clients) {
+      if (client.readyState === WebSocket.OPEN) { send(client, 'STATUS|ONLINE'); send(ws, `JOIN|${id}`); }
+    }
+    ws.on('message', raw => {
+      const message = raw.toString();
+      if (message.length > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
+      if (message === 'PONG') return;
+      const first = message.indexOf('|'); if (first < 0) return;
+      const type = message.slice(0, first);
+      if (type !== 'H') return;
+      const second = message.indexOf('|', first + 1); if (second < 0) return;
+      const client = room.clients.get(message.slice(first + 1, second));
+      if (client && client.readyState === WebSocket.OPEN) send(client, `DATA|${message.slice(second + 1)}`);
+    });
+    ws.on('close', () => {
+      if (room.host !== ws) return;
+      room.host = null;
+      for (const client of room.clients.values()) send(client, 'STATUS|WAITING');
+      // Room and client sockets deliberately survive Host disconnects.
+    });
+    ws.on('error', () => { });
+    return;
+  }
+
+  if (role === 'client') {
+    const room = rooms.get(roomCode);
+    if (!room) return closeQuietly(ws, 1008, 'room not found on this relay');
+    if (room.clients.size >= MAX_CLIENTS_PER_ROOM) return closeQuietly(ws, 1013, 'room full');
+    const clientId = randomUUID().replace(/-/g, '').slice(0, 20);
+    room.clients.set(clientId, ws);
+    ws._afpRole = 'client'; ws._afpRoom = roomCode; ws._afpClientId = clientId;
+    send(ws, `READY|${roomCode}`);
+    if (room.host && room.host.readyState === WebSocket.OPEN) { send(ws, 'STATUS|ONLINE'); send(room.host, `JOIN|${clientId}`); }
+    else send(ws, 'STATUS|WAITING');
+    ws.on('message', raw => {
+      const message = raw.toString();
+      if (message.length > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
+      if (message === 'PONG') return;
+      if (message.startsWith('DATA|') && room.host && room.host.readyState === WebSocket.OPEN) send(room.host, `C|${clientId}|${message.slice(5)}`);
+    });
+    ws.on('close', () => {
+      if (room.clients.get(clientId) === ws) room.clients.delete(clientId);
+      if (room.host) send(room.host, `LEAVE|${clientId}`);
+    });
+    ws.on('error', () => { });
+    return;
+  }
+  closeQuietly(ws, 1008, 'invalid role');
+});
+
+wss.on('close', () => clearInterval(heartbeat));
+server.listen(PORT, '0.0.0.0', () => console.log(`AutoFarexPull Relay listening on ${PORT}`));
