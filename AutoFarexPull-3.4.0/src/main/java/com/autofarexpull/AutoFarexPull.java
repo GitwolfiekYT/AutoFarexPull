@@ -343,7 +343,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
                 TcpLineConnection connection = null;
                 try {
                     Socket socket = new Socket();
@@ -378,7 +378,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String relay = relayBaseUrl;
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
                 RelayClientTransport transport = null;
                 try {
                     relayBaseUrl = relay;
