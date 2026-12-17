@@ -349,7 +349,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String[] parts = line.split("\\|");
                     if (parts.length == 4) {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
-                        peer.stasis = pos; feedback(name + " назначил точку спасения (" + stasisType(MinecraftClient.getInstance().world == null ? null : MinecraftClient.getInstance().world.getBlockState(pos)) + ") " + pos.toShortString(), "light_purple");
+                        peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
                 } else if (line.equals("ESCAPE")) {
                     if (peer.stasis == null) {
