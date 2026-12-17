@@ -2,7 +2,7 @@
   "key.autofarexpull.pull": "AutoFarexPull: Спасение",
   "modmenu.nameTranslation.autofarexpull": "AutoFarexPull",
   "modmenu.summaryTranslation.autofarexpull": "All-In-One эвакуация Minecraft по LAN и интернету.",
-  "modmenu.descriptionTranslation.autofarexpull": "Клиентский Fabric-мод: Host и Client в одном моде, комнаты с паролем, LAN Discovery и Relay, автопереподключение, сохранение сессий, эвакуация через люки, кнопки и рычаги, автоспасение и SpyMode.",
+  "modmenu.descriptionTranslation.autofarexpull": "All-In-One клиентский мод для эвакуации в Minecraft 1.21.11. Позволяет запускать Host или подключаться к Host как Client по LAN либо через интернет Relay. Комнаты защищены общим паролем; LAN-хосты обнаруживаются автоматически. Для спасения можно назначить люк, кнопку или рычаг — мод сам наводится на выбранный блок и взаимодействует с ним. Есть ручная эвакуация, автоспасение по уровню здоровья, SpyMode, автоматическое переподключение и восстановление сохранённых сессий. Настройки, точка спасения, адрес Relay и данные сессий сохраняются в config игрового экземпляра. При установленном Mod Menu доступна отдельная страница настроек.",
   "autofarexpull.github": "Исходный код",
   "autofarexpull.issues": "Сообщить об ошибке"
 }
