@@ -911,12 +911,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (stack.isEmpty() || food == null) continue;
                 double effectiveSaturation = food.nutrition() * food.saturation() * 2.0;
                 boolean injured = player.getHealth() < player.getMaxHealth() - 1.0f;
-                double score = food.nutrition() * 2.0 + effectiveSaturation;
                 if (stack.isOf(Items.APPLE)) continue; // Never spend ordinary apples just to refill hunger.
                 if (stack.isOf(Items.GOLDEN_APPLE) && player.getHealth() > 6.0f) continue;
                 if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE) && player.getHealth() > 2.0f) continue;
-                if (!injured) score -= foodValuePenalty(stack) / Math.sqrt(Math.max(1, stack.getCount()));
-                if (stack.isOf(Items.GOLDEN_CARROT) && !injured) score -= 100.0;
+                double score = injured
+                        ? food.nutrition() * 2.0 + effectiveSaturation
+                        : 100.0 - foodValuePenalty(stack) + Math.min(8, food.nutrition()) * 2.0 + Math.log1p(stack.getCount()) * 4.0;
                 if (hunger >= 18 && food.nutrition() <= 2) score -= 5.0;
                 if (score > bestScore) { bestScore = score; bestSlot = slot; }
             }
@@ -983,8 +983,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || stack.isOf(Items.BEETROOT) || stack.isOf(Items.COOKED_CHICKEN)
                 || stack.isOf(Items.COOKED_COD) || stack.isOf(Items.PUMPKIN_PIE)) return 0.0;
         if (stack.isOf(Items.COOKED_BEEF) || stack.isOf(Items.COOKED_PORKCHOP)
-                || stack.isOf(Items.COOKED_MUTTON) || stack.isOf(Items.COOKED_RABBIT)) return 12.0;
-        return stack.getRarity().ordinal() * 8.0 + 5.0;
+                || stack.isOf(Items.COOKED_MUTTON) || stack.isOf(Items.COOKED_RABBIT)) return 25.0;
+        if (stack.isOf(Items.GOLDEN_CARROT)) return 100.0;
+        return 12.0 + stack.getRarity().ordinal() * 8.0;
     }
 
     private static int findSafeDiscardSlot(ClientPlayerEntity player) {
