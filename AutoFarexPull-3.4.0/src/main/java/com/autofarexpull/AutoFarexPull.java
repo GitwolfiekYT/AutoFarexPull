@@ -7,26 +7,50 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.ShapeContext;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.network.ServerInfo;
+import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
+import com.mojang.brigadier.suggestion.Suggestions;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.OrderedText;
+import net.minecraft.text.Style;
 import net.minecraft.util.Hand;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.registry.RegistryKey;
 import org.lwjgl.glfw.GLFW;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -51,6 +75,7 @@ import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -94,66 +119,181 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float returnSavedPitch;
     private static volatile DatagramSocket discoverySocket;
     private static volatile boolean autoEnabled;
+    private static volatile int autoRescueNoTotemHp = 12;
+    private static volatile int autoRescueWithTotemHp = 9;
+    private static volatile boolean armorBreakRescueEnabled;
+    private static final boolean[] previousArmorPresent = new boolean[4];
+    private static final int[] previousArmorDamage = new int[4];
+    private static final int[] previousArmorMaxDamage = new int[4];
+    private static final EquipmentSlot[] ARMOR_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     private static long lastAutoPull;
+    private static long lastMissingStasisNotice;
     private static KeyBinding pullKey;
     private static RestoreView restoreView;
+    private static final String DEFAULT_RELAY = "https://autofarexpull.onrender.com";
+    private static volatile boolean autoHostEnabled = true;
+    private static volatile boolean autoResumeClient = true;
+    private static volatile boolean sessionRestoreChecked;
+    private static volatile String savedRole = "";
+    private static volatile String savedHostLogin, savedHostPassword;
+    private static volatile String savedHostServer, savedHostDimension;
+    private static volatile double savedHostX, savedHostY, savedHostZ;
+    private static volatile String savedClientRoom, savedClientLogin, savedClientPassword, savedClientRelay;
+    private static volatile String savedClientMode = "RELAY", savedClientAddress;
+    private static volatile long reconnectGeneration;
+    private static long sessionRestoreStartedAt;
+    private static long hostWorldMissingSince;
     private static final String EOF = "\u0000AFP_EOF";
+    private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
+    private static long lastRelayPositionPublish;
+    private static long lastSmartInventoryAction;
+    private static long lastFoodAction;
+    private static int autoFoodReturnSlot = -1;
+    private static boolean autoFoodActive;
+    private static int discardRetreatTicks;
+    private static float discardRetreatYaw;
+    private static float discardOriginalYaw;
+    private static Vec3d lastObservedPosition;
+    private static RegistryKey<World> lastObservedDimension;
+    private static boolean lastObservedAlive;
+    private static volatile boolean homeRecoveryActive;
+    private static volatile boolean homeRecoveryDeathPending;
+    private static volatile boolean homeRecoverySuggestionsPending;
+    private static volatile List<String> homeRecoveryNames = List.of();
+    private static int homeRecoveryIndex;
+    private static long homeRecoveryNextActionAt;
+    private static long homeRecoverySuggestionsStartedAt;
+    private static long homeRecoveryGeneration;
+    private static int homeRecoveryCompletionSequence;
+    private static int homeRecoveryCompletionId = -1;
+    private static boolean homeRecoveryCommandIssued;
+    private static boolean homeRecoveryTabFallbackRequested;
+    private static Vec3d homeRecoveryTarget;
+    private static RegistryKey<World> homeRecoveryDimension;
+    private static Vec3d homeRecoveryCommandStartPosition;
+    private static RegistryKey<World> homeRecoveryCommandStartDimension;
+    private static volatile String preferredRecoveryHome;
+    private static volatile String lastConnectedHostName, lastConnectedRoom, lastConnectedAddress, lastConnectedRelayUrl;
+    private static RescueNavigation rescueNavigation;
+    private static BlockPos rescueBreakingBlock;
+    private static volatile Vec3d discoveryPosition;
+    private static volatile String discoveryWorldFingerprint;
+    private static volatile String discoveryFingerprintSource;
+    private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile DiscoverScreen activeDiscoverScreen;
+    private static volatile int reconnectAttempts = 3;
+    private static volatile long reconnectIntervalMillis = 3_600_000L;
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
+        loadPersistentSettings();
         loadRelaySession();
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            if (screen instanceof AccessibilityOptionsScreen) {
+                Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Настройки"),
+                        button -> client.setScreen(new RelaySettingsScreen(screen)))
+                        .dimensions(width / 2 - 100, height - 60, 200, 20).build());
+            }
+        });
         KeyBinding.Category category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("autofarexpull", "controls"));
         pullKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.pull", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_PAGE_UP, category));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommandManager.literal("afp")
                         .then(ClientCommandManager.literal("host")
-                                .then(ClientCommandManager.literal("spymode").executes(ctx -> {
+                                .then(ClientCommandManager.argument("password", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String password = StringArgumentType.getString(ctx, "password");
+                                            startHost(password);
+                                            feedback("Host запускается на порту " + PORT + ". Пароль комнаты установлен.", "gold");
+                                            return 1;
+                                        })))
+                        .then(ClientCommandManager.literal("settings").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new RelaySettingsScreen(mc.currentScreen)));
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("reconnect").executes(ctx -> {
+                            if ("LAN_CLIENT".equals(savedRole) && savedClientAddress != null && savedClientPassword != null) {
+                                connect(savedClientAddress, PORT, savedClientPassword, false, true);
+                                feedback("[AFP] Ручной цикл переподключения LAN запущен.", "aqua");
+                            } else if ("CLIENT".equals(savedRole) && savedClientRoom != null && savedClientPassword != null) {
+                                relayBaseUrl = savedClientRelay == null ? relayBaseUrl : savedClientRelay;
+                                connectRelay(savedClientRoom, savedClientPassword, false, true);
+                                feedback("[AFP] Ручной цикл переподключения Relay запущен.", "aqua");
+                            } else {
+                                feedback("Нет сохранённой клиентской сессии для переподключения.", "red");
+                                return 0;
+                            }
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("help").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new HelpInfoScreen(mc.currentScreen, false)));
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("info").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new HelpInfoScreen(mc.currentScreen, true)));
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("spymode").executes(ctx -> {
                             spyMode = !spyMode;
+                            savePersistentSettings();
                             feedback("SpyMode " + (spyMode ? "ВКЛЮЧЁН — Farex удерживает Shift." : "ВЫКЛЮЧЕН — Shift отпущен."), spyMode ? "light_purple" : "yellow");
                             return 1;
                         }))
-                        .then(ClientCommandManager.argument("login", StringArgumentType.word())
-                                        .then(ClientCommandManager.argument("password", StringArgumentType.word())
-                                                .executes(ctx -> {
-                                                    String login = StringArgumentType.getString(ctx, "login");
-                                                    String password = StringArgumentType.getString(ctx, "password");
-                                                    startHost(login, password);
-                                                    feedback("Host запускается на порту " + PORT + ". Логин: " + login, "gold");
-                                                    return 1;
-                                                }))))
                         .then(ClientCommandManager.literal("connect")
                                 .then(ClientCommandManager.argument("address", StringArgumentType.word())
-                                        .then(ClientCommandManager.argument("login", StringArgumentType.word())
-                                                .then(ClientCommandManager.argument("password", StringArgumentType.word())
-                                                        .executes(ctx -> {
-                                                            connect(StringArgumentType.getString(ctx, "address"), PORT,
-                                                                    StringArgumentType.getString(ctx, "login"),
-                                                                    StringArgumentType.getString(ctx, "password"));
-                                                            feedback("Подключение к " + StringArgumentType.getString(ctx, "address") + ":" + PORT + "...", "aqua");
-                                                            return 1;
-                                                        })))))
+                                        .then(ClientCommandManager.argument("password", StringArgumentType.word())
+                                                .executes(ctx -> {
+                                                    connect(StringArgumentType.getString(ctx, "address"), PORT,
+                                                            StringArgumentType.getString(ctx, "password"));
+                                                    feedback("Подключение к " + StringArgumentType.getString(ctx, "address") + ":" + PORT + "...", "aqua");
+                                                    return 1;
+                                                }))))
+                        .then(ClientCommandManager.literal("joinrelay")
+                                .then(ClientCommandManager.argument("room", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("host", StringArgumentType.word()).executes(ctx -> {
+                                            String room = StringArgumentType.getString(ctx, "room");
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            mc.execute(() -> mc.setScreen(new ConnectPromptScreen(mc.currentScreen, true, room, null)));
+                                            return 1;
+                                        }))))
+                        .then(ClientCommandManager.literal("joinlan")
+                                .then(ClientCommandManager.argument("address", StringArgumentType.word())
+                                        .then(ClientCommandManager.argument("host", StringArgumentType.word()).executes(ctx -> {
+                                            String address = StringArgumentType.getString(ctx, "address");
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            mc.execute(() -> mc.setScreen(new ConnectPromptScreen(mc.currentScreen, false, null, address)));
+                                            return 1;
+                                        }))))
                         .then(ClientCommandManager.literal("stasisat").executes(ctx -> {
                             MinecraftClient mc = MinecraftClient.getInstance();
                             if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
                                 feedback("Сначала наведи прицел на блок.", "red"); return 0;
                             }
                             BlockPos pos = hit.getBlockPos().toImmutable();
-                            if (mc.world == null || !mc.world.getBlockState(pos).isIn(BlockTags.TRAPDOORS)) {
-                                feedback("Это не люк. Координаты не сохранены.", "red"); return 0;
+                            if (mc.world == null || !isValidStasisBlock(mc.world.getBlockState(pos))) {
+                                feedback("Это не точка спасения. Подойдут люки, кнопки и рычаги.", "red"); return 0;
                             }
                             localStasis = pos;
+                            savePersistentSettings();
                             if (clientConnection != null) sendClient("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
-                            feedback("Люк сохранён: " + pos.toShortString(), "green");
+                            feedback("Точка спасения сохранена (" + stasisType(mc.world.getBlockState(pos)) + "): " + pos.toShortString(), "green");
                             return 1;
                         }))
                         .then(ClientCommandManager.literal("pull").executes(ctx -> {
+                            if (localStasis == null) {
+                                feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
+                                return 0;
+                            }
                             if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
                             else sendClient("ESCAPE");
                             feedback("Запрос спасения отправлен.", "gold"); return 1;
                         }))
                         .then(ClientCommandManager.literal("discover").executes(ctx -> {
                             discoverHosts();
-                            feedback("Ищем Host одновременно в LAN и на настроенном Relay-сервере...", "aqua"); return 1;
+                            return 1;
                         }))
                         .then(ClientCommandManager.literal("relay")
                                 .then(ClientCommandManager.literal("set")
@@ -163,55 +303,79 @@ public final class AutoFarexPull implements ClientModInitializer {
                                                 relayBaseUrl = normalizeRelayBase(url);
                                                 loadRelaySession();
                                                 saveRelayConfig();
+                                                savePersistentSettings();
+                                                RelayHostTransport active = relayHostTransport;
+                                                if (HOST_RUNNING.get() && active != null) active.close();
                                                 feedback("[Relay] Сервер сохранён: " + relayBaseUrl, "green");
                                             } catch (Exception e) { feedback("[Relay] Неверный адрес. Используй https://адрес-сервера", "red"); }
                                             return 1;
                                         })))
                                 .then(ClientCommandManager.literal("connect")
                                         .then(ClientCommandManager.argument("room", StringArgumentType.word())
-                                                .then(ClientCommandManager.argument("login", StringArgumentType.word())
-                                                        .then(ClientCommandManager.argument("password", StringArgumentType.word()).executes(ctx -> {
-                                                            connectRelay(StringArgumentType.getString(ctx, "room"), StringArgumentType.getString(ctx, "login"), StringArgumentType.getString(ctx, "password"));
-                                                            feedback("[Relay] Подключаемся к комнате " + StringArgumentType.getString(ctx, "room") + " на " + relayBaseUrl, "aqua");
-                                                            return 1;
-                                                        })))))
+                                                .then(ClientCommandManager.argument("password", StringArgumentType.word()).executes(ctx -> {
+                                                    connectRelay(StringArgumentType.getString(ctx, "room"), StringArgumentType.getString(ctx, "password"));
+                                                    feedback("[Relay] Подключаемся к комнате " + StringArgumentType.getString(ctx, "room") + " на " + relayBaseUrl, "aqua");
+                                                    return 1;
+                                                }))))
                                 .then(ClientCommandManager.literal("status").executes(ctx -> {
                                     feedback("[Relay] Сервер: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl), "aqua");
                                     feedback("[Relay] Комната Host: " + (hostRelayRoom == null ? (relayRoomCode == null ? "ещё не создана" : relayRoomCode + " (сохранена)") : hostRelayRoom), "gray"); return 1;
                                 })))
                         .then(ClientCommandManager.literal("clients").executes(ctx -> {
                             feedback("Подключено клиентов: " + PEERS.size(), "aqua");
-                            PEERS.keySet().forEach(n -> feedback(" • " + n, "gray")); return 1;
+                            PEERS.values().forEach(peer -> feedback(" • " + peer.name, "gray")); return 1;
                         }))
-                        .then(ClientCommandManager.literal("disconnect").executes(ctx -> { disconnect(); feedback("Соединение закрыто.", "yellow"); return 1; }))
-                        .then(ClientCommandManager.literal("stop").executes(ctx -> { stopHost(); feedback("Host остановлен.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("disconnect").executes(ctx -> {
+                            savedRole = ""; savePersistentSettings(); disconnect();
+                            feedback("Соединение закрыто. Автовосстановление Client отключено.", "yellow"); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("stop").executes(ctx -> {
+                            savedRole = ""; spyMode = false; stopHost(); savePersistentSettings();
+                            feedback("Host остановлен. Автозапуск Host отключён.", "yellow"); return 1;
+                        }))
                         .then(ClientCommandManager.literal("status").executes(ctx -> {
                             feedback("Режим: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
-                            feedback("Твой люк: " + (localStasis == null ? "не задан" : localStasis.toShortString()), "aqua");
+                            feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()), "aqua");
                             feedback("Клиентов: " + PEERS.size(), "gray");
                             feedback("Relay: " + (relayBaseUrl.isBlank() ? "не настроен" : relayBaseUrl) + (hostRelayRoom == null ? "" : " | комната " + hostRelayRoom), "aqua"); return 1;
                         }))
-                        .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; feedback("Автоспасение включено.", "green"); return 1; }))
-                        .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; feedback("Автоспасение выключено.", "yellow"); return 1; }))
+                        .then(ClientCommandManager.literal("enable").executes(ctx -> { autoEnabled = true; savePersistentSettings(); feedback("Автоспасение включено.", "green"); return 1; }))
+                        .then(ClientCommandManager.literal("disable").executes(ctx -> { autoEnabled = false; savePersistentSettings(); feedback("Автоспасение выключено.", "yellow"); return 1; }))
                         .then(ClientCommandManager.literal("info").executes(ctx -> {
-                            feedback("/afp host <login> <password> — запустить Host (порт 25586)", "gold");
-                            feedback("/afp connect <ip> <login> <password> — прямое LAN TCP подключение", "aqua");
+                            feedback("/afp host <пароль> — запустить Host (порт 25586)", "gold");
+                            feedback("/afp connect <ip> <пароль> — прямое LAN TCP подключение", "aqua");
                             feedback("Relay по умолчанию: https://autofarexpull.onrender.com; смена: /afp relay set <https://server>", "aqua");
-                            feedback("/afp relay connect <room> <login> <password> — подключиться через Relay", "aqua");
+                            feedback("/afp relay connect <room> <пароль> — подключиться через Relay", "aqua");
                             feedback("/afp relay status — адрес сервера и текущая комната", "aqua");
-                            feedback("/afp stasisat — сохранить люк; /afp discover — поиск в LAN и Relay", "green");
+                            feedback("/afp settings — открыть настройки AutoFarexPull", "aqua");
+                            feedback("/afp spymode — включить/выключить SpyMode (Shift)", "light_purple");
+                            feedback("/afp stasisat — сохранить люк, кнопку или рычаг; /afp discover — поиск в LAN и Relay", "green");
                             feedback("/afp pull — тест спасения; /afp clients; /afp disconnect", "light_purple");
-                            feedback("/afp host spymode — переключить постоянный Shift.", "light_purple"); return 1;
+                            feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()) + ". Поддерживаются люки, кнопки и рычаги.", "gray"); return 1;
                         }))
         ));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
         System.out.println(TAG + "All-In-One initialized");
     }
 
-    private static void startHost(String login, String password) {
+    private static String currentPlayerName() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        String name = mc == null || mc.getSession() == null ? "Player" : mc.getSession().getUsername();
+        return name == null || name.isBlank() ? "Player" : name.replaceAll("[^A-Za-z0-9_.-]", "_");
+    }
+
+    private static void startHost(String password) {
+        startHost(password, true);
+    }
+
+    private static void startHost(String password, boolean captureProfile) {
         if (HOST_RUNNING.get()) { feedback("Host уже запущен.", "yellow"); return; }
-        if (login.length() > 32 || password.length() < 4 || password.length() > 128) { feedback("Логин до 32 символов, пароль 4–128 символов.", "red"); return; }
-        localLogin = login; localPassword = password;
+        if (password.length() < 4 || password.length() > 128) { feedback("Пароль должен содержать 4–128 символов.", "red"); return; }
+        disconnect();
+        localLogin = currentPlayerName(); localPassword = password;
+        savedRole = "HOST"; savedHostLogin = localLogin; savedHostPassword = password;
+        if (captureProfile) saveHostWorldProfile(MinecraftClient.getInstance());
+        savePersistentSettings();
         Thread t = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
                 hostServer = server;
@@ -230,8 +394,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 while (HOST_RUNNING.get()) {
                     Socket socket = server.accept();
                     Thread peerThread = new Thread(() -> {
-                        try { handlePeer(new TcpLineConnection(socket)); }
-                        catch (IOException e) { try { socket.close(); } catch (IOException ignored) { } }
+                        try { handlePeer(new EncryptedLineConnection(new TcpLineConnection(socket), localPassword)); }
+                        catch (Exception e) { try { socket.close(); } catch (IOException ignored) { } }
                     }, "AFP-peer-" + socket.getRemoteSocketAddress());
                     peerThread.setDaemon(true); peerThread.start();
                 }
@@ -254,71 +418,200 @@ public final class AutoFarexPull implements ClientModInitializer {
             String hello = connection.readLine();
             if (hello == null || !hello.startsWith("HELLO|")) return;
             name = hello.substring(6).replaceAll("[^A-Za-z0-9_.-]", "_");
-            if (localLogin == null || !localLogin.equals(name)) { connection.writeLine("DENIED"); return; }
+            if (name.isBlank()) { connection.writeLine("DENIED"); return; }
             byte[] salt = new byte[16], nonce = new byte[32]; RANDOM.nextBytes(salt); RANDOM.nextBytes(nonce);
             connection.writeLine("CHALLENGE|" + Base64.getEncoder().encodeToString(salt) + "|" + Base64.getEncoder().encodeToString(nonce));
             String proof = connection.readLine();
             byte[] expected = hmac(derive(localPassword.toCharArray(), salt), nonce);
             if (proof == null || !MessageDigest.isEqual(expected, Base64.getDecoder().decode(proof))) { connection.writeLine("DENIED"); return; }
             connection.writeLine("WELCOME");
+            if (connection instanceof EncryptedLineConnection encrypted && encrypted.delegate instanceof RelayVirtualConnection relayPeer) relayPeer.authorize();
             connection.setReadTimeout(0);
-            name = name + "-" + Long.toUnsignedString(RANDOM.nextLong(), 36);
-            ClientPeer peer = new ClientPeer(name, connection); PEERS.put(name, peer);
-            feedback("Подключился клиент: " + name, "aqua");
+            String displayName = name;
+            String peerId = displayName + "-" + Long.toUnsignedString(RANDOM.nextLong(), 36);
+            ClientPeer peer = new ClientPeer(peerId, displayName, connection); PEERS.put(peerId, peer);
+            feedback("Подключился клиент: " + displayName, "aqua");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if (line.startsWith("SET|")) {
                     String[] parts = line.split("\\|");
                     if (parts.length == 4) {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
-                        peer.stasis = pos; feedback(name + " назначил люк " + pos.toShortString(), "light_purple");
+                        peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
-                } else if (line.equals("ESCAPE")) RESCUE_QUEUE.add(new RescueRequest(name, peer.stasis));
+                } else if (line.equals("ESCAPE")) {
+                    if (peer.stasis == null) {
+                        connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
+                    } else {
+                        RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
+                    }
+                }
             }
         } catch (Exception e) { System.out.println(TAG + "peer disconnected: " + name + " (" + e.getMessage() + ")"); }
-        finally { PEERS.remove(name); feedback("Отключился клиент: " + name, "gray"); }
+        finally {
+            for (Map.Entry<String, ClientPeer> entry : PEERS.entrySet()) {
+                if (entry.getValue().name.equals(name) && entry.getValue().connection == connection) PEERS.remove(entry.getKey());
+            }
+            feedback("Отключился клиент: " + name, "gray");
+        }
     }
 
-    private static void connect(String host, int port, String login, String password) {
+    private static void connect(String host, int port, String password) {
+        connect(host, port, password, true);
+    }
+
+    private static void connect(String host, int port, String password, boolean remember) {
+        connect(host, port, password, remember, false);
+    }
+
+    private static void connect(String host, int port, String password, boolean remember, boolean manualCycle) {
+        String playerName = currentPlayerName();
+        if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         disconnect();
+        if (remember) {
+            savedRole = "LAN_CLIENT"; savedClientMode = "LAN"; savedClientAddress = host;
+            savedClientLogin = playerName; savedClientPassword = password;
+            savePersistentSettings();
+        }
+        final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            TcpLineConnection connection = null;
-            try {
-                connection = new TcpLineConnection(new Socket(host, port));
-                authenticateAndRunClient(connection, login, password, "Подключено к Host как " + login);
-            } catch (Exception e) { feedback("Не удалось подключиться: " + e.getMessage(), "red"); if (connection != null) connection.close(); }
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
+                    TcpLineConnection connection = null;
+                    boolean endedNormally = false;
+                    boolean[] established = {false};
+                    try {
+                        Socket socket = new Socket();
+                        socket.connect(new InetSocketAddress(host, port), 5000);
+                        connection = new TcpLineConnection(socket);
+                        authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
+                                "Подключено к LAN Host как " + playerName, host, null, host, null, established);
+                        endedNormally = true;
+                    } catch (Exception e) {
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        if (!established[0] || !manualCycle) {
+                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
+                        }
+                    } finally {
+                        if (connection != null) connection.close();
+                    }
+                    if (established[0] && manualCycle) {
+                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
+                        return;
+                    }
+                    if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
+                        if (established[0] && autoResumeClient) attempt = 0;
+                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
+                    }
+                    if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
+                    if (attempt < reconnectAttempts) {
+                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                    }
+                }
+                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
+                feedback("[LAN] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+            }
         }, "AFP-connect"); t.setDaemon(true); t.start();
     }
 
-    private static void connectRelay(String room, String login, String password) {
+    private static void connectRelay(String room, String password) {
+        connectRelay(room, password, true);
+    }
+
+    private static void connectRelay(String room, String password, boolean remember) {
+        connectRelay(room, password, remember, false);
+    }
+
+    private static void connectRelay(String room, String password, boolean remember, boolean manualCycle) {
+        String playerName = currentPlayerName();
+        if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
         disconnect();
+        if (remember) {
+            savedRole = "CLIENT"; savedClientRoom = room; savedClientLogin = playerName;
+            savedClientPassword = password; savedClientRelay = relayBaseUrl;
+            savedClientMode = "RELAY"; savedClientAddress = null;
+            savePersistentSettings();
+        }
+        final String relay = relayBaseUrl;
+        final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            RelayClientTransport transport = null;
-            try {
-                transport = new RelayClientTransport();
-                transport.connect(relayWebSocketUri("client", room, login));
-                authenticateAndRunClient(transport, login, password, "[Relay] Подключено к комнате " + room + " как " + login);
-            } catch (Exception e) { feedback("[Relay] Не удалось подключиться: " + e.getMessage(), "red"); if (transport != null) transport.close(); }
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
+                    RelayClientTransport transport = null;
+                    boolean endedNormally = false;
+                    boolean[] established = {false};
+                    try {
+                        relayBaseUrl = relay;
+                        transport = new RelayClientTransport();
+                        transport.connect(relayWebSocketUri("client", room, playerName));
+                        authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
+                                "[Relay] Подключено к комнате " + room + " как " + playerName, room, room, null, relay, established);
+                        endedNormally = true;
+                    } catch (Exception e) {
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        if (!established[0] || !manualCycle) {
+                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
+                        }
+                    } finally {
+                        if (transport != null) transport.close();
+                    }
+                    if (established[0] && manualCycle) {
+                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
+                        return;
+                    }
+                    if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
+                        if (established[0] && autoResumeClient) attempt = 0;
+                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
+                    }
+                    if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
+                    if (attempt < reconnectAttempts) {
+                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                    }
+                }
+                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
+                feedback("[Relay] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+            }
         }, "AFP-relay-connect"); t.setDaemon(true); t.start();
     }
 
-    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
+    private static void performHandshake(LineConnection connection, String login, String password) throws Exception {
         connection.writeLine("HELLO|" + login);
         String challenge = connection.readLine();
-        if (challenge == null || challenge.equals("DENIED")) throw new IOException("Host отклонил логин");
+        if (challenge == null || challenge.equals("DENIED")) throw new IOException("Host отклонил подключение");
         String[] parts = challenge.split("\\|");
         if (parts.length != 3 || !parts[0].equals("CHALLENGE")) throw new IOException("Некорректный ответ Host");
         byte[] salt = Base64.getDecoder().decode(parts[1]), nonce = Base64.getDecoder().decode(parts[2]);
         connection.writeLine(Base64.getEncoder().encodeToString(hmac(derive(password.toCharArray(), salt), nonce)));
-        if (!"WELCOME".equals(connection.readLine())) throw new IOException("Неверный логин или пароль");
-        connection.setReadTimeout(0);
+        if (!"WELCOME".equals(connection.readLine())) throw new IOException("Неверный пароль комнаты");
+    }
+
+    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage,
+                                                  String lastName, String lastRoom, String lastAddress, String lastRelayUrl,
+                                                  boolean[] established) throws Exception {
+        // Publish the transport before the handshake so /afp disconnect can cancel a client
+        // that is waiting for an offline Host to return.
         clientConnection = connection; connectedName = login;
-        feedback(successMessage, "green");
         try {
+            performHandshake(connection, login, password);
+            established[0] = true;
+            lastConnectedHostName = lastName;
+            lastConnectedRoom = lastRoom;
+            lastConnectedAddress = lastAddress;
+            lastConnectedRelayUrl = lastRelayUrl;
+            savePersistentSettings();
+            connection.setReadTimeout(0);
+            sendSavedStasis(connection);
+            feedback(successMessage, "green");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
-                if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
+                if ("REAUTH".equals(line)) {
+                    performHandshake(connection, login, password);
+                    sendSavedStasis(connection);
+                    feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
@@ -327,10 +620,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void sendSavedStasis(LineConnection connection) {
+        BlockPos pos = localStasis;
+        if (pos != null) connection.writeLine("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
+    }
+
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
-    private static void disconnect() { LineConnection connection = clientConnection; clientConnection = null; connectedName = null; if (connection != null) connection.close(); }
+    private static void disconnect() {
+        reconnectGeneration++;
+        LineConnection connection = clientConnection; clientConnection = null; connectedName = null;
+        if (connection != null) connection.close();
+    }
     private static void stopHost() {
-        HOST_RUNNING.set(false); spyMode = false;
+        HOST_RUNNING.set(false);
+        homeRecoveryActive = false;
+        homeRecoveryCommandIssued = false;
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
         ServerSocket server = hostServer; if (server != null) try { server.close(); } catch (IOException ignored) { }
         DatagramSocket ds = discoverySocket; if (ds != null) ds.close();
@@ -338,8 +642,24 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
+        maybeRestoreSession(mc);
+        if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
+            if (hostWorldMissingSince == 0L) hostWorldMissingSince = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - hostWorldMissingSince > 30000L) {
+                stopHost();
+                feedback("Мир недоступен более 30 секунд. Host остановлен, постоянная сессия сохранена для следующего входа.", "yellow");
+            }
+        } else {
+            hostWorldMissingSince = 0L;
+        }
         while (pullKey.wasPressed()) {
-            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE");
+            if (localStasis == null) {
+                feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
+            } else if (HOST_RUNNING.get()) {
+                RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+            } else {
+                sendClient("ESCAPE");
+            }
         }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
@@ -352,21 +672,570 @@ public final class AutoFarexPull implements ClientModInitializer {
             spySneakForced = false;
         }
         tickReturnToAnchor(mc);
+        tickRescueNavigation(mc);
+        tickHomeRecovery(mc);
+        trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
+        if (player != null && mc.world != null) {
+            discoveryPosition = player.getEntityPos();
+            String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
+                    : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
+            String fingerprintSource = serverKey + "|" + mc.world.getRegistryKey().getValue();
+            if (!fingerprintSource.equals(discoveryFingerprintSource)) {
+                discoveryFingerprintSource = fingerprintSource;
+                discoveryWorldFingerprint = worldFingerprint(mc);
+            }
+        }
+        if (HOST_RUNNING.get() && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
+        if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
+        else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
             int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
-            // If a Totem is already in either hand, preserve the existing behaviour: do not pull.
-            // Otherwise use the requested thresholds: inventory Totem <= 9 HP; no Totem <= 12 HP.
+            // A Totem in either hand suppresses automatic rescue. Otherwise use the configurable thresholds.
             boolean hasInventoryTotem = total > 0;
             boolean danger = !handTotem && (hasInventoryTotem
-                    ? player.getHealth() <= 9.0f
-                    : player.getHealth() <= 12.0f);
-            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) { lastAutoPull = now; if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis)); else sendClient("ESCAPE"); }
+                    ? player.getHealth() <= autoRescueWithTotemHp
+                    : player.getHealth() <= autoRescueNoTotemHp);
+            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
+                lastAutoPull = now;
+                if (localStasis == null) {
+                    if (now - lastMissingStasisNotice > 30_000_000_000L) {
+                        lastMissingStasisNotice = now;
+                        feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
+                    }
+                }
+                else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                else sendClient("ESCAPE");
+            }
         }
-        if (HOST_RUNNING.get() && !RESCUE_QUEUE.isEmpty()) {
+        if (HOST_RUNNING.get() && rescueNavigation == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) aimAndInteract(mc, request);
+        }
+    }
+
+
+    /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
+    private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
+        ClientPlayerEntity player = mc.player;
+        if (!HOST_RUNNING.get()) {
+            lastObservedPosition = null;
+            lastObservedDimension = null;
+            lastObservedAlive = false;
+            homeRecoveryDeathPending = false;
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            return;
+        }
+        if (player == null || mc.world == null) {
+            // Preserve the last live position across the temporary no-player respawn screen.
+            if (lastObservedAlive && lastObservedPosition != null && lastObservedDimension != null)
+                homeRecoveryDeathPending = true;
+            lastObservedAlive = false;
+            return;
+        }
+        if (homeRecoveryDeathPending && player.isAlive()) {
+            homeRecoveryDeathPending = false;
+            startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+        }
+        Vec3d current = player.getEntityPos();
+        RegistryKey<World> dimension = mc.world.getRegistryKey();
+        if (!homeRecoveryActive && lastObservedPosition != null && lastObservedDimension != null) {
+            boolean died = lastObservedAlive && !player.isAlive();
+            boolean changedDimension = lastObservedAlive && player.isAlive() && !dimension.equals(lastObservedDimension);
+            boolean farTeleport = lastObservedAlive && player.isAlive()
+                    && dimension.equals(lastObservedDimension)
+                    && current.squaredDistanceTo(lastObservedPosition) >= 256.0;
+            if (died || changedDimension || farTeleport) {
+                // A death/teleport invalidates the old path and its movement-key state.
+                // Never let a pre-teleport trapdoor route keep steering Farex after respawn.
+                if (rescueNavigation != null) {
+                    abortRescueNavigation(mc, "Смерть или телепортация обнаружена: сбрасываю старую навигацию к точке спасения.");
+                } else {
+                    releaseReturnKeys(mc);
+                    rescueBreakingBlock = null;
+                }
+                startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+            }
+        }
+        if (player.isAlive() && !homeRecoveryActive) {
+            lastObservedPosition = current;
+            lastObservedDimension = dimension;
+        }
+        lastObservedAlive = player.isAlive();
+    }
+
+    private static void markHomeRecoveryPositionHandled(MinecraftClient mc) {
+        if (mc.player != null && mc.player.isAlive() && mc.world != null) {
+            lastObservedPosition = mc.player.getEntityPos();
+            lastObservedDimension = mc.world.getRegistryKey();
+            lastObservedAlive = true;
+        }
+    }
+
+    private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
+        if (homeRecoveryActive) return;
+        if (mc.getNetworkHandler() == null) {
+            markHomeRecoveryPositionHandled(mc);
+            feedback("Home Recovery: сетевое соединение недоступно; автоматический перебор не запущен.", "red");
+            return;
+        }
+        homeRecoveryActive = true;
+        homeRecoveryTarget = target;
+        homeRecoveryDimension = dimension;
+        homeRecoveryNames = List.of();
+        homeRecoveryIndex = 0;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryCommandStartPosition = null;
+        homeRecoveryCommandStartDimension = null;
+        homeRecoveryTabFallbackRequested = false;
+        homeRecoverySuggestionsPending = false;
+        homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
+        feedback("Farex потерял исходную позицию. Получаю список /home через TAB; сначала проверю ранее найденный дом, затем остальные варианты.", "yellow");
+        if (mc.player != null && mc.player.isAlive()) requestHomeRecoverySuggestions(mc);
+    }
+
+    private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
+        homeRecoveryTabFallbackRequested = true;
+        homeRecoverySuggestionsPending = true;
+        homeRecoveryGeneration++;
+        homeRecoverySuggestionsStartedAt = System.currentTimeMillis();
+        var handler = mc.getNetworkHandler();
+        if (handler == null) {
+            homeRecoverySuggestionsPending = false;
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
+                feedback("Серверные TAB-подсказки недоступны. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("Нет соединения для запроса серверных TAB-подсказок /home.", "red");
+            }
+            return;
+        }
+
+        // Ask the actual server for completions. The local Brigadier dispatcher does not
+        // contain server-side homes (for example, MineBlaze /home suggestions).
+        int requestId = ++homeRecoveryCompletionSequence;
+        if (requestId == 0) requestId = ++homeRecoveryCompletionSequence;
+        homeRecoveryCompletionId = requestId;
+        try {
+            handler.sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/home "));
+            feedback("Запрашиваю список домов у сервера через TAB…", "yellow");
+        } catch (Exception e) {
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
+                feedback("Не удалось запросить TAB у сервера. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("Ошибка запроса серверных TAB-подсказок: " + e.getMessage(), "red");
+            }
+        }
+    }
+
+    /**
+     * Called by the packet mixin when the server answers our command-completion request.
+     * The request id prevents normal chat-screen TAB responses from being mistaken for ours.
+     */
+    public static void onServerHomeRecoverySuggestions(int completionId, Suggestions suggestions) {
+        if (completionId != homeRecoveryCompletionId || !homeRecoverySuggestionsPending) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            if (completionId != homeRecoveryCompletionId || !homeRecoverySuggestionsPending || !homeRecoveryActive) return;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            if (suggestions == null) {
+                handleHomeRecoverySuggestionFailure(mc, "Сервер вернул пустой ответ TAB.");
+                return;
+            }
+            LinkedHashSet<String> names = new LinkedHashSet<>();
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) names.add(preferredRecoveryHome);
+            for (var suggestion : suggestions.getList()) {
+                String name = suggestion.getText().trim();
+                if (name.startsWith("/home ")) name = name.substring(6).trim();
+                else if (name.startsWith("home ")) name = name.substring(5).trim();
+                if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n") && !name.contains(" ")) {
+                    names.add(name);
+                }
+            }
+            homeRecoveryNames = List.copyOf(names);
+            homeRecoveryIndex = 0;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryNextActionAt = System.currentTimeMillis() + 750L;
+            if (homeRecoveryNames.isEmpty()) {
+                handleHomeRecoverySuggestionFailure(mc, "Сервер ответил, но не предложил ни одного имени дома.");
+            } else {
+                feedback("Сервер прислал вариантов /home: " + homeRecoveryNames.size() + ". Проверяю каждый по координатам.", "aqua");
+            }
+        });
+    }
+
+    private static void handleHomeRecoverySuggestionFailure(MinecraftClient mc, String reason) {
+        if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            homeRecoveryNames = List.of(preferredRecoveryHome);
+            homeRecoveryIndex = 0;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
+            feedback(reason + " Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+        } else {
+            homeRecoveryActive = false;
+            markHomeRecoveryPositionHandled(mc);
+            feedback(reason + " Сохранённого дома нет — название угадывать не буду.", "red");
+        }
+    }
+
+    private static void tickHomeRecovery(MinecraftClient mc) {
+        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
+        if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
+        if (!homeRecoveryTabFallbackRequested) {
+            requestHomeRecoverySuggestions(mc);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (homeRecoverySuggestionsPending) {
+            if (now - homeRecoverySuggestionsStartedAt < 5000L) return;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            homeRecoveryGeneration++;
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = now;
+                feedback("TAB не ответил за 5 секунд. Пробую ранее сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("TAB не ответил за 5 секунд, а сохранённого дома нет. Не могу безопасно угадать название /home.", "red");
+                return;
+            }
+        }
+        // While a /home command is in flight, keep checking every client tick.
+        // homeRecoveryNextActionAt is its timeout, not a delay before checking success.
+        if (!homeRecoveryCommandIssued && now < homeRecoveryNextActionAt) return;
+        if (homeRecoveryIndex >= homeRecoveryNames.size()) {
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            markHomeRecoveryPositionHandled(mc);
+            feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
+            return;
+        }
+        if (!homeRecoveryCommandIssued && mc.world != null
+                && homeRecoveryDimension.equals(mc.world.getRegistryKey())
+                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 64.0) {
+            homeRecoveryActive = false;
+            feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
+            return;
+        }
+        if (!homeRecoveryCommandIssued) {
+            String home = homeRecoveryNames.get(homeRecoveryIndex);
+            feedback("Пробую /home " + home + " (" + (homeRecoveryIndex + 1) + "/" + homeRecoveryNames.size() + ").", "aqua");
+            homeRecoveryCommandStartPosition = mc.player.getEntityPos();
+            homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
+            mc.getNetworkHandler().sendChatCommand("home " + home);
+            homeRecoveryCommandIssued = true;
+            homeRecoveryNextActionAt = now + 4500L;
+            return;
+        }
+        Vec3d actual = mc.player.getEntityPos();
+        boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
+        // Once a home was verified against the original position, trust that saved name on
+        // later recoveries. The home plugin may move its spawn point or apply random offsets.
+        // We only require evidence that /home actually moved Farex away from the /spawn point.
+        boolean knownHomeMoved = homeRecoveryIndex == 0
+                && preferredRecoveryHome != null
+                && preferredRecoveryHome.equals(homeRecoveryNames.get(homeRecoveryIndex))
+                && homeRecoveryCommandStartPosition != null
+                && ((homeRecoveryCommandStartDimension != null && mc.world != null
+                    && !homeRecoveryCommandStartDimension.equals(mc.world.getRegistryKey()))
+                    || actual.squaredDistanceTo(homeRecoveryCommandStartPosition) >= 1.0);
+        // First-time discovery still compares against the position Farex had before /spawn.
+        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
+        if ((sameDimension && exactPosition) || knownHomeMoved) {
+            preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
+            savePersistentSettings();
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            lastObservedPosition = actual;
+            lastObservedDimension = mc.world.getRegistryKey();
+            homeRecoveryCommandStartPosition = null;
+            homeRecoveryCommandStartDimension = null;
+            feedback(knownHomeMoved
+                    ? "Проверенный дом /home " + preferredRecoveryHome + " успешно восстановил позицию. Использую его первым."
+                    : "Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
+            return;
+        }
+        if (now < homeRecoveryNextActionAt) return;
+        feedback("/home " + homeRecoveryNames.get(homeRecoveryIndex) + " не совпал с исходными координатами. Проверяю следующий дом.", "yellow");
+        homeRecoveryIndex++;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryNextActionAt = now + 250L;
+    }
+
+    private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc.currentScreen != null || mc.interactionManager == null
+                || player.currentScreenHandler != player.playerScreenHandler) return;
+        long now = System.currentTimeMillis();
+
+        // Main-hand use is disallowed too; AFP consumes food from the offhand.
+        if (player.isUsingItem() && (!player.getMainHandStack().isEmpty()
+                || player.getActiveHand() == Hand.MAIN_HAND)) player.stopUsingItem();
+
+        if (discardRetreatTicks > 0) {
+            player.setYaw(discardRetreatYaw);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+            if (--discardRetreatTicks == 0) {
+                mc.options.forwardKey.setPressed(false);
+                player.setYaw(discardOriginalYaw);
+            }
+            return;
+        }
+
+        // Preserve the main-hand stack first; the main hand must be empty during normal operation.
+        if (!player.isUsingItem() && !autoFoodActive && !player.getMainHandStack().isEmpty()) {
+            int selected = player.getInventory().getSelectedSlot();
+            int destination = -1;
+            for (int slot = 0; slot < 36; slot++) {
+                if (slot != selected && player.getInventory().getStack(slot).isEmpty()) { destination = slot; break; }
+            }
+            if (destination < 0) {
+                int discardSlot = findLowestValueDiscardSlot(player, selected);
+                if (discardSlot < 0) return;
+                float yaw = player.getYaw();
+                player.setYaw(yaw + 90.0f);
+                int syncId = player.playerScreenHandler.syncId;
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                // The selected stack is transferred into the just-freed slot immediately.
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(discardSlot), 0, SlotActionType.PICKUP, player);
+                player.setYaw(yaw);
+                discardOriginalYaw = yaw;
+                discardRetreatYaw = yaw + 90.0f;
+                discardRetreatTicks = 12;
+                if (rescueNavigation != null) rescueNavigation.path = List.of();
+                lastSmartInventoryAction = now;
+                feedback("Ведущая рука освобождена: выброшен целый стак с минимальным баллом, предмет сохранён в его слоте.", "yellow");
+                return;
+            }
+            int syncId = player.playerScreenHandler.syncId;
+            mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
+            mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(destination), 0, SlotActionType.PICKUP, player);
+            lastSmartInventoryAction = now;
+            feedback("Ведущая рука освобождена: предмет сохранён в инвентаре.", "green");
+            return;
+        }
+        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
+        if (autoFoodActive) {
+            if (player.isUsingItem()) return;
+            if (autoFoodReturnSlot >= 0) {
+                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
+                        inventoryIndexToHandlerSlot(autoFoodReturnSlot), 40, SlotActionType.SWAP, player);
+            }
+            autoFoodActive = false;
+            autoFoodReturnSlot = -1;
+            lastSmartInventoryAction = now;
+            return;
+        }
+        if (rescueNavigation != null || returningToAnchor) return;
+        if (player.isUsingItem()) return;
+        if (now - lastSmartInventoryAction < 750L) return;
+        int syncId = player.playerScreenHandler.syncId;
+        // Equip a Totem from inventory into the offhand without dropping or overwriting items.
+        if (!player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
+            for (int inventorySlot = 0; inventorySlot < 36; inventorySlot++) {
+                if (!player.getInventory().getStack(inventorySlot).isOf(Items.TOTEM_OF_UNDYING)) continue;
+                int hotbarSlot;
+                if (inventorySlot < 9) {
+                    hotbarSlot = inventorySlot;
+                } else {
+                    hotbarSlot = -1;
+                    for (int h = 0; h < 9; h++) {
+                        if (player.getInventory().getStack(h).isEmpty()) { hotbarSlot = h; break; }
+                    }
+                    if (hotbarSlot < 0) hotbarSlot = player.getInventory().getSelectedSlot();
+                    mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(inventorySlot), hotbarSlot, SlotActionType.SWAP, player);
+                }
+                mc.interactionManager.clickSlot(syncId, 45, hotbarSlot, SlotActionType.SWAP, player);
+                lastSmartInventoryAction = now;
+                return;
+            }
+        }
+        // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
+        // apples and premium foods are deliberately conserved for emergencies.
+        int hunger = player.getHungerManager().getFoodLevel();
+        boolean needsFood = hunger <= 17 || (player.getHealth() < player.getMaxHealth() - 1.0f && hunger > 6 && hunger < 20);
+        if (needsFood && now - lastFoodAction >= 1500L) {
+            int bestSlot = -1;
+            double bestScore = Double.NEGATIVE_INFINITY;
+            for (int slot = 0; slot < 36; slot++) {
+                ItemStack stack = player.getInventory().getStack(slot);
+                var food = stack.get(DataComponentTypes.FOOD);
+                if (stack.isEmpty() || food == null) continue;
+                double effectiveSaturation = food.nutrition() * food.saturation() * 2.0;
+                boolean injured = player.getHealth() < player.getMaxHealth() - 1.0f;
+                if (stack.isOf(Items.APPLE)) continue; // Never spend ordinary apples just to refill hunger.
+                if (stack.isOf(Items.GOLDEN_APPLE) && player.getHealth() > 6.0f) continue;
+                if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE) && player.getHealth() > 2.0f) continue;
+                double score = injured
+                        ? food.nutrition() * 2.0 + effectiveSaturation
+                        : 100.0 - foodValuePenalty(stack) + Math.min(8, food.nutrition()) * 2.0 + Math.log1p(stack.getCount()) * 4.0;
+                if (hunger >= 18 && food.nutrition() <= 2) score -= 5.0;
+                if (score > bestScore) { bestScore = score; bestSlot = slot; }
+            }
+            if (bestSlot >= 0 && bestScore > 0.0) {
+                // Swap food into offhand. Any existing offhand item (including a Totem)
+                // is preserved in the food's original inventory slot and restored afterwards.
+                autoFoodReturnSlot = bestSlot;
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(bestSlot),
+                        40, SlotActionType.SWAP, player);
+                autoFoodActive = true;
+                lastFoodAction = now;
+                mc.interactionManager.interactItem(player, Hand.OFF_HAND);
+                lastSmartInventoryAction = now;
+                return;
+            }
+        }
+
+        // Keep the leading hand empty whenever there is a safe inventory slot available.
+        if (!player.getMainHandStack().isEmpty()) {
+            int selected = player.getInventory().getSelectedSlot();
+            for (int inventorySlot = 9; inventorySlot < 36; inventorySlot++) {
+                if (player.getInventory().getStack(inventorySlot).isEmpty()) {
+                    mc.interactionManager.clickSlot(syncId, inventorySlot, selected, SlotActionType.SWAP, player);
+                    lastSmartInventoryAction = now;
+                    return;
+                }
+            }
+            for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
+                if (player.getInventory().getStack(hotbarSlot).isEmpty()) {
+                    player.getInventory().setSelectedSlot(hotbarSlot);
+                    lastSmartInventoryAction = now;
+                    return;
+                }
+            }
+        }
+        // Keep the selected slot empty, then place the highest-value inventory items in the remaining hotbar slots.
+        int lowestHotbarSlot = -1;
+        double lowestHotbarScore = Double.POSITIVE_INFINITY;
+        for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
+            if (hotbarSlot == player.getInventory().getSelectedSlot()) continue;
+            double score = inventoryItemScore(player.getInventory().getStack(hotbarSlot));
+            if (score < lowestHotbarScore) { lowestHotbarScore = score; lowestHotbarSlot = hotbarSlot; }
+        }
+        int bestInventorySlot = -1;
+        double bestInventoryScore = Double.NEGATIVE_INFINITY;
+        for (int inventorySlot = 9; inventorySlot < 36; inventorySlot++) {
+            ItemStack stack = player.getInventory().getStack(inventorySlot);
+            if (stack.isEmpty()) continue;
+            double score = inventoryItemScore(stack);
+            if (score > bestInventoryScore) { bestInventoryScore = score; bestInventorySlot = inventorySlot; }
+        }
+        if (lowestHotbarSlot >= 0 && bestInventorySlot >= 0 && bestInventoryScore > Math.max(10.0, lowestHotbarScore + 25.0)) {
+            mc.interactionManager.clickSlot(syncId, bestInventorySlot, lowestHotbarSlot, SlotActionType.SWAP, player);
+            lastSmartInventoryAction = now;
+            return;
+        }
+    }
+
+    private static double foodValuePenalty(ItemStack stack) {
+        if (stack.isOf(Items.BREAD) || stack.isOf(Items.BAKED_POTATO) || stack.isOf(Items.CARROT)
+                || stack.isOf(Items.BEETROOT) || stack.isOf(Items.COOKED_CHICKEN)
+                || stack.isOf(Items.COOKED_COD) || stack.isOf(Items.PUMPKIN_PIE)) return 0.0;
+        if (stack.isOf(Items.COOKED_BEEF) || stack.isOf(Items.COOKED_PORKCHOP)
+                || stack.isOf(Items.COOKED_MUTTON) || stack.isOf(Items.COOKED_RABBIT)) return 25.0;
+        if (stack.isOf(Items.GOLDEN_CARROT)) return 100.0;
+        return 12.0 + stack.getRarity().ordinal() * 8.0;
+    }
+
+    private static int inventoryIndexToHandlerSlot(int index) { return index < 9 ? 36 + index : index; }
+
+    /** Every stack can be sacrificed; custom data, rarity and durability raise its score but do not protect it absolutely. */
+    private static int findLowestValueDiscardSlot(ClientPlayerEntity player, int excludedSlot) {
+        int selected = -1;
+        double lowest = Double.POSITIVE_INFINITY;
+        for (int slot = 0; slot < 36; slot++) {
+            if (slot == excludedSlot) continue;
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (stack.isEmpty()) continue;
+            double score = inventoryItemScore(stack);
+            if (score < lowest) { lowest = score; selected = slot; }
+        }
+        return selected;
+    }
+
+    /** Weighted value for a full stack, combining usefulness, rarity, properties and count. */
+    private static double inventoryItemScore(ItemStack stack) {
+        if (stack.isEmpty()) return 0.0;
+        String itemId = Registries.ITEM.getId(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
+        double unit = 100.0 + stack.getRarity().ordinal() * 350.0;
+        if (itemId.contains("compass")) unit = 12000.0; // Server navigation/menu compasses are important utility items.
+        else if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
+                || itemId.contains("rotten_flesh") || itemId.contains("poisonous_potato")) unit = 2.0;
+        else if (itemId.contains("dirt") || itemId.contains("sand") || itemId.contains("gravel")
+                || itemId.contains("cobblestone") || itemId.contains("netherrack") || itemId.contains("tuff")
+                || itemId.contains("deepslate") || itemId.contains("stone") || itemId.contains("stick")) unit = 8.0;
+        else if (itemId.contains("coal") || itemId.contains("charcoal")) unit = 35.0;
+        else if (itemId.contains("copper")) unit = 90.0;
+        else if (itemId.contains("lapis") || itemId.contains("redstone") || itemId.contains("quartz")) unit = 160.0;
+        else if (itemId.contains("iron") || itemId.contains("amethyst")) unit = 260.0;
+        else if (itemId.contains("gold")) unit = 650.0;
+        else if (itemId.contains("emerald")) unit = 1200.0;
+        else if (itemId.contains("diamond")) unit = 1500.0;
+        else if (itemId.contains("netherite") || itemId.contains("ancient_debris")) unit = 2500.0;
+        else if (itemId.contains("totem")) unit = 20000.0;
+        else if (stack.isOf(Items.TOTEM_OF_UNDYING)) unit = 20000.0;
+        else if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) unit = 19000.0;
+        else if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
+                || stack.isOf(Items.NETHERITE_BLOCK) || stack.isOf(Items.SHULKER_BOX)) unit = 18000.0;
+        else if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)
+                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) unit = 15000.0;
+        else if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) unit = 12000.0;
+        else if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) unit = 8000.0;
+        var food = stack.get(DataComponentTypes.FOOD);
+        if (food != null) unit += 150.0 + food.nutrition() * 18.0 + food.nutrition() * food.saturation() * 12.0;
+        if (stack.getMaxDamage() > 0) unit += 700.0 + (1.0 - (double) stack.getDamage() / stack.getMaxDamage()) * 900.0;
+        if (stack.hasEnchantments()) unit += 1200.0;
+        if (stack.getCustomName() != null) unit += 350.0;
+        if (stack.get(DataComponentTypes.LORE) != null) unit += 250.0;
+        if (stack.get(DataComponentTypes.CUSTOM_DATA) != null) unit += 250.0;
+        return unit * stack.getCount();
+    }
+
+    private static void checkArmorBreakRescue(ClientPlayerEntity player) {
+        boolean armorBroke = false;
+        for (int slot = 0; slot < 4; slot++) {
+            ItemStack current = player.getEquippedStack(ARMOR_SLOTS[slot]);
+            boolean present = !current.isEmpty();
+            if (armorBreakRescueEnabled && previousArmorPresent[slot] && !present
+                    && previousArmorMaxDamage[slot] > 0
+                    && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1) {
+                armorBroke = true;
+            }
+            previousArmorPresent[slot] = present;
+            previousArmorDamage[slot] = present ? current.getDamage() : 0;
+            previousArmorMaxDamage[slot] = present ? current.getMaxDamage() : 0;
+        }
+        if (!armorBroke) return;
+        if (localStasis == null) {
+            feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
+        } else if (HOST_RUNNING.get()) {
+            RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+            feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
+        } else if (clientConnection != null) {
+            sendClient("ESCAPE");
+            feedback("Обнаружена поломка брони — отправлен экстренный запрос спасения.", "gold");
         }
     }
 
@@ -384,7 +1253,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     socket.receive(packet);
                     String msg = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8);
                     if ("AFP_DISCOVER".equals(msg)) {
-                        byte[] reply = ("AFP_HOST|" + PORT + "|" + (localLogin == null ? "Farex" : localLogin)).getBytes(StandardCharsets.UTF_8);
+                        Vec3d position = discoveryPosition;
+                        String fingerprint = discoveryWorldFingerprint == null ? "UNKNOWN" : discoveryWorldFingerprint;
+                        String coords = position == null ? "0|0|0" : String.format(Locale.ROOT, "%.4f|%.4f|%.4f", position.x, position.y, position.z);
+                        byte[] reply = ("AFP_HOST|" + PORT + "|" + (localLogin == null ? "Farex" : localLogin)
+                                + "|" + fingerprint + "|" + coords).getBytes(StandardCharsets.UTF_8);
                         socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
                     }
                 }
@@ -396,8 +1269,31 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void discoverHosts() {
+        DISCOVER_ENTRIES.clear();
+        relayProximity.clear();
+        // Force an immediate POS publish so the Relay recalculates proximity for every /afp discover.
+        lastRelayPositionPublish = 0L;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            DiscoverScreen screen = new DiscoverScreen(mc.currentScreen);
+            activeDiscoverScreen = screen;
+            mc.setScreen(screen);
+        });
         Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-search"); lan.setDaemon(true); lan.start();
         Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-search"); relay.setDaemon(true); relay.start();
+    }
+
+    private static void refreshDiscoverScreen() {
+        DiscoverScreen screen = activeDiscoverScreen;
+        if (screen != null) MinecraftClient.getInstance().execute(screen::refreshRows);
+    }
+
+    private static void addDiscoverEntry(DiscoverEntry entry) {
+        DISCOVER_ENTRIES.removeIf(old -> old.relay == entry.relay && Objects.equals(old.room, entry.room)
+                && Objects.equals(old.address, entry.address));
+        DISCOVER_ENTRIES.add(entry);
+        DiscoverScreen screen = activeDiscoverScreen;
+        if (screen != null) MinecraftClient.getInstance().execute(screen::refreshRows);
     }
 
     private static void discoverLanHosts() {
@@ -414,6 +1310,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
+        Vec3d localPosition = discoveryPosition;
+        String localFingerprint = discoveryWorldFingerprint;
         Map<String, String> foundHosts = new LinkedHashMap<>();
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.setBroadcast(true); socket.setSoTimeout(350);
@@ -427,31 +1325,235 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (value.startsWith("AFP_HOST|")) foundHosts.put(response.getAddress().getHostAddress(), value.substring(9));
             }
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
-                String[] details = host.getValue().split("\\|", 2);
-                String hostLogin = details.length > 1 ? details[1] : "<логин>";
-                feedback("[LAN] Host: " + host.getKey() + " (" + host.getValue() + "). /afp connect " + host.getKey() + " " + hostLogin + " <пароль>", "green");
+                String[] details = host.getValue().split("\\|", 6);
+                String hostLogin = details.length > 1 ? details[1] : "<никнейм>";
+                String distance = "UNKNOWN";
+                if (localPosition != null && localFingerprint != null && details.length >= 6
+                        && localFingerprint.equals(details[2])) {
+                    try {
+                        double dx = localPosition.x - Double.parseDouble(details[3]);
+                        double dy = localPosition.y - Double.parseDouble(details[4]);
+                        double dz = localPosition.z - Double.parseDouble(details[5]);
+                        distance = "LAN:" + String.format(Locale.ROOT, "%.2f", Math.sqrt(dx * dx + dy * dy + dz * dz));
+                    } catch (NumberFormatException ignored) { }
+                }
+                addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, distance));
             }
-            if (foundHosts.isEmpty()) feedback("[LAN] Локальные Host не найдены.", "yellow");
-        } catch (Exception e) { feedback("[LAN] Поиск не удался: " + e.getMessage(), "red"); }
+            if (foundHosts.isEmpty()) feedback("В локальной сети серверы не найдены.", "yellow");
+        } catch (Exception e) { feedback("Не удалось выполнить поиск в локальной сети.", "red"); }
     }
 
     private static void discoverRelayRooms() {
-        if (relayBaseUrl.isBlank()) { feedback("[Relay] Сервер не настроен. Выполни /afp relay set <https://server>", "yellow"); return; }
+        if (relayBaseUrl.isBlank()) { feedback("Relay-сервер не настроен.", "yellow"); return; }
         try {
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(90)).GET().build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(15)).GET().build();
             String body = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body();
             int count = 0;
             for (String line : body.split("\\R")) {
                 if (line.isBlank()) continue;
-                String[] fields = line.split("\\|", 3); if (fields.length < 2) continue;
-                String room = fields[0], host = fields[1], clients = fields.length > 2 ? fields[2] : "0";
-                String state = fields.length > 3 && fields[3].equals("waiting") ? "Host offline — клиенты могут ждать" : "Host online";
-                feedback("[Relay] Комната " + room + " — " + state + ", Host: " + host + ", игроков: " + clients + ". /afp relay connect " + room + " " + host + " <пароль>  (сервер: " + relayBaseUrl + ")", "aqua");
+                String[] fields = line.split("\\|", 4); if (fields.length < 2) continue;
+                String room = fields[0], host = fields[1];
+                boolean online = fields.length <= 3 || !fields[3].equalsIgnoreCase("waiting");
+                addDiscoverEntry(new DiscoverEntry(host, room, null, true, online, "UNKNOWN"));
                 count++;
             }
-            if (count == 0) feedback("[Relay] На сервере " + relayBaseUrl + " сейчас нет открытых комнат.", "yellow");
-        } catch (Exception e) { feedback("[Relay] Не удалось получить список комнат с " + relayBaseUrl + ": " + e.getMessage(), "red"); }
+            if (count == 0) feedback("На Relay пока нет зарегистрированных комнат.", "yellow");
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc.player == null || mc.world == null) {
+                feedback("Для поиска по расстоянию нужно находиться в мире Minecraft.", "yellow");
+                return;
+            }
+            Vec3d pos = mc.player.getEntityPos();
+            String world = worldFingerprint(mc);
+            String requestId = UUID.randomUUID().toString().replace("-", "");
+            String wsBase = relayBaseUrl.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://");
+            try (RelayDiscoveryTransport discovery = new RelayDiscoveryTransport(requestId)) {
+                discovery.connect(URI.create(wsBase + "/relay?role=discover"));
+                discovery.request(world, pos);
+                if (!discovery.awaitResults(6, TimeUnit.SECONDS))
+                    feedback("Relay не завершил обнаружение за отведённое время. Полученные серверы оставлены в списке.", "yellow");
+            }
+            refreshDiscoverScreen();
+        } catch (Exception e) {
+            feedback("Relay сейчас недоступен или не поддерживает Discover. Проверь обновление server.js.", "red");
+        }
+    }
+
+    private record DiscoverEntry(String name, String room, String address, boolean relay, boolean online, String distance) { }
+    private record DiscoverRow(String heading, DiscoverEntry entry) { }
+
+    private static final class DiscoverScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget searchField;
+        private final List<ButtonWidget> rowButtons = new ArrayList<>();
+        private List<DiscoverRow> rows = new ArrayList<>();
+        private int scrollOffset;
+
+        DiscoverScreen(Screen parent) {
+            super(Text.literal("AutoFarexPull — Discover"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            searchField = new TextFieldWidget(textRenderer, center - 190, 48, 380, 20, Text.literal("Поиск"));
+            searchField.setMaxLength(64);
+            searchField.setPlaceholder(Text.literal("Никнейм или номер комнаты"));
+            searchField.setChangedListener(value -> { scrollOffset = 0; refreshRows(); });
+            addDrawableChild(searchField);
+            rowButtons.clear();
+            int visible = Math.max(4, Math.min(12, (height - 150) / 27));
+            for (int i = 0; i < visible; i++) {
+                final int rowIndex = i;
+                ButtonWidget button = ButtonWidget.builder(Text.empty(), b -> {
+                    int index = scrollOffset + rowIndex;
+                    if (index < 0 || index >= rows.size()) return;
+                    DiscoverEntry entry = rows.get(index).entry;
+                    if (entry == null) return;
+                    if (entry.relay) client.setScreen(new ConnectPromptScreen(this, true, entry.room, null));
+                    else client.setScreen(new ConnectPromptScreen(this, false, null, entry.address));
+                }).dimensions(center - 190, 84 + i * 27, 380, 24).build();
+                rowButtons.add(addDrawableChild(button));
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> {
+                scrollOffset = 0; DISCOVER_ENTRIES.clear(); relayProximity.clear();
+                lastRelayPositionPublish = 0L; refreshRows();
+                Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-refresh"); lan.setDaemon(true); lan.start();
+                Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-refresh"); relay.setDaemon(true); relay.start();
+            }).dimensions(center - 190, height - 48, 110, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> { activeDiscoverScreen = null; client.setScreen(parent); })
+                    .dimensions(center + 80, height - 48, 110, 20).build());
+            refreshRows();
+        }
+
+        void refreshRows() {
+            String query = searchField == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+            List<DiscoverEntry> entries = new ArrayList<>();
+            for (DiscoverEntry entry : DISCOVER_ENTRIES) {
+                String distance = entry.relay ? relayDistanceForRoom(entry.room) : entry.distance;
+                entries.add(new DiscoverEntry(entry.name, entry.room, entry.address,
+                        entry.relay, entry.online, distance));
+            }
+            entries.removeIf(e -> !query.isEmpty() && !(e.name.toLowerCase(Locale.ROOT).contains(query)
+                    || (e.room != null && e.room.toLowerCase(Locale.ROOT).contains(query))));
+            entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
+                    .thenComparing(e -> e.relay)
+                    .thenComparingDouble(e -> distanceRank(e.distance))
+                    .thenComparing(e -> e.name.toLowerCase(Locale.ROOT)));
+            List<DiscoverRow> next = new ArrayList<>();
+            DiscoverEntry last = null;
+            if (lastConnectedRoom != null) {
+                for (DiscoverEntry e : entries) if (e.relay && lastConnectedRoom.equals(e.room)) { last = e; break; }
+                if (last == null) last = new DiscoverEntry(lastConnectedHostName == null ? lastConnectedRoom : lastConnectedHostName,
+                        lastConnectedRoom, null, true, false, "UNKNOWN");
+            } else if (lastConnectedAddress != null) {
+                for (DiscoverEntry e : entries) if (!e.relay && lastConnectedAddress.equals(e.address)) { last = e; break; }
+                if (last == null) last = new DiscoverEntry(lastConnectedHostName == null ? lastConnectedAddress : lastConnectedHostName,
+                        null, lastConnectedAddress, false, false, "UNKNOWN");
+            }
+            if (last != null && !query.isEmpty()
+                    && !last.name.toLowerCase(Locale.ROOT).contains(query)
+                    && (last.room == null || !last.room.toLowerCase(Locale.ROOT).contains(query))) last = null;
+            if (last != null) {
+                next.add(new DiscoverRow("ПОСЛЕДНИЙ ПОДКЛЮЧЕННЫЙ ХОСТ", null));
+                next.add(new DiscoverRow(null, last));
+            }
+            next.add(new DiscoverRow("ОНЛАЙН ХОСТЫ", null));
+            for (DiscoverEntry e : entries) if (e.online) next.add(new DiscoverRow(null, e));
+            next.add(new DiscoverRow("ОФФЛАЙН ХОСТЫ", null));
+            for (DiscoverEntry e : entries) if (!e.online) next.add(new DiscoverRow(null, e));
+            // Avoid rebuilding identical buttons on every Relay PROX_DONE packet.
+            if (next.equals(rows)) return;
+            rows = next;
+            scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, rows.size() - rowButtons.size())));
+            for (int i = 0; i < rowButtons.size(); i++) {
+                int index = scrollOffset + i;
+                ButtonWidget button = rowButtons.get(i);
+                if (index >= rows.size()) { button.setMessage(Text.empty()); button.active = false; button.visible = false; continue; }
+                DiscoverRow row = rows.get(index);
+                if (row.heading != null) {
+                    button.setMessage(Text.empty());
+                    button.active = false;
+                    button.visible = false;
+                } else {
+                    button.visible = true;
+                    DiscoverEntry e = row.entry;
+                    String distance = e.relay ? distanceLabel(e.distance) : "";
+                    var label = Text.literal(e.relay ? "[ INT ] " : "[ LAN ] ")
+                            .styled(style -> style.withColor(e.relay ? 0x55CCFF : 0x55FF88).withBold(true));
+                    label.append(Text.literal(e.online ? "[ONLINE] " : "[OFFLINE] ")
+                            .styled(style -> style.withColor(e.online ? 0x55FF55 : 0xFF7777)));
+                    label.append(Text.literal(e.name).styled(style -> style.withColor(0xFFFFFF)));
+                    if (e.room != null) label.append(Text.literal("  •  " + e.room).styled(style -> style.withColor(0xAAAAAA)));
+                    if (!distance.isEmpty()) label.append(Text.literal("  •  " + distance).styled(style -> style.withColor(0xFFCC66)));
+                    button.setMessage(label);
+                    button.active = true;
+                }
+            }
+        }
+
+        private static String relayDistanceForRoom(String room) {
+            if (room == null) return "UNKNOWN";
+            return relayProximity.getOrDefault(room, "UNKNOWN");
+        }
+
+        private static double distanceRank(String value) {
+            if (value == null) return Double.POSITIVE_INFINITY;
+            String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
+            // Only coarse categories are received from Relay; never expect or render exact distances.
+            return switch (bucket) {
+                case "LAN" -> 0.0;
+                case "NEAR" -> 1.0;
+                case "MEDIUM" -> 2.0;
+                case "FAR" -> 3.0;
+                default -> Double.POSITIVE_INFINITY;
+            };
+        }
+        private static String distanceLabel(String value) {
+            String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
+            return switch (bucket) {
+                case "LAN" -> "ЛОКАЛЬНАЯ СЕТЬ";
+                case "NEAR" -> "БЛИЗКО";
+                case "MEDIUM" -> "СРЕДНЕ";
+                case "FAR" -> "ДАЛЕКО";
+                default -> "ДИСТАНЦИЯ НЕИЗВЕСТНА";
+            };
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            if (verticalAmount != 0 && !rows.isEmpty()) {
+                scrollOffset = Math.max(0, Math.min(Math.max(0, rows.size() - rowButtons.size()),
+                        scrollOffset + (verticalAmount < 0 ? 1 : -1)));
+                refreshRows();
+                return true;
+            }
+            return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("ПОИСК ХОСТОВ  •  ЛОКАЛЬНАЯ СЕТЬ + ИНТЕРНЕТ"),
+                    width / 2, 72, 0xFFAAAAAA);
+            for (int i = 0; i < rowButtons.size(); i++) {
+                int index = scrollOffset + i;
+                if (index >= rows.size()) continue;
+                DiscoverRow row = rows.get(index);
+                if (row.entry == null) {
+                    context.drawCenteredTextWithShadow(textRenderer, Text.literal(row.heading),
+                            width / 2, 89 + i * 27, 0xFFCC66);
+                    continue;
+                }
+                // Transport and online state are included in each clickable row label.
+            }
+        }
+
+        @Override public void close() {
+            activeDiscoverScreen = null;
+            client.setScreen(parent);
+        }
     }
 
     private static void loadRelayConfig() {
@@ -523,7 +1625,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RelayHostTransport transport = new RelayHostTransport();
                 try {
                     String room = ensureRelayIdentity();
-                    transport.connect(relayWebSocketUri("host", room, localLogin == null ? "Host" : localLogin, relayOwnerToken));
+                    transport.connect(relayWebSocketUri("host", room, currentPlayerName(), relayOwnerToken));
                     if (!HOST_RUNNING.get()) { transport.close(); return; }
                     relayHostTransport = transport; hostRelayRoom = room;
                     feedback("[Relay] Host опубликован! Сервер: " + relayBaseUrl + " | Комната: " + room, "green");
@@ -546,6 +1648,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private interface LineConnection extends AutoCloseable {
         String readLine() throws Exception;
         void writeLine(String line);
+        default void publishPosition(String coordinates) { }
         default void setReadTimeout(int millis) { }
         @Override void close();
     }
@@ -567,6 +1670,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         void offer(String line) { incoming.offer(line); }
         public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
         public void writeLine(String line) { owner.sendTo(clientId, line); }
+        void authorize() { owner.authorize(clientId); }
         public void close() { incoming.offer(EOF); owner.remove(clientId); }
     }
     private static final class RelayHostTransport implements WebSocket.Listener, AutoCloseable {
@@ -586,9 +1690,27 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.startsWith("DISCOVER|")) {
+                String requestId = msg.substring("DISCOVER|".length());
+                Vec3d position = discoveryPosition;
+                String world = discoveryWorldFingerprint;
+                WebSocket socket = ws;
+                if (HOST_RUNNING.get() && position != null && world != null && socket != null && !socket.isOutputClosed()) {
+                    String payload = String.format(Locale.ROOT, "DISCOVER_POS|%s|%s|%.6f|%.6f|%.6f",
+                            requestId, world, position.x, position.y, position.z);
+                    socket.sendText(payload, true);
+                }
+                return;
+            }
+            if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
+            if (msg.equals("PROX_DONE")) { refreshDiscoverScreen(); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
-                Thread t = new Thread(() -> handlePeer(c), "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
+                Thread t = new Thread(() -> {
+                    try { handlePeer(new EncryptedLineConnection(c, localPassword)); }
+                    catch (Exception e) { c.close(); }
+                }, "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
             }
             if (msg.startsWith("C|")) {
                 int split = msg.indexOf('|', 2); if (split > 0) {
@@ -599,6 +1721,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
         }
+        void publishPosition(String coordinates) {
+            WebSocket socket = ws;
+            if (socket != null && !socket.isOutputClosed()) socket.sendText("POS|" + coordinates, true);
+        }
+        void authorize(String id) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("AUTH|" + id, true); }
         void sendTo(String id, String line) {
             WebSocket socket = ws; if (socket != null && socket.isOutputClosed() == false)
                 socket.sendText("H|" + id + "|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true);
@@ -609,8 +1736,64 @@ public final class AutoFarexPull implements ClientModInitializer {
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); ready.countDown(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "host stopped"); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
     }
+    private static final class RelayDiscoveryTransport implements WebSocket.Listener, AutoCloseable {
+        private final String requestId;
+        private final CountDownLatch ready = new CountDownLatch(1);
+        private final CountDownLatch completed = new CountDownLatch(1);
+        private final StringBuilder fragments = new StringBuilder();
+        private volatile WebSocket ws;
+        private volatile String failure;
+        RelayDiscoveryTransport(String requestId) { this.requestId = requestId; }
+        void connect(URI uri) throws Exception {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+                    .newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(uri, this)
+                    .get(12, TimeUnit.SECONDS);
+            if (!ready.await(10, TimeUnit.SECONDS)) throw new IOException("Relay Discover handshake timeout");
+            if (failure != null) throw new IOException(failure);
+        }
+        void request(String world, Vec3d position) throws Exception {
+            WebSocket socket = ws;
+            if (socket == null || socket.isOutputClosed()) throw new IOException("Relay Discover socket is closed");
+            String payload = String.format(Locale.ROOT, "DISCOVER_REQ|%s|%s|%.6f|%.6f|%.6f",
+                    requestId, world, position.x, position.y, position.z);
+            socket.sendText(payload, true).get(5, TimeUnit.SECONDS);
+        }
+        boolean awaitResults(long timeout, TimeUnit unit) throws InterruptedException { return completed.await(timeout, unit); }
+        public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
+        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            fragments.append(data);
+            if (last) {
+                String message = fragments.toString(); fragments.setLength(0);
+                if (message.startsWith("READY|")) ready.countDown();
+                else if (message.equals("PING")) webSocket.sendText("PONG", true);
+                else if (message.startsWith("DISCOVER_RESULT|")) {
+                    String[] fields = message.split("\\|", 5);
+                    if (fields.length == 5 && requestId.equals(fields[1])) {
+                        String room = fields[2], host = fields[3], bucket = fields[4];
+                        if (bucket.equals("NEAR") || bucket.equals("MEDIUM") || bucket.equals("FAR")) {
+                            relayProximity.put(room, bucket);
+                            addDiscoverEntry(new DiscoverEntry(host, room, null, true, true, bucket));
+                        }
+                    }
+                } else if (message.equals("DISCOVER_DONE|" + requestId)) completed.countDown();
+            }
+            webSocket.request(1); return null;
+        }
+        public void onError(WebSocket webSocket, Throwable error) {
+            failure = error.getMessage(); ready.countDown(); completed.countDown();
+        }
+        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+            completed.countDown(); return null;
+        }
+        public void close() {
+            WebSocket socket = ws;
+            if (socket != null && !socket.isOutputClosed()) socket.sendClose(WebSocket.NORMAL_CLOSURE, "discover complete");
+        }
+    }
+
     private static final class RelayClientTransport implements LineConnection, WebSocket.Listener {
-        private volatile WebSocket ws; private volatile String failure; private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
+        private volatile WebSocket ws; private volatile String failure; private volatile boolean authenticated;
+        private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
         void connect(URI uri) throws Exception {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
             if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Комната не найдена на указанном Relay-сервере");
@@ -623,23 +1806,750 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String msg = fragments.toString(); fragments.setLength(0);
                 if (msg.startsWith("READY|")) ready.countDown();
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
+                else if (msg.equals("PROX_RESET")) relayProximity.clear();
+                else if (msg.equals("PROX_DONE")) refreshDiscoverScreen();
+                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
+                else if (msg.equals("STATUS|WAITING")) {
+                    if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
+                    feedback("[Relay] Host отключён. Ожидаю его возвращения.", "yellow");
+                }
                 else if (msg.equals("CLOSED")) incoming.offer("CLOSED");
                 else if (msg.startsWith("STATUS|")) feedback("[Relay] " + (msg.endsWith("WAITING") ? "Host отключён. Ожидаю его возвращения; переподключение будет автоматическим." : "Host снова в сети. Восстанавливаю сессию."), "aqua");
             }
             webSocket.request(1); return null;
         }
         public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
+        void setAuthenticated(boolean value) { authenticated = value; }
+        public void publishPosition(String coordinates) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("POS|" + coordinates, true); }
         public void writeLine(String line) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("DATA|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true); }
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "client disconnected"); incoming.offer(EOF); }
     }
 
+    private static Path persistentSettingsFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-session.properties");
+    }
+
+    private static synchronized void loadPersistentSettings() {
+        Properties p = new Properties();
+        Path file = persistentSettingsFile();
+        try {
+            if (Files.exists(file)) try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { p.load(reader); }
+            relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
+            autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
+            autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
+            reconnectAttempts = Math.max(1, Math.min(100, Integer.parseInt(p.getProperty("reconnect.attempts", "3"))));
+            reconnectIntervalMillis = Math.max(1000L, Math.min(315576000000L, Long.parseLong(p.getProperty("reconnect.intervalMillis", "3600000"))));
+            autoEnabled = Boolean.parseBoolean(p.getProperty("autoRescue", "false"));
+            autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
+            autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
+            armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
+            spyMode = Boolean.parseBoolean(p.getProperty("spyMode", "false"));
+            if (Boolean.parseBoolean(p.getProperty("stasis.set", "false"))) {
+                localStasis = new BlockPos(Integer.parseInt(p.getProperty("stasis.x", "0")),
+                        Integer.parseInt(p.getProperty("stasis.y", "0")),
+                        Integer.parseInt(p.getProperty("stasis.z", "0")));
+            }
+            preferredRecoveryHome = p.getProperty("home.recovery.name");
+            lastConnectedHostName = p.getProperty("discover.last.name");
+            lastConnectedRoom = p.getProperty("discover.last.room");
+            lastConnectedAddress = p.getProperty("discover.last.address");
+            lastConnectedRelayUrl = p.getProperty("discover.last.relay");
+            savedRole = p.getProperty("role", "");
+            savedHostLogin = p.getProperty("host.login");
+            savedHostPassword = p.getProperty("host.password");
+            savedHostServer = p.getProperty("host.server");
+            savedHostDimension = p.getProperty("host.dimension");
+            savedHostX = Double.parseDouble(p.getProperty("host.x", "0"));
+            savedHostY = Double.parseDouble(p.getProperty("host.y", "0"));
+            savedHostZ = Double.parseDouble(p.getProperty("host.z", "0"));
+            savedClientRoom = p.getProperty("client.room");
+            savedClientLogin = p.getProperty("client.login");
+            savedClientPassword = p.getProperty("client.password");
+            savedClientRelay = p.getProperty("client.relay");
+            savedClientMode = p.getProperty("client.mode", "RELAY");
+            savedClientAddress = p.getProperty("client.address");
+            if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
+            if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
+        } catch (Exception e) {
+            System.out.println(TAG + "Could not load persistent settings: " + e.getMessage());
+        }
+    }
+
+    private static synchronized void savePersistentSettings() {
+        try {
+            Properties p = new Properties();
+            p.setProperty("relay.url", relayBaseUrl == null ? DEFAULT_RELAY : relayBaseUrl);
+            p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
+            p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
+            p.setProperty("reconnect.attempts", Integer.toString(reconnectAttempts));
+            p.setProperty("reconnect.intervalMillis", Long.toString(reconnectIntervalMillis));
+            p.setProperty("autoRescue", Boolean.toString(autoEnabled));
+            p.setProperty("autoRescue.noTotemHp", Integer.toString(autoRescueNoTotemHp));
+            p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
+            p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
+            p.setProperty("spyMode", Boolean.toString(spyMode));
+            p.setProperty("stasis.set", Boolean.toString(localStasis != null));
+            if (localStasis != null) {
+                p.setProperty("stasis.x", Integer.toString(localStasis.getX()));
+                p.setProperty("stasis.y", Integer.toString(localStasis.getY()));
+                p.setProperty("stasis.z", Integer.toString(localStasis.getZ()));
+            }
+            put(p, "home.recovery.name", preferredRecoveryHome);
+            put(p, "discover.last.name", lastConnectedHostName);
+            put(p, "discover.last.room", lastConnectedRoom);
+            put(p, "discover.last.address", lastConnectedAddress);
+            put(p, "discover.last.relay", lastConnectedRelayUrl);
+            p.setProperty("role", savedRole == null ? "" : savedRole);
+            put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
+            put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
+            p.setProperty("host.x", Double.toString(savedHostX));
+            p.setProperty("host.y", Double.toString(savedHostY));
+            p.setProperty("host.z", Double.toString(savedHostZ));
+            put(p, "client.room", savedClientRoom); put(p, "client.login", savedClientLogin);
+            put(p, "client.password", savedClientPassword); put(p, "client.relay", savedClientRelay);
+            put(p, "client.mode", savedClientMode); put(p, "client.address", savedClientAddress);
+            Path file = persistentSettingsFile();
+            Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                p.store(writer, "AutoFarexPull local session settings. Contains credentials; do not share this file.");
+            }
+            try {
+                Files.setPosixFilePermissions(file, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+            } catch (UnsupportedOperationException ignored) { }
+        } catch (Exception e) {
+            feedback("Не удалось сохранить настройки AFP: " + e.getMessage(), "red");
+        }
+    }
+
+    private static String worldFingerprint(MinecraftClient mc) {
+        try {
+            // Hosts and clients are normally connected to different Minecraft servers.
+            // Compare coordinate spaces by dimension, never by the server address.
+            String dimension = mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(("AFP-DIMENSION-v2|" + dimension).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) { return "0".repeat(64); }
+    }
+
+    private static String formatReconnectInterval() {
+        long seconds = Math.max(1L, reconnectIntervalMillis / 1000L);
+        if (seconds % 604800L == 0) return (seconds / 604800L) + " нед.";
+        if (seconds % 86400L == 0) return (seconds / 86400L) + " дн.";
+        if (seconds % 3600L == 0) return (seconds / 3600L) + " ч.";
+        if (seconds % 60L == 0) return (seconds / 60L) + " мин.";
+        return seconds + " сек.";
+    }
+
+    private static int clampHp(int hp) { return Math.max(1, Math.min(20, hp)); }
+
+    private static void put(Properties p, String key, String value) {
+        if (value != null) p.setProperty(key, value);
+    }
+
+    private static void saveHostWorldProfile(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null) return;
+        ServerInfo entry = mc.getCurrentServerEntry();
+        if (entry == null || entry.address == null || entry.address.isBlank()) {
+            savedHostServer = null;
+            savedHostDimension = null;
+            feedback("Автозапуск Host не привязан: это не внешний Minecraft-сервер.", "yellow");
+            return;
+        }
+        savedHostServer = entry.address.trim().toLowerCase(Locale.ROOT);
+        savedHostDimension = mc.world.getRegistryKey().getValue().toString();
+        savedHostX = mc.player.getX(); savedHostY = mc.player.getY(); savedHostZ = mc.player.getZ();
+        feedback("Профиль авто-Host сохранён для " + savedHostServer + " / " + savedHostDimension
+                + " около " + mc.player.getBlockPos().toShortString(), "light_purple");
+    }
+
+    private static void maybeRestoreSession(MinecraftClient mc) {
+        if (mc.player == null || mc.world == null) {
+            sessionRestoreChecked = false;
+            sessionRestoreStartedAt = 0L;
+            return;
+        }
+        if (sessionRestoreChecked) return;
+        if ("HOST".equals(savedRole) && autoHostEnabled && savedHostLogin != null && savedHostPassword != null) {
+            if (sessionRestoreStartedAt == 0L) sessionRestoreStartedAt = System.currentTimeMillis();
+            ServerInfo entry = mc.getCurrentServerEntry();
+            if (entry != null && savedHostServer != null && savedHostDimension != null) {
+                String server = entry.address.trim().toLowerCase(Locale.ROOT);
+                String dimension = mc.world.getRegistryKey().getValue().toString();
+                boolean sameWorld = savedHostServer.equals(server) && savedHostDimension.equals(dimension);
+                boolean samePosition = Math.abs(mc.player.getX() - savedHostX) <= 2.0
+                        && Math.abs(mc.player.getY() - savedHostY) <= 2.0
+                        && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
+                if (sameWorld && samePosition) {
+                    sessionRestoreChecked = true;
+                    feedback("Узнал прежний мир и позицию. Восстанавливаю Host и комнату...", "green");
+                    startHost(savedHostPassword, false);
+                    return;
+                }
+            }
+            // Some servers first place the player in a hub and teleport them into the saved world.
+            // Keep checking briefly after join, but never start Host at a mismatched hub spawn.
+            if (System.currentTimeMillis() - sessionRestoreStartedAt > 30000L) {
+                sessionRestoreChecked = true;
+                feedback("Авто-Host не запущен: за 30 секунд не совпали сервер, измерение и координаты. Защита от хаба сработала.", "yellow");
+            }
+            return;
+        }
+        sessionRestoreChecked = true;
+        if ("CLIENT".equals(savedRole) && autoResumeClient && savedClientRoom != null
+                && savedClientLogin != null && savedClientPassword != null && savedClientRelay != null) {
+            try {
+                relayBaseUrl = normalizeRelayBase(savedClientRelay);
+                loadRelaySession();
+                feedback("Восстанавливаю последнюю Relay-сессию: " + savedClientRoom + "...", "aqua");
+                connectRelay(savedClientRoom, savedClientPassword, false);
+            } catch (Exception e) {
+                feedback("Не удалось восстановить Client-сессию: " + e.getMessage(), "red");
+            }
+        } else if ("LAN_CLIENT".equals(savedRole) && autoResumeClient && savedClientAddress != null
+                && savedClientLogin != null && savedClientPassword != null) {
+            feedback("Восстанавливаю последнюю LAN-сессию...", "aqua");
+            connect(savedClientAddress, PORT, savedClientPassword, false);
+        }
+    }
+
+    public static Screen createModMenuScreen(Screen parent) {
+        return new RelaySettingsScreen(parent);
+    }
+
+    private static final class RelaySettingsScreen extends Screen {
+        private final Screen parent;
+        private final String tab;
+        private TextFieldWidget relayField;
+        private TextFieldWidget reconnectAttemptsField, reconnectIntervalField;
+        private String reconnectIntervalUnit = "ч";
+        private AttemptsSlider reconnectAttemptsSlider;
+        private ReconnectIntervalSlider reconnectIntervalSlider;
+        private ButtonWidget reconnectUnitButton;
+
+        RelaySettingsScreen(Screen parent) { this(parent, "general"); }
+        RelaySettingsScreen(Screen parent, String tab) {
+            super(Text.literal("AutoFarexPull — Настройки"));
+            this.parent = parent;
+            this.tab = tab;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> openTab("general"))
+                    .dimensions(center - 150, 34, 72, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Клиент"), b -> openTab("client"))
+                    .dimensions(center - 74, 34, 72, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Хост"), b -> openTab("host"))
+                    .dimensions(center + 2, 34, 72, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
+                    .dimensions(center + 78, 34, 72, 22).build());
+
+            if ("general".equals(tab)) initGeneral(center);
+            else if ("client".equals(tab)) initClient(center);
+            else initHost(center);
+
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
+                    .dimensions(center - 100, height - 28, 200, 20).build());
+        }
+
+        private void openTab(String next) { client.setScreen(new RelaySettingsScreen(parent, next)); }
+
+        @Override public void close() { client.setScreen(parent); }
+
+        private void initGeneral(int center) {
+            relayField = new TextFieldWidget(textRenderer, center - 145, 94, 290, 20, Text.literal("Relay URL"));
+            relayField.setMaxLength(200);
+            relayField.setText(relayBaseUrl);
+            addDrawableChild(relayField);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить Relay"), button -> {
+                try {
+                    relayBaseUrl = normalizeRelayBase(relayField.getText());
+                    saveRelayConfig(); loadRelaySession(); savePersistentSettings();
+                    RelayHostTransport active = relayHostTransport;
+                    if (HOST_RUNNING.get() && active != null) active.close();
+                    feedback("[Relay] Адрес сохранён: " + relayBaseUrl, "green");
+                } catch (Exception e) { feedback("Некорректный URL. Нужен адрес вида https://server", "red"); }
+            }).dimensions(center - 145, 124, 140, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
+                relayField.setText(DEFAULT_RELAY);
+                relayBaseUrl = DEFAULT_RELAY;
+                try {
+                    saveRelayConfig(); loadRelaySession(); savePersistentSettings();
+                    RelayHostTransport active = relayHostTransport;
+                    if (HOST_RUNNING.get() && active != null) active.close();
+                } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
+            }).dimensions(center + 5, 124, 140, 20).build());
+
+            reconnectAttemptsField = new TextFieldWidget(textRenderer, center + 92, 178, 53, 20, Text.literal("Попытки"));
+            reconnectAttemptsField.setMaxLength(3);
+            reconnectAttemptsField.setText(Integer.toString(reconnectAttempts));
+            reconnectAttemptsField.setTextPredicate(v -> v.isEmpty() || (v.matches("\\d{1,3}") && Integer.parseInt(v) <= 100));
+            reconnectAttemptsSlider = new AttemptsSlider(center - 145, 178, 225, 20, reconnectAttempts, value -> {
+                reconnectAttempts = value;
+                if (!reconnectAttemptsField.getText().equals(Integer.toString(value))) reconnectAttemptsField.setText(Integer.toString(value));
+                savePersistentSettings();
+            });
+            reconnectAttemptsField.setChangedListener(v -> {
+                if (v.matches("\\d{1,3}") && Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 100) {
+                    reconnectAttempts = Integer.parseInt(v);
+                    reconnectAttemptsSlider.setAttempts(reconnectAttempts);
+                    savePersistentSettings();
+                }
+            });
+            addDrawableChild(reconnectAttemptsSlider);
+            addDrawableChild(reconnectAttemptsField);
+
+            long[] units = {1000L, 60000L, 3600000L, 86400000L, 604800000L, 31557600000L};
+            String[] unitNames = {"сек", "мин", "ч", "дн", "нед", "лет"};
+            int unitIndex = 2;
+            if (reconnectIntervalMillis % 31557600000L == 0) unitIndex = 5;
+            else if (reconnectIntervalMillis % 604800000L == 0) unitIndex = 4;
+            else if (reconnectIntervalMillis % 86400000L == 0) unitIndex = 3;
+            else if (reconnectIntervalMillis % 3600000L == 0) unitIndex = 2;
+            else if (reconnectIntervalMillis % 60000L == 0) unitIndex = 1;
+            else unitIndex = 0;
+            reconnectIntervalUnit = unitNames[unitIndex];
+            long divisor = units[unitIndex];
+            reconnectIntervalField = new TextFieldWidget(textRenderer, center - 145, 230, 120, 20, Text.literal("Интервал"));
+            reconnectIntervalField.setMaxLength(10);
+            reconnectIntervalField.setText(Long.toString(Math.max(1L, reconnectIntervalMillis / divisor)));
+            reconnectIntervalField.setTextPredicate(v -> v.isEmpty() || v.matches("\\d{1,10}"));
+            addDrawableChild(reconnectIntervalField);
+            reconnectUnitButton = ButtonWidget.builder(Text.literal(reconnectIntervalUnit), button -> {
+                int current = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
+                reconnectIntervalUnit = unitNames[(current + 1) % unitNames.length];
+                button.setMessage(Text.literal(reconnectIntervalUnit));
+            }).dimensions(center - 20, 230, 55, 20).build();
+            addDrawableChild(reconnectUnitButton);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить повторы"), button -> {
+                try {
+                    int attempts = Integer.parseInt(reconnectAttemptsField.getText());
+                    long amount = Long.parseLong(reconnectIntervalField.getText());
+                    int selected = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
+                    long millis = Math.multiplyExact(amount, units[selected]);
+                    if (attempts < 1 || attempts > 100 || millis < 1000L || millis > 315576000000L) throw new IllegalArgumentException();
+                    reconnectAttempts = attempts;
+                    reconnectIntervalMillis = millis;
+                    reconnectIntervalSlider.setMillis(millis);
+                    savePersistentSettings();
+                    feedback("Параметры переподключения сохранены.", "green");
+                } catch (Exception e) { feedback("Проверь число попыток (1–100) и интервал (от 1 секунды до 10 лет).", "red"); }
+            }).dimensions(center + 45, 230, 100, 20).build());
+            reconnectIntervalSlider = new ReconnectIntervalSlider(center - 145, 256, 290, 20, reconnectIntervalMillis, millis -> {
+                reconnectIntervalMillis = millis;
+                reconnectIntervalUnit = "сек";
+                reconnectIntervalField.setText(Long.toString(Math.max(1L, Math.round(millis / 1000.0))));
+                reconnectUnitButton.setMessage(Text.literal(reconnectIntervalUnit));
+                savePersistentSettings();
+            });
+            addDrawableChild(reconnectIntervalSlider);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
+                reconnectAttempts = 3; reconnectIntervalMillis = 3600000L;
+                reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
+                reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("1");
+                reconnectUnitButton.setMessage(Text.literal("ч"));
+                reconnectIntervalSlider.setMillis(3600000L);
+                savePersistentSettings();
+            }).dimensions(center + 45, 282, 100, 20).build());
+        }
+
+        private void initClient(int center) {
+            addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
+                autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
+                if (autoResumeClient) sessionRestoreChecked = false;
+                savePersistentSettings();
+            }).dimensions(center - 145, 62, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(autoRescueLabel(), button -> {
+                autoEnabled = !autoEnabled; button.setMessage(autoRescueLabel());
+                savePersistentSettings();
+            }).dimensions(center - 145, 88, 290, 20).build());
+
+            addHpSetting(center, 124, false);
+            addHpSetting(center, 214, true);
+
+            addDrawableChild(ButtonWidget.builder(armorBreakLabel(), button -> {
+                armorBreakRescueEnabled = !armorBreakRescueEnabled;
+                button.setMessage(armorBreakLabel());
+                Arrays.fill(previousArmorPresent, false);
+                savePersistentSettings();
+            }).dimensions(center - 145, 290, 290, 20).build());
+        }
+
+        private void addHpSetting(int center, int y, boolean withTotem) {
+            int value = withTotem ? autoRescueWithTotemHp : autoRescueNoTotemHp;
+            TextFieldWidget valueField = new TextFieldWidget(textRenderer, center - 145, y + 17, 54, 20, Text.literal("HP"));
+            valueField.setMaxLength(2);
+            valueField.setTextPredicate(text -> text.isEmpty() || (text.matches("\\d{1,2}") && Integer.parseInt(text) >= 1 && Integer.parseInt(text) <= 20));
+            valueField.setText(Integer.toString(value));
+            HpSlider slider = new HpSlider(center - 82, y + 17, 154, 20, value, withTotem ? "С тотемом" : "Без тотема", hp -> {
+                if (withTotem) autoRescueWithTotemHp = hp; else autoRescueNoTotemHp = hp;
+                if (!valueField.getText().equals(Integer.toString(hp))) valueField.setText(Integer.toString(hp));
+                savePersistentSettings();
+            });
+            valueField.setChangedListener(text -> {
+                if (text.matches("\\d{1,2}")) {
+                    int parsed = Integer.parseInt(text);
+                    if (parsed >= 1 && parsed <= 20) {
+                        if (withTotem) autoRescueWithTotemHp = parsed; else autoRescueNoTotemHp = parsed;
+                        slider.setHp(parsed);
+                        savePersistentSettings();
+                    }
+                }
+            });
+            addDrawableChild(valueField);
+            addDrawableChild(slider);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
+                int reset = withTotem ? 9 : 12;
+                if (withTotem) autoRescueWithTotemHp = reset; else autoRescueNoTotemHp = reset;
+                valueField.setText(Integer.toString(reset));
+                slider.setHp(reset);
+                savePersistentSettings();
+            }).dimensions(center + 82, y + 17, 63, 20).build());
+        }
+
+        private Text autoClientLabel() { return Text.literal("Автовосстановление Client: " + (autoResumeClient ? "ВКЛ" : "ВЫКЛ")); }
+        private Text autoRescueLabel() { return Text.literal("Автоспасение по здоровью: " + (autoEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text armorBreakLabel() { return Text.literal("Спасение при поломке брони: " + (armorBreakRescueEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text autoHostLabel() { return Text.literal("Авто-Host при совпадении мира: " + (autoHostEnabled ? "ВКЛ" : "ВЫКЛ")); }
+        private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
+
+        private void initHost(int center) {
+            addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
+                autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
+                if (autoHostEnabled) sessionRestoreChecked = false;
+                savePersistentSettings();
+            }).dimensions(center - 145, 76, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
+                spyMode = !spyMode; button.setMessage(spyModeLabel());
+                savePersistentSettings();
+            }).dimensions(center - 145, 104, 290, 20).build());
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
+            if ("general".equals(tab)) {
+                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFFFF);
+                String visibleRoom = HOST_RUNNING.get()
+                        ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
+                        : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
+                String connectionState = HOST_RUNNING.get()
+                        ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
+                        : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
+                        width / 2, 154, 0xFFFFFFFF);
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
+                        width / 2, 202, 0xFFFFFFFF);
+            } else if ("client".equals(tab)) {
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFFFF);
+                drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFFFF);
+                drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
+                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
+            } else {
+                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFFFF);
+            }
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
+                    width / 2, height - 48, 0xFFAAAAAA);
+        }
+
+        private void drawHpSummary(DrawContext context, int x, int y, String prefix, int hp) {
+            String hearts = (hp % 2 == 0) ? Integer.toString(hp / 2) : (hp / 2) + ".5";
+            context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, y, 0xFFFFAA55);
+        }
+
+        private static final class HpSlider extends SliderWidget {
+            private final java.util.function.IntConsumer consumer;
+            private final String heading;
+            HpSlider(int x, int y, int width, int height, int hp, String heading, java.util.function.IntConsumer consumer) {
+                super(x, y, width, height, Text.literal(heading + ": " + hp + " HP"), (clampHp(hp) - 1) / 19.0);
+                this.consumer = consumer;
+                this.heading = heading;
+                updateMessage();
+            }
+            protected void updateMessage() { setMessage(Text.literal(heading + ": " + getHp() + " HP")); }
+            protected void applyValue() { consumer.accept(getHp()); }
+            private int getHp() { return clampHp(1 + (int)Math.round(value * 19.0)); }
+            void setHp(int hp) { setValue((clampHp(hp) - 1) / 19.0); updateMessage(); }
+        }
+        private static final class AttemptsSlider extends SliderWidget {
+            private final java.util.function.IntConsumer consumer;
+            AttemptsSlider(int x, int y, int width, int height, int attempts, java.util.function.IntConsumer consumer) {
+                super(x, y, width, height, Text.literal(attempts + " попыток"), (Math.max(1, Math.min(100, attempts)) - 1) / 99.0);
+                this.consumer = consumer; updateMessage();
+            }
+            private int getAttempts() { return Math.max(1, Math.min(100, 1 + (int)Math.round(value * 99.0))); }
+            protected void updateMessage() { setMessage(Text.literal("Попытки: " + getAttempts())); }
+            protected void applyValue() { consumer.accept(getAttempts()); }
+            void setAttempts(int attempts) { setValue((Math.max(1, Math.min(100, attempts)) - 1) / 99.0); updateMessage(); }
+        }
+        private static final class ReconnectIntervalSlider extends SliderWidget {
+            private static final long MIN = 1000L;
+            private static final long MAX = 315576000000L;
+            private final java.util.function.LongConsumer consumer;
+            ReconnectIntervalSlider(int x, int y, int width, int height, long millis, java.util.function.LongConsumer consumer) {
+                super(x, y, width, height, Text.literal("Интервал: " + formatReconnectInterval()), toValue(millis));
+                this.consumer = consumer; updateMessage();
+            }
+            private static double toValue(long millis) {
+                double clamped = Math.max(MIN, Math.min(MAX, millis));
+                return (Math.log(clamped) - Math.log(MIN)) / (Math.log(MAX) - Math.log(MIN));
+            }
+            private long getMillis() {
+                double valueMillis = Math.exp(Math.log(MIN) + value * (Math.log(MAX) - Math.log(MIN)));
+                return Math.max(MIN, Math.min(MAX, Math.round(valueMillis / 1000.0) * 1000L));
+            }
+            protected void updateMessage() { setMessage(Text.literal("Интервал: " + formatDuration(getMillis()))); }
+            protected void applyValue() { consumer.accept(getMillis()); }
+            void setMillis(long millis) { setValue(toValue(millis)); updateMessage(); }
+            private static String formatDuration(long millis) {
+                long seconds = millis / 1000L;
+                if (seconds % 31557600L == 0) return (seconds / 31557600L) + " лет";
+                if (seconds % 604800L == 0) return (seconds / 604800L) + " нед.";
+                if (seconds % 86400L == 0) return (seconds / 86400L) + " дн.";
+                if (seconds % 3600L == 0) return (seconds / 3600L) + " ч.";
+                if (seconds % 60L == 0) return (seconds / 60L) + " мин.";
+                return seconds + " сек.";
+            }
+        }
+    }
+
+    private static final class HelpInfoScreen extends Screen {
+        private final Screen parent;
+        private boolean infoSection;
+        private int scroll;
+        private static final List<String> INFO = List.of(
+                "AutoFarexPull — All-In-One мод эвакуации для Minecraft 1.21.11.",
+                "Один клиент может работать как Host и как Client.",
+                "Поддерживаются прямое подключение по LAN и интернет Relay.",
+                "Relay хранит реестр комнат, а не игровые координаты.",
+                "Временные координаты Relay используются только для сортировки Discover.",
+                "Координаты не сохраняются в Supabase и не выводятся в логи.",
+                "Host проверяет пароль комнаты перед разрешением координатных обновлений.",
+                "Каждый игрок задаёт собственную точку спасения командой /afp stasisat.",
+                "Автоспасение использует уровень здоровья и наличие тотема.",
+                "В режиме /afp host Farex автоматически экипирует найденный тотем в offhand и освобождает ведущую руку.",
+                "Умный инвентарь выбирает еду по голоду, здоровью и насыщению, сохраняет ценные продукты и сортирует полезные ресурсы в хотбар.",
+                "Если инвентарь Farex заполнен, AFP оценивает все стаки по полезности, свойствам и количеству и выбрасывает стак с наименьшим баллом.",
+                "После смерти или дальней телепортации AFP получает имена домов через TAB, сравнивает координаты и запоминает найденный дом.",
+                "Навигация к люку обходит препятствия, поддерживает водные участки, проверяет альтернативные стороны и после взаимодействия возвращает Farex на исходное место.",
+                "Настройки сохраняются локально в config игрового экземпляра."
+        );
+        private static final List<String> HELP = List.of(
+                "/afp host <пароль> — запустить Host.",
+                "/afp discover — открыть список LAN и Relay-хостов.",
+                "/afp connect <адрес> <пароль> — подключиться к LAN Host.",
+                "/afp joinlan <адрес> <ник> — открыть подключение к LAN.",
+                "/afp joinrelay <комната> <ник> — открыть подключение к Relay.",
+                "/afp relay connect <комната> <пароль> — подключиться к Relay.",
+                "/afp relay set <URL> — изменить адрес Relay.",
+                "/afp relay status — показать настройки Relay.",
+                "/afp stasisat — назначить люк, кнопку или рычаг для спасения.",
+                "/afp pull — отправить ручной запрос спасения.",
+                "/afp enable / disable — включить или выключить автоспасение.",
+                "/afp spymode — переключить SpyMode.",
+                "/afp reconnect — вручную запустить новый цикл переподключения.",
+                "/afp help — открыть справку на разделе HELP.",
+                "/afp info — открыть описание мода на разделе INFO.",
+                "/afp settings — открыть настройки.",
+                "/afp clients — показать подключённых клиентов Host.",
+                "/afp disconnect — отключить Client и забыть его сессию.",
+                "/afp stop — остановить Host.",
+                "Настройки клиента: автопереподключение, автоспасение, пороги HP и поломка брони.",
+                "Инвентарь Farex в режиме /afp host: ведущая рука освобождается. Если места нет, AFP оценивает стаки, выбрасывает целый стак с минимальным баллом и сохраняет предмет из руки в освободившемся слоте. На клиенте инвентарь не изменяется.",
+                "Настройки повторов: число попыток 1–100, интервал от 1 секунды до 10 лет.",
+                "Общие настройки: адрес Relay. Значения сохраняются автоматически."
+        );
+
+        HelpInfoScreen(Screen parent, boolean infoSection) {
+            super(Text.literal("AutoFarexPull — Справка"));
+            this.parent = parent;
+            this.infoSection = infoSection;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            addDrawableChild(ButtonWidget.builder(Text.literal("INFO"), b -> { infoSection = true; scroll = 0; })
+                    .dimensions(center - 105, 42, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> { infoSection = false; scroll = 0; })
+                    .dimensions(center + 5, 42, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(center - 70, height - 28, 140, 20).build());
+        }
+
+        private List<String> wrappedLines() {
+            List<String> wrapped = new ArrayList<>();
+            int maxWidth = Math.max(120, width - 72);
+            for (String paragraph : (infoSection ? INFO : HELP)) {
+                StringBuilder line = new StringBuilder();
+                for (String word : paragraph.split("\\s+")) {
+                    String candidate = line.isEmpty() ? word : line + " " + word;
+                    if (!line.isEmpty() && textRenderer.getWidth(candidate) > maxWidth) {
+                        wrapped.add(line.toString());
+                        line.setLength(0);
+                        line.append(word);
+                    } else {
+                        if (!line.isEmpty()) line.append(' ');
+                        line.append(word);
+                    }
+                }
+                if (!line.isEmpty()) wrapped.add(line.toString());
+                wrapped.add("");
+            }
+            return wrapped;
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
+                    width / 2, 66, 0xFF55FFFF);
+            List<String> lines = wrappedLines();
+            int maxLines = Math.max(1, (height - 142) / 12);
+            scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.size() - maxLines)));
+            int y = 88;
+            int end = Math.min(lines.size(), scroll + maxLines);
+            // We already cap the rendered line range above; avoid a GUI scissor here.
+            // On some client scaling/GUI configurations the scissor clipped the entire text area.
+            if (lines.isEmpty()) {
+                context.drawTextWithShadow(textRenderer, Text.literal("Нет текста для отображения."), 36, y, 0xFFFFFFFF);
+            } else {
+                for (int i = scroll; i < end; i++) {
+                    context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), 36, y, 0xFFFFFFFF);
+                    y += 12;
+                }
+            }
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal((infoSection ? "INFO" : "HELP") + " • " + (lines.isEmpty() ? 0 : scroll + 1)
+                            + "/" + lines.size() + " • Колесо мыши — прокрутка"),
+                    width / 2, height - 52, 0xFFAAAAAA);
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            List<String> lines = wrappedLines();
+            int maxLines = Math.max(1, (height - 142) / 12);
+            scroll = Math.max(0, Math.min(Math.max(0, lines.size() - maxLines), scroll + (verticalAmount < 0 ? 1 : -1)));
+            return true;
+        }
+
+        @Override public void close() { client.setScreen(parent); }
+    }
+
+    private static final class ConnectPromptScreen extends Screen {
+        private final Screen parent;
+        private final boolean relay;
+        private final String room;
+        private final String address;
+        private TextFieldWidget passwordField;
+
+        ConnectPromptScreen(Screen parent, boolean relay, String room, String address) {
+            super(Text.literal("Подключение AutoFarexPull"));
+            this.parent = parent;
+            this.relay = relay;
+            this.room = room;
+            this.address = address;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            passwordField = new TextFieldWidget(textRenderer, center - 110, 100, 220, 20, Text.literal("Пароль комнаты"));
+            passwordField.setMaxLength(128);
+            passwordField.setPlaceholder(Text.literal("Пароль AFP"));
+            passwordField.addFormatter((value, firstCharacterIndex) ->
+                    OrderedText.styledForwardsVisitedString("•".repeat(value.length()), Style.EMPTY));
+            addDrawableChild(passwordField);
+
+            addDrawableChild(ButtonWidget.builder(Text.literal("ПОДКЛЮЧИТЬСЯ"), button -> {
+                String password = passwordField.getText();
+                if (password.length() < 4 || password.length() > 128) {
+                    feedback("Укажи пароль комнаты (4–128 символов).", "red");
+                    return;
+                }
+                if (relay) {
+                    relayBaseUrl = normalizeRelayBase(relayBaseUrl);
+                    connectRelay(room, password);
+                } else {
+                    connect(address, PORT, password);
+                }
+                client.setScreen(parent);
+            }).dimensions(center - 110, 140, 220, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Отмена"), button -> client.setScreen(parent))
+                     .dimensions(center - 110, 166, 220, 20).build());
+            setInitialFocus(passwordField);
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 38, 0xFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal(relay
+                    ? "Relay: " + relayBaseUrl + "   •   Комната: " + room
+                    : "LAN: " + address + ":" + PORT), width / 2 - 110, 62, 0xAAAAAA);
+            context.drawTextWithShadow(textRenderer, Text.literal("Пароль комнаты:"), width / 2 - 110, 82, 0xCCCCCC);
+        }
+
+        @Override public void close() { client.setScreen(parent); }
+    }
+
+    private static final class EncryptedLineConnection implements LineConnection {
+        private final LineConnection delegate;
+        private final javax.crypto.SecretKey key;
+
+        EncryptedLineConnection(LineConnection delegate, String password) throws Exception {
+            this.delegate = delegate;
+            byte[] salt = "AFP-RELAY-E2E-v1".getBytes(StandardCharsets.UTF_8);
+            this.key = new SecretKeySpec(derive(password.toCharArray(), salt), "AES");
+        }
+
+        public String readLine() throws Exception {
+            String wire = delegate.readLine();
+            if (wire == null) return null;
+            if ("REAUTH".equals(wire)) return wire;
+            if (!wire.startsWith("E1|")) throw new IOException("Некорректный зашифрованный пакет AFP");
+            byte[] packed = Base64.getDecoder().decode(wire.substring(3));
+            if (packed.length < 28) throw new IOException("Слишком короткий зашифрованный пакет AFP");
+            byte[] iv = Arrays.copyOfRange(packed, 0, 12);
+            byte[] encrypted = Arrays.copyOfRange(packed, 12, packed.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            String line = new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+            if (delegate instanceof RelayClientTransport relay && "WELCOME".equals(line)) relay.setAuthenticated(true);
+            return line;
+        }
+
+        public void writeLine(String line) {
+            try {
+                byte[] iv = new byte[12]; RANDOM.nextBytes(iv);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+                byte[] encrypted = cipher.doFinal(line.getBytes(StandardCharsets.UTF_8));
+                byte[] packed = new byte[iv.length + encrypted.length];
+                System.arraycopy(iv, 0, packed, 0, iv.length);
+                System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
+                delegate.writeLine("E1|" + Base64.getEncoder().encodeToString(packed));
+            } catch (Exception e) { throw new IllegalStateException("Не удалось зашифровать пакет AFP", e); }
+        }
+
+        public void publishPosition(String coordinates) { delegate.publishPosition(coordinates); }
+        public void setReadTimeout(int millis) { delegate.setReadTimeout(millis); }
+        public void close() { delegate.close(); }
+    }
+
     /** Walks back to the position where Host was started. This is intentionally conservative. */
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
-        if (!HOST_RUNNING.get() || p == null || mc.world == null) {
+        if (discardRetreatTicks > 0) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
+        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || p == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -648,7 +2558,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostAnchorDimension = mc.world.getRegistryKey();
             feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
         }
-        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle() || p.isTouchingWater() || !p.isOnGround() || mc.currentScreen != null) {
+        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle()
+                || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -673,8 +2584,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
         // Jump only when an obstacle is directly ahead and the player is grounded.
-        if (p.horizontalCollision) mc.options.jumpKey.setPressed(true);
-        else mc.options.jumpKey.setPressed(false);
+        if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2 || p.horizontalCollision);
+        else mc.options.jumpKey.setPressed(p.horizontalCollision);
     }
 
     private static void releaseReturnKeys(MinecraftClient mc) {
@@ -688,31 +2599,397 @@ public final class AutoFarexPull implements ClientModInitializer {
         returningToAnchor = false;
     }
 
+    private static boolean isValidStasisBlock(BlockState state) {
+        return state != null && (state.isIn(BlockTags.TRAPDOORS) || state.isIn(BlockTags.BUTTONS) || state.isOf(Blocks.LEVER));
+    }
+
+    private static String stasisType(BlockState state) {
+        if (state == null) return "блок";
+        if (state.isIn(BlockTags.TRAPDOORS)) return "люк";
+        if (state.isIn(BlockTags.BUTTONS)) return "кнопка";
+        if (state.isOf(Blocks.LEVER)) return "рычаг";
+        return "блок";
+    }
+
     private static void aimAndInteract(MinecraftClient mc, RescueRequest request) {
         ClientPlayerEntity player = mc.player;
         if (player == null || mc.world == null || mc.interactionManager == null) return;
         BlockPos target = request.pos;
-        if (target == null) { feedback("У клиента " + request.owner + " ещё не задан люк!", "red"); return; }
+        if (target == null) { feedback("У клиента " + request.owner + " не задана точка спасения!", "red"); return; }
         BlockState state = mc.world.getBlockState(target);
-        if (!state.isIn(BlockTags.TRAPDOORS)) { feedback("Цель " + request.owner + " больше не является люком: " + target.toShortString(), "red"); return; }
-        Vec3d eye = player.getEyePos(); Vec3d center = Vec3d.ofCenter(target);
-        double dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        float yaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float pitch = (float)-Math.toDegrees(Math.atan2(dy, horizontal));
+        if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
-        player.setYaw(yaw); player.setPitch(pitch);
-        HitResult hit = player.raycast(5.0, 1.0f, false);
-        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)
-                && mc.world.getBlockState(target).isIn(BlockTags.TRAPDOORS)) {
-            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
-            restoreView = new RestoreView(oldYaw, oldPitch);
-            feedback("Спасение: " + request.owner + " — ПКМ по " + target.toShortString(), "gold");
+        aimAt(player, stasisAimPoint(mc.world, target));
+        HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
+        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
+            var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            if (result.isAccepted()) {
+                restoreView = new RestoreView(oldYaw, oldPitch);
+                feedback("Спасение: " + request.owner + " — взаимодействие принято блоком " + target.toShortString(), "gold");
+                return;
+            }
+            feedback("Блок в досягаемости, но взаимодействие не принято. Пробую подойти с другой стороны.", "yellow");
+        }
+        startRescueNavigation(mc, request, oldYaw, oldPitch);
+    }
+
+    private static void startRescueNavigation(MinecraftClient mc, RescueRequest request, float oldYaw, float oldPitch) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null) return;
+        BlockPos target = request.pos;
+        List<BlockPos> goals = new ArrayList<>();
+        List<BlockPos> visibleGoals = new ArrayList<>();
+        for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (int dy : new int[]{0, 1, -1}) {
+                BlockPos candidate = target.offset(direction).add(0, dy, 0);
+                if (!canStandAt(mc.world, candidate)) continue;
+                if (!goals.contains(candidate)) goals.add(candidate);
+                if (canSeeTargetFrom(mc.world, player, candidate, target) && !visibleGoals.contains(candidate)) visibleGoals.add(candidate);
+            }
+        }
+        List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
+        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+        if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
+        rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
+                mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
+        rescueBreakingBlock = null;
+        if (path.isEmpty()) {
+            feedback("Прямого безопасного пути к точке нет. Проверяю видимые препятствия перед блоком.", "yellow");
         } else {
-            player.setYaw(oldYaw); player.setPitch(oldPitch);
-            feedback("Не удалось точно навестись на люк " + request.owner + ". ПКМ НЕ нажимали.", "red");
+            feedback("Люк вне досягаемости или закрыт препятствием. Прокладываю путь к точке спасения...", "yellow");
         }
     }
+
+    private static void tickRescueNavigation(MinecraftClient mc) {
+        RescueNavigation nav = rescueNavigation;
+        ClientPlayerEntity player = mc.player;
+        if (nav == null) return;
+        if (discardRetreatTicks > 0) {
+            releaseReturnKeys(mc);
+            if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return;
+        }
+        if (mc.currentScreen != null || (player != null && player.isUsingItem())) {
+            releaseReturnKeys(mc);
+            if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return;
+        }
+        if (!HOST_RUNNING.get() || player == null || mc.world == null || mc.interactionManager == null
+                || !mc.world.getRegistryKey().equals(nav.dimension) || !player.isAlive()
+                || System.currentTimeMillis() - nav.startedAt > 60000L) {
+            abortRescueNavigation(mc, "Навигация к точке спасения остановлена.");
+            return;
+        }
+        if (nav.returning) {
+            tickRescueReturn(mc, nav);
+            return;
+        }
+        BlockState targetState = mc.world.getBlockState(nav.request.pos);
+        if (!isValidStasisBlock(targetState)) {
+            abortRescueNavigation(mc, "Точка спасения больше не является люком, кнопкой или рычагом.");
+            return;
+        }
+        aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
+        HitResult targetHit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
+        if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            var interaction = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            if (interaction.isAccepted()) {
+                beginRescueReturn(mc, nav);
+                feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + " принято.", "gold");
+                return;
+            }
+            List<BlockPos> alternateGoals = nav.goals.stream()
+                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            nav.stayAtAccess = false;
+            if (nav.path.isEmpty()) {
+                abortRescueNavigation(mc, "До блока дошёл, но сервер отклонил взаимодействие; другой доступной стороны нет.");
+                return;
+            }
+            feedback("Сервер не принял взаимодействие. Перехожу к другой стороне блока, не возвращаясь к anchor.", "yellow");
+            return;
+        }
+        if (nav.path.isEmpty()) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
+            List<BlockPos> routeGoals = nav.goals;
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            if (nav.path.isEmpty()) {
+                abortRescueNavigation(mc, "Не найден безопасный путь, а препятствие нельзя безопасно сломать.");
+                return;
+            }
+        }
+        if (nav.pathIndex >= nav.path.size()) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
+            List<BlockPos> alternateGoals = nav.goals.stream()
+                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            if (nav.path.isEmpty()) {
+                // A route may end at a valid access point while the player's actual
+                // position is still settling. Keep aiming briefly, then try another side.
+                if (nav.goals.contains(player.getBlockPos()) && nav.accessWaitTicks++ < 12) {
+                    releaseReturnKeys(mc);
+                    return;
+                }
+                abortRescueNavigation(mc, "Не удалось открыть безопасный доступ к точке спасения после проверки всех сторон.");
+                return;
+            }
+            nav.accessWaitTicks = 0;
+        }
+        BlockPos waypoint = nav.path.get(nav.pathIndex);
+        Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+        double dx = waypointCenter.x - player.getX();
+        double dz = waypointCenter.z - player.getZ();
+        if (dx * dx + dz * dz < 0.01 && Math.abs(waypointCenter.y - player.getY()) < 0.25) {
+            nav.pathIndex++;
+            return;
+        }
+        aimHorizontallyAt(player, waypointCenter);
+        mc.options.forwardKey.setPressed(true);
+        mc.options.sprintKey.setPressed(false);
+        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
+                || (player.isTouchingWater() && waypoint.getY() > player.getBlockPos().getY());
+        mc.options.jumpKey.setPressed(needsJump);
+        if (player.horizontalCollision) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
+                mc.options.forwardKey.setPressed(false);
+                mc.options.jumpKey.setPressed(false);
+            } else {
+                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+                nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+                if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
+            }
+        }
+    }
+
+    private static void tickRescueReturn(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null) return;
+        if (nav.pathIndex < nav.path.size()) {
+            BlockPos waypoint = nav.path.get(nav.pathIndex);
+            Vec3d center = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+            double dx = center.x - player.getX(), dz = center.z - player.getZ();
+            if (dx * dx + dz * dz < 0.16 && Math.abs(center.y - player.getY()) < 0.75) {
+                nav.pathIndex++;
+                return;
+            }
+            aimHorizontallyAt(player, center);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
+                    || (player.isTouchingWater() && waypoint.getY() > player.getBlockPos().getY()));
+            return;
+        }
+        double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
+        if (distanceSquared > 0.04) {
+            aimHorizontallyAt(player, nav.origin);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.jumpKey.setPressed(player.horizontalCollision);
+            return;
+        }
+        finishRescueNavigation(mc, nav, "Farex вернулся на исходную позицию после спасения.");
+    }
+
+    private static void beginRescueReturn(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null) { rescueNavigation = null; return; }
+        mc.options.forwardKey.setPressed(false);
+        mc.options.jumpKey.setPressed(false);
+        mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        nav.returning = true;
+        nav.path = findRescuePath(mc.world, player, player.getBlockPos(), List.of(nav.originBlock));
+        nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+        if (nav.path.isEmpty()) {
+            finishRescueNavigation(mc, nav, "Спасение выполнено, но безопасный обратный путь не найден.");
+        }
+    }
+
+    private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
+        releaseReturnKeys(mc);
+        if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        if (mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
+        rescueNavigation = null;
+        feedback(message, "green");
+    }
+
+    private static void abortRescueNavigation(MinecraftClient mc, String message) {
+        RescueNavigation nav = rescueNavigation;
+        releaseReturnKeys(mc);
+        if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
+        rescueNavigation = null;
+        feedback(message, "red");
+    }
+
+    private static void aimHorizontallyAt(ClientPlayerEntity player, Vec3d target) {
+        double dx = target.x - player.getX();
+        double dz = target.z - player.getZ();
+        player.setYaw((float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+        player.setPitch(0.0f);
+    }
+
+    private static void aimAt(ClientPlayerEntity player, Vec3d target) {
+        Vec3d eye = player.getEyePos();
+        double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        player.setYaw((float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+        player.setPitch((float)-Math.toDegrees(Math.atan2(dy, horizontal)));
+    }
+
+    private static boolean canStandAt(World world, BlockPos feet) {
+        BlockState feetState = world.getBlockState(feet);
+        BlockState headState = world.getBlockState(feet.up());
+        BlockState floorState = world.getBlockState(feet.down());
+        if (feetState.isOf(Blocks.LAVA) || headState.isOf(Blocks.LAVA)
+                || feetState.isOf(Blocks.FIRE) || headState.isOf(Blocks.FIRE)
+                || feetState.isOf(Blocks.SOUL_FIRE) || headState.isOf(Blocks.SOUL_FIRE)
+                || feetState.isOf(Blocks.POWDER_SNOW) || headState.isOf(Blocks.POWDER_SNOW)
+                || floorState.isOf(Blocks.MAGMA_BLOCK) || floorState.isOf(Blocks.CAMPFIRE)
+                || floorState.isOf(Blocks.SOUL_CAMPFIRE) || floorState.isOf(Blocks.CACTUS)
+                || floorState.isOf(Blocks.SWEET_BERRY_BUSH) || floorState.isOf(Blocks.WITHER_ROSE)
+                || floorState.isOf(Blocks.POWDER_SNOW)) return false;
+
+        // Water is a valid rescue-navigation medium. Allow a swim node when the
+        // player has clear body space; do not require a solid floor below it.
+        if (feetState.isLiquid() || headState.isLiquid()) {
+            return feetState.getCollisionShape(world, feet).isEmpty()
+                    && headState.getCollisionShape(world, feet.up()).isEmpty();
+        }
+        return feetState.getCollisionShape(world, feet).isEmpty()
+                && headState.getCollisionShape(world, feet.up()).isEmpty()
+                && !floorState.getCollisionShape(world, feet.down()).isEmpty();
+    }
+
+    private static Vec3d stasisAimPoint(World world, BlockPos target) {
+        var outline = world.getBlockState(target).getOutlineShape(world, target, ShapeContext.absent());
+        if (outline.isEmpty()) return Vec3d.ofCenter(target);
+        return outline.getBoundingBox().offset(target).getCenter();
+    }
+
+    private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
+        Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
+        HitResult hit = world.raycast(new RaycastContext(from, stasisAimPoint(world, target),
+                RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
+        return hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target);
+    }
+
+    private static List<BlockPos> findRescuePath(World world, ClientPlayerEntity player, BlockPos start, List<BlockPos> goals) {
+        if (goals.isEmpty()) return List.of();
+        Set<BlockPos> goalSet = new HashSet<>(goals);
+        PriorityQueue<PathNode> open = new PriorityQueue<>(Comparator.comparingDouble((PathNode node) -> node.cost + pathHeuristic(node.pos, goals)));
+        Map<BlockPos, Integer> costs = new HashMap<>();
+        Map<BlockPos, BlockPos> parents = new HashMap<>();
+        costs.put(start, 0);
+        open.add(new PathNode(start, 0));
+        BlockPos found = null;
+        int expanded = 0;
+        while (!open.isEmpty() && expanded++ < 1200) {
+            PathNode node = open.poll();
+            if (node.cost != costs.getOrDefault(node.pos, Integer.MAX_VALUE)) continue;
+            if (goalSet.contains(node.pos)) { found = node.pos; break; }
+            for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                BlockPos base = node.pos.offset(direction);
+                for (int dy : new int[]{0, 1, -1}) {
+                    BlockPos next = base.add(0, dy, 0);
+                    if (Math.abs(next.getX() - start.getX()) > 24 || Math.abs(next.getZ() - start.getZ()) > 24
+                            || Math.abs(next.getY() - start.getY()) > 4 || !canStandAt(world, next)) continue;
+                    int nextCost = node.cost + (dy == 0 ? 10 : 14);
+                    if (nextCost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
+                    costs.put(next, nextCost);
+                    parents.put(next, node.pos);
+                    open.add(new PathNode(next, nextCost));
+                }
+            }
+        }
+        if (found == null) return List.of();
+        List<BlockPos> path = new ArrayList<>();
+        BlockPos current = found;
+        path.add(current);
+        while (!current.equals(start)) {
+            current = parents.get(current);
+            if (current == null) return List.of();
+            path.add(current);
+        }
+        Collections.reverse(path);
+        return path;
+    }
+
+    private static int pathHeuristic(BlockPos pos, List<BlockPos> goals) {
+        int best = Integer.MAX_VALUE;
+        for (BlockPos goal : goals) {
+            int distance = Math.abs(pos.getX() - goal.getX()) + Math.abs(pos.getY() - goal.getY()) + Math.abs(pos.getZ() - goal.getZ());
+            best = Math.min(best, distance * 10);
+        }
+        return best;
+    }
+
+    private static boolean tryBreakRescueObstruction(MinecraftClient mc, BlockPos target, float reach) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null) return false;
+        if (rescueBreakingBlock != null && mc.world.getBlockState(rescueBreakingBlock).isAir()) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return true;
+        }
+        HitResult hit = player.raycast(reach, 1.0f, false);
+        if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) {
+            if (rescueBreakingBlock != null) { mc.interactionManager.cancelBlockBreaking(); rescueBreakingBlock = null; }
+            return false;
+        }
+        BlockPos pos = blockHit.getBlockPos();
+        BlockState state = mc.world.getBlockState(pos);
+        float hardness = state.getHardness(mc.world, pos);
+        if (pos.getY() < player.getBlockPos().getY() || state.isAir() || hardness < 0.0f || hardness > 2.5f
+                || mc.world.getBlockEntity(pos) != null) {
+            if (rescueBreakingBlock != null) { mc.interactionManager.cancelBlockBreaking(); rescueBreakingBlock = null; }
+            return false;
+        }
+        if (rescueBreakingBlock == null || !rescueBreakingBlock.equals(pos)) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = pos.toImmutable();
+            if (!mc.interactionManager.attackBlock(pos, blockHit.getSide())) {
+                rescueBreakingBlock = null;
+                return false;
+            }
+        } else {
+            mc.interactionManager.updateBlockBreakingProgress(pos, blockHit.getSide());
+        }
+        mc.options.forwardKey.setPressed(false);
+        mc.options.jumpKey.setPressed(false);
+        return true;
+    }
+
+    private static final class RescueNavigation {
+        final RescueRequest request;
+        final Vec3d origin;
+        final BlockPos originBlock;
+        final RegistryKey<World> dimension;
+        final float savedYaw, savedPitch;
+        final List<BlockPos> goals;
+        boolean stayAtAccess;
+        final long startedAt = System.currentTimeMillis();
+        List<BlockPos> path;
+        int pathIndex;
+        boolean returning;
+        int accessWaitTicks;
+        RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
+                         float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
+            this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
+            this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = List.copyOf(goals);
+            this.path = path; this.pathIndex = path.size() > 1 ? 1 : 0; this.stayAtAccess = stayAtAccess;
+        }
+    }
+
+    private record PathNode(BlockPos pos, int cost) { }
 
     private static byte[] derive(char[] password, byte[] salt) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(password, salt, 120_000, 256);
@@ -722,6 +2999,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static byte[] hmac(byte[] key, byte[] data) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256"); mac.init(new SecretKeySpec(key, "HmacSHA256")); return mac.doFinal(data);
     }
+    private static void feedback(Text message) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc != null) mc.execute(() -> { if (mc.player != null) mc.player.sendMessage(Text.literal(TAG).append(message), false); });
+    }
+
     private static void feedback(String message, String color) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc != null) mc.execute(() -> { if (mc.player != null) mc.player.sendMessage(Text.literal(TAG + message).styled(s -> s.withColor(switch (color) {
@@ -732,7 +3014,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record RescueRequest(String owner, BlockPos pos) { }
     private record RestoreView(float yaw, float pitch) { }
     private static final class ClientPeer {
-        final String name; final LineConnection connection; volatile BlockPos stasis;
-        ClientPeer(String name, LineConnection connection) { this.name = name; this.connection = connection; }
+        final String id; final String name; final LineConnection connection; volatile BlockPos stasis;
+        ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
