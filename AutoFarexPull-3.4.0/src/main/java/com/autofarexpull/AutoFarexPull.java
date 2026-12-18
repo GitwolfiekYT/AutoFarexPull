@@ -1330,12 +1330,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (int i = 0; i < rowButtons.size(); i++) {
                 int index = scrollOffset + i;
                 ButtonWidget button = rowButtons.get(i);
-                if (index >= rows.size()) { button.setMessage(Text.empty()); button.active = false; continue; }
+                if (index >= rows.size()) { button.setMessage(Text.empty()); button.active = false; button.visible = false; continue; }
                 DiscoverRow row = rows.get(index);
                 if (row.heading != null) {
-                    button.setMessage(Text.literal("— " + row.heading + " —"));
+                    button.setMessage(Text.empty());
                     button.active = false;
+                    button.visible = false;
                 } else {
+                    button.visible = true;
                     DiscoverEntry e = row.entry;
                     String distance = e.relay ? distanceLabel(e.distance) : "";
                     var label = Text.literal(e.relay ? "[ INT ] " : "[ LAN ] ")
