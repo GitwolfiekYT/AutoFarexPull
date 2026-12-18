@@ -158,6 +158,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
     private static volatile boolean homeRecoveryActive;
+    private static volatile boolean homeRecoveryDeathPending;
     private static volatile List<String> homeRecoveryNames = List.of();
     private static int homeRecoveryIndex;
     private static long homeRecoveryNextActionAt;
@@ -720,15 +721,25 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
     private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
         ClientPlayerEntity player = mc.player;
-        if (!HOST_RUNNING.get() || player == null || mc.world == null) {
-            if (!HOST_RUNNING.get()) {
-                lastObservedPosition = null;
-                lastObservedDimension = null;
-                lastObservedAlive = false;
-                homeRecoveryActive = false;
-                homeRecoveryCommandIssued = false;
-            }
+        if (!HOST_RUNNING.get()) {
+            lastObservedPosition = null;
+            lastObservedDimension = null;
+            lastObservedAlive = false;
+            homeRecoveryDeathPending = false;
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
             return;
+        }
+        if (player == null || mc.world == null) {
+            // Preserve the last live position across the temporary no-player respawn screen.
+            if (lastObservedAlive && lastObservedPosition != null && lastObservedDimension != null)
+                homeRecoveryDeathPending = true;
+            lastObservedAlive = false;
+            return;
+        }
+        if (homeRecoveryDeathPending && player.isAlive()) {
+            homeRecoveryDeathPending = false;
+            startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
         }
         Vec3d current = player.getEntityPos();
         RegistryKey<World> dimension = mc.world.getRegistryKey();
