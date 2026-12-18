@@ -55,8 +55,8 @@ function publishProximity() {
       const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
       nearby.push({ id: otherKey, bucket, distance });
     }
-    nearby.sort((a, b) => a.distance - b.distance);
-    for (const item of nearby) send(ws, `PROX|${item.id}|${item.bucket}`);
+    nearby.sort((a, b) => (a.distance - b.distance) || a.id.localeCompare(b.id));
+    nearby.forEach((item, index) => send(ws, `PROX|${item.id}|${item.bucket}|${index}`));
   }
 }
 function acceptPosition(ws, room, id, message) {
