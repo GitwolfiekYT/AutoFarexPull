@@ -2680,7 +2680,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
         if (discardRetreatTicks > 0) {
+            // A rescue request takes priority over the short inventory discard retreat.
+            discardRetreatTicks = 0;
             releaseReturnKeys(mc);
+            if (player != null) player.setYaw(discardOriginalYaw);
             if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = null;
             return;
@@ -2958,6 +2961,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return true;
             }
             if (++nav.doorWaitTicks > 8) {
+                nav.blockedDoors.add(pos.toImmutable());
                 nav.path = List.of();
                 nav.pathIndex = 0;
                 nav.doorWaitTicks = 0;
