@@ -813,7 +813,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
         // apples and premium foods are deliberately conserved for emergencies.
         int hunger = player.getHungerManager().getFoodLevel();
-        boolean needsFood = hunger <= 17 || (player.getHealth() < player.getMaxHealth() - 1.0f && hunger > 6);
+        boolean needsFood = hunger <= 17 || (player.getHealth() < player.getMaxHealth() - 1.0f && hunger > 6 && hunger < 20);
         if (needsFood && now - lastFoodAction >= 1500L) {
             int bestSlot = -1;
             double bestScore = Double.NEGATIVE_INFINITY;
@@ -821,7 +821,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 ItemStack stack = player.getInventory().getStack(slot);
                 var food = stack.get(DataComponentTypes.FOOD);
                 if (stack.isEmpty() || food == null) continue;
-                double score = food.nutrition() * 2.0 + food.saturation();
+                double effectiveSaturation = food.nutrition() * food.saturation() * 2.0;
+                double score = food.nutrition() * 2.0 + effectiveSaturation;
                 if (stack.isOf(Items.APPLE)) score -= 8.0;
                 if (stack.isOf(Items.GOLDEN_APPLE)) score -= 30.0;
                 if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) score -= 100.0;
