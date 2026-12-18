@@ -2886,14 +2886,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static boolean isClosedOpenableDoor(BlockState state) {
-        return state != null && state.isIn(BlockTags.DOORS)
+        return state != null && state.getBlock() instanceof DoorBlock
                 && state.contains(DoorBlock.OPEN) && !state.get(DoorBlock.OPEN);
     }
 
     private static boolean isPathClearance(World world, BlockPos pos, BlockState state) {
         // Closed doors are not solid route blockers: they are explicit interaction nodes.
         return state.getCollisionShape(world, pos).isEmpty()
-                || (state.isIn(BlockTags.DOORS) && state.contains(DoorBlock.OPEN));
+                || (state.getBlock() instanceof DoorBlock && state.contains(DoorBlock.OPEN));
     }
 
     private static boolean openDoorOnPath(MinecraftClient mc, RescueNavigation nav, BlockPos waypoint) {
@@ -2903,6 +2903,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (BlockPos pos : candidates) {
             BlockState state = mc.world.getBlockState(pos);
             if (!isClosedOpenableDoor(state)) continue;
+            if (pos.equals(nav.lastDoorAttempt) && System.currentTimeMillis() - nav.lastDoorAttemptAt < 650L) {
+                releaseReturnKeys(mc);
+                return true;
+            }
             aimAt(player, Vec3d.ofCenter(pos));
             HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
             if (!(hit instanceof BlockHitResult blockHit) || !blockHit.getBlockPos().equals(pos)) {
@@ -2913,6 +2917,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             releaseReturnKeys(mc);
             if (result.isAccepted()) {
+                nav.lastDoorAttempt = pos.toImmutable();
+                nav.lastDoorAttemptAt = System.currentTimeMillis();
                 nav.doorWaitTicks = 0;
                 return true;
             }
@@ -3043,6 +3049,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean returning;
         int accessWaitTicks;
         int doorWaitTicks;
+        BlockPos lastDoorAttempt;
+        long lastDoorAttemptAt;
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
