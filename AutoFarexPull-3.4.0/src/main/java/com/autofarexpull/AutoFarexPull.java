@@ -2937,8 +2937,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             aimAt(player, Vec3d.ofCenter(pos));
             HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
             if (!(hit instanceof BlockHitResult blockHit) || !blockHit.getBlockPos().equals(pos)) {
-                // Stop at the door instead of pushing into its collision box.
+                // Stop at the door instead of pushing into its collision box. If the
+                // door remains un-targetable, discard this route and let A* re-plan.
                 releaseReturnKeys(mc);
+                if (++nav.doorWaitTicks >= 12) {
+                    nav.path = List.of();
+                    nav.pathIndex = 0;
+                    nav.doorWaitTicks = 0;
+                    nav.lastDoorAttempt = null;
+                }
                 return true;
             }
             var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
