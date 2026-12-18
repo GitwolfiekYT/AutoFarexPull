@@ -1399,6 +1399,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (DiscoverEntry e : entries) if (e.online) next.add(new DiscoverRow(null, e));
             next.add(new DiscoverRow("ОФФЛАЙН ХОСТЫ", null));
             for (DiscoverEntry e : entries) if (!e.online) next.add(new DiscoverRow(null, e));
+            // Avoid rebuilding identical buttons on every Relay PROX_DONE packet.
+            if (next.equals(rows)) return;
             rows = next;
             scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, rows.size() - rowButtons.size())));
             for (int i = 0; i < rowButtons.size(); i++) {
@@ -1445,15 +1447,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (value == null) return Double.POSITIVE_INFINITY;
             int separator = value.indexOf(':');
             String bucket = separator > 0 ? value.substring(0, separator) : value;
-            double rank = 0.0;
-            if (separator > 0) {
-                try { rank = Double.parseDouble(value.substring(separator + 1)); }
-                catch (NumberFormatException ignored) { return Double.POSITIVE_INFINITY; }
-            }
+            // The Relay suffix is only a peer-order index, not a measured distance.
+            // Sorting by it makes rows jump around on every proximity refresh.
             return switch (bucket) {
-                case "LAN", "NEAR" -> rank;
-                case "MEDIUM" -> 1000.0 + rank;
-                case "FAR" -> 2000.0 + rank;
+                case "LAN", "NEAR" -> 0.0;
+                case "MEDIUM" -> 1000.0;
+                case "FAR" -> 2000.0;
                 default -> Double.POSITIVE_INFINITY;
             };
         }
