@@ -2523,12 +2523,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             return true;
         }
         HitResult hit = player.raycast(reach, 1.0f, false);
-        if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) return false;
+        if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) {
+            if (rescueBreakingBlock != null) { mc.interactionManager.cancelBlockBreaking(); rescueBreakingBlock = null; }
+            return false;
+        }
         BlockPos pos = blockHit.getBlockPos();
-        if (pos.getY() < player.getBlockPos().getY()) return false; // Never mine the floor to reach a target.
         BlockState state = mc.world.getBlockState(pos);
         float hardness = state.getHardness(mc.world, pos);
-        if (state.isAir() || hardness < 0.0f || hardness > 2.5f || mc.world.getBlockEntity(pos) != null) return false;
+        if (pos.getY() < player.getBlockPos().getY() || state.isAir() || hardness < 0.0f || hardness > 2.5f
+                || mc.world.getBlockEntity(pos) != null) {
+            if (rescueBreakingBlock != null) { mc.interactionManager.cancelBlockBreaking(); rescueBreakingBlock = null; }
+            return false;
+        }
         if (rescueBreakingBlock == null || !rescueBreakingBlock.equals(pos)) {
             mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = pos.toImmutable();
@@ -2536,10 +2542,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rescueBreakingBlock = null;
                 return false;
             }
-        } else if (mc.world.getBlockState(pos).isAir()) {
-            mc.interactionManager.cancelBlockBreaking();
-            rescueBreakingBlock = null;
-            return true;
         } else {
             mc.interactionManager.updateBlockBreakingProgress(pos, blockHit.getSide());
         }
