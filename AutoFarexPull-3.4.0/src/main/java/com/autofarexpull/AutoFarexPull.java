@@ -2211,7 +2211,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFF);
             if ("general".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xAAAAAA);
+                context.fill(width / 2 - 153, 70, width / 2 + 153, 93, 0xCC101820);\n                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFF);
                 String visibleRoom = HOST_RUNNING.get()
                         ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
                         : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
@@ -2220,18 +2220,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
-                        width / 2, 178, 0x55FFFF);
+                        width / 2, 178, 0xFFFFFF);
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
-                        width / 2, 202, 0xAAAAAA);
+                        width / 2, 202, 0xFFFFFF);
             } else if ("client".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFF);
+                context.fill(width / 2 - 153, 116, width / 2 + 153, 140, 0xCC101820);\n                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
+                context.fill(width / 2 - 153, 206, width / 2 + 153, 230, 0xCC101820);\n                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0x888888);
             } else {
-                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xAAAAAA);
+                context.fill(width / 2 - 153, 46, width / 2 + 153, 68, 0xCC101820);\n                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
@@ -2390,7 +2390,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
                     width / 2, 66, 0x55FFFF);
-            context.fill(24, 82, width - 24, height - 58, 0xAA101820);
+            context.fill(24, 82, width - 24, height - 58, 0xEE101820);
             List<String> lines = wrappedLines();
             int maxLines = Math.max(1, (height - 142) / 12);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.size() - maxLines)));
