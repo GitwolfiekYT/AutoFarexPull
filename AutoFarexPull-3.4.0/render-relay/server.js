@@ -13,6 +13,7 @@ const MAX_MESSAGE_BYTES = 8192;
 const POSITION_TTL_MS = 15000;
 const POSITION_MIN_INTERVAL_MS = 750;
 const MAX_COORDINATE = 30000000;
+const MAX_PROXIMITY_PEERS = Math.max(16, Math.min(1024, Number(process.env.MAX_PROXIMITY_PEERS || 256)));
 const DATA_FILE = process.env.AFP_DATA_FILE || path.join(__dirname, 'data', 'rooms.json');
 const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
@@ -34,6 +35,10 @@ function closeQuietly(ws, code, reason) {
   try { if (ws && ws.readyState < WebSocket.CLOSING) ws.close(code, reason); } catch (_) { }
 }
 function publishProximity() {
+  if (livePeers.size > MAX_PROXIMITY_PEERS) {
+    for (const ws of livePeers.values()) send(ws, 'PROX_RESET');
+    return;
+  }
   const now = Date.now();
   for (const [key, position] of livePositions) {
     if (now - position.updatedAt > POSITION_TTL_MS) livePositions.delete(key);
@@ -60,6 +65,7 @@ function publishProximity() {
   }
 }
 function acceptPosition(ws, room, id, message) {
+  if (livePeers.size > MAX_PROXIMITY_PEERS) return;
   const now = Date.now();
   if (ws._afpRole === 'client' && !ws._afpAuthorized) return;
   if (now - (ws._afpLastPositionAt || 0) < POSITION_MIN_INTERVAL_MS) return;
