@@ -1682,7 +1682,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
             if (msg.equals("PROX_DONE")) { refreshDiscoverScreen(); return; }
-            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
                 Thread t = new Thread(() -> {
@@ -1745,7 +1745,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (message.startsWith("READY|")) ready.countDown();
                 else if (message.equals("PING")) webSocket.sendText("PONG", true);
                 else if (message.startsWith("DISCOVER_RESULT|")) {
-                    String[] fields = message.split("\\\\|", 5);
+                    String[] fields = message.split("\\|", 5);
                     if (fields.length == 5 && requestId.equals(fields[1])) {
                         String room = fields[2], host = fields[3], bucket = fields[4];
                         if (bucket.equals("NEAR") || bucket.equals("MEDIUM") || bucket.equals("FAR")) {
