@@ -414,8 +414,8 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
-      if (message.startsWith('POS|')) { acceptPosition(ws, room, clientId, message); return; }
-      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(); return; }
+      if (message.startsWith('POS|')) return;
+      if (message === 'POS_CLEAR') return;
       if (message.startsWith('DATA|')) {
         const payload = message.slice(5);
         if (room.host && room.host.readyState === WebSocket.OPEN) {
@@ -431,7 +431,6 @@ wss.on('connection', async (ws, req, url) => {
       if (room.clients.get(clientId) === ws) room.clients.delete(clientId);
       livePeers.delete(ws._afpPeerKey);
       livePositions.delete(ws._afpPeerKey);
-      publishProximity();
       if (room.host) send(room.host, `LEAVE|${clientId}`);
     });
     ws.on('error', () => { });
