@@ -20,6 +20,7 @@ import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
 import com.mojang.brigadier.suggestion.Suggestions;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
@@ -2493,12 +2494,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
-        @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        @Override public boolean keyPressed(KeyInput input) {
+            int keyCode = input.key();
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 submitPassword();
                 return true;
             }
-            return super.keyPressed(keyCode, scanCode, modifiers);
+            return super.keyPressed(input);
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
