@@ -1134,7 +1134,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (stack.isEmpty()) return 0.0;
         String itemId = Registries.ITEM.getId(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
         double unit = 100.0 + stack.getRarity().ordinal() * 350.0;
-        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
+        if (itemId.contains("compass")) unit = 12000.0; // Server navigation/menu compasses are important utility items.
+        else if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
                 || itemId.contains("rotten_flesh") || itemId.contains("poisonous_potato")) unit = 2.0;
         else if (itemId.contains("dirt") || itemId.contains("sand") || itemId.contains("gravel")
                 || itemId.contains("cobblestone") || itemId.contains("netherrack") || itemId.contains("tuff")
