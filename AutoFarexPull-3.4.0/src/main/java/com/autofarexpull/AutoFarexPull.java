@@ -920,7 +920,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
         }
-        if (now < homeRecoveryNextActionAt) return;
+        // While a /home command is in flight, keep checking every client tick.
+        // homeRecoveryNextActionAt is its timeout, not a delay before checking success.
+        if (!homeRecoveryCommandIssued && now < homeRecoveryNextActionAt) return;
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
@@ -942,7 +944,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
             mc.getNetworkHandler().sendChatCommand("home " + home);
             homeRecoveryCommandIssued = true;
-            homeRecoveryNextActionAt = now + 7000L;
+            homeRecoveryNextActionAt = now + 4500L;
             return;
         }
         Vec3d actual = mc.player.getEntityPos();
@@ -956,7 +958,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && homeRecoveryCommandStartPosition != null
                 && ((homeRecoveryCommandStartDimension != null && mc.world != null
                     && !homeRecoveryCommandStartDimension.equals(mc.world.getRegistryKey()))
-                    || actual.squaredDistanceTo(homeRecoveryCommandStartPosition) >= 16.0);
+                    || actual.squaredDistanceTo(homeRecoveryCommandStartPosition) >= 1.0);
         // First-time discovery still compares against the position Farex had before /spawn.
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
         if ((sameDimension && exactPosition) || knownHomeMoved) {
@@ -973,10 +975,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     : "Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
             return;
         }
+        if (now < homeRecoveryNextActionAt) return;
         feedback("/home " + homeRecoveryNames.get(homeRecoveryIndex) + " не совпал с исходными координатами. Проверяю следующий дом.", "yellow");
         homeRecoveryIndex++;
         homeRecoveryCommandIssued = false;
-        homeRecoveryNextActionAt = now + 1000L;
+        homeRecoveryNextActionAt = now + 250L;
     }
 
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
@@ -2239,7 +2242,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
-                        width / 2, 178, 0xFFFFFFFF);
+                        width / 2, 154, 0xFFFFFFFF);
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
                         width / 2, 202, 0xFFFFFFFF);
