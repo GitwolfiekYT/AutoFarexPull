@@ -147,7 +147,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastSmartInventoryAction;
     private static long lastFoodAction;
     private static int autoFoodReturnSlot = -1;
-    private static int autoFoodSelectedSlot = -1;
     private static boolean autoFoodActive;
     private static int discardRetreatTicks;
     private static float discardRetreatYaw;
@@ -919,10 +918,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
         if (autoFoodActive) {
             if (player.isUsingItem()) return;
-            if (autoFoodReturnSlot >= 0) player.getInventory().setSelectedSlot(autoFoodReturnSlot);
+            if (autoFoodReturnSlot >= 0) {
+                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
+                        inventoryIndexToHandlerSlot(autoFoodReturnSlot), 40, SlotActionType.SWAP, player);
+            }
             autoFoodActive = false;
             autoFoodReturnSlot = -1;
-            autoFoodSelectedSlot = -1;
             lastSmartInventoryAction = now;
             return;
         }
@@ -973,17 +974,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (score > bestScore) { bestScore = score; bestSlot = slot; }
             }
             if (bestSlot >= 0 && bestScore > 0.0) {
-                int previousSlot = player.getInventory().getSelectedSlot();
-                if (bestSlot >= 9) {
-                    mc.interactionManager.clickSlot(syncId, bestSlot, previousSlot, SlotActionType.SWAP, player);
-                } else {
-                    player.getInventory().setSelectedSlot(bestSlot);
-                }
-                autoFoodReturnSlot = previousSlot;
-                autoFoodSelectedSlot = bestSlot < 9 ? bestSlot : previousSlot;
+                // Swap food into offhand. Any existing offhand item (including a Totem)
+                // is preserved in the food's original inventory slot and restored afterwards.
+                autoFoodReturnSlot = bestSlot;
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(bestSlot),
+                        40, SlotActionType.SWAP, player);
                 autoFoodActive = true;
                 lastFoodAction = now;
-                mc.interactionManager.interactItem(player, Hand.MAIN_HAND);
+                mc.interactionManager.interactItem(player, Hand.OFF_HAND);
                 lastSmartInventoryAction = now;
                 return;
             }
