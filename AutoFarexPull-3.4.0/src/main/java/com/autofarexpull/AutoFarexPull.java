@@ -2810,9 +2810,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.stuckTicks = 0;
             nav.lastProgressPosition = currentPosition;
             nav.stuckReplans++;
-            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals, nav.blockedDoors);
+            List<BlockPos> availableGoals = nav.goals.stream()
+                    .filter(goal -> !nav.rejectedAccessGoals.contains(goal)).toList();
+            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(), availableGoals, nav.blockedDoors);
             if (replanned.isEmpty() && nav.stuckReplans <= 2) {
-                List<BlockPos> alternateGoals = nav.goals.stream()
+                List<BlockPos> alternateGoals = availableGoals.stream()
                         .filter(goal -> !goal.equals(player.getBlockPos())).toList();
                 replanned = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
             }
@@ -2822,6 +2824,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             nav.path = replanned;
             nav.pathIndex = replanned.size() > 1 ? 1 : 0;
+            nav.activeAccessGoal = replanned.get(replanned.size() - 1).toImmutable();
+            nav.waitingForAimSync = false;
+            nav.aimSyncTicks = 0;
             if (nav.stuckReplans == 1) feedback("Маршрут заблокирован. Перестраиваю путь от текущей позиции...", "yellow");
             return;
         }
@@ -2843,9 +2848,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 mc.options.forwardKey.setPressed(false);
                 mc.options.jumpKey.setPressed(false);
             } else {
-                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals, nav.blockedDoors);
+                List<BlockPos> availableGoals = nav.goals.stream()
+                        .filter(goal -> !nav.rejectedAccessGoals.contains(goal)).toList();
+                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), availableGoals, nav.blockedDoors);
                 nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
                 if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
+                else {
+                    nav.activeAccessGoal = nav.path.get(nav.path.size() - 1).toImmutable();
+                    nav.waitingForAimSync = false;
+                    nav.aimSyncTicks = 0;
+                }
             }
         }
     }
