@@ -743,6 +743,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-search"); relay.setDaemon(true); relay.start();
     }
 
+    private static void refreshDiscoverScreen() {
+        DiscoverScreen screen = activeDiscoverScreen;
+        if (screen != null) MinecraftClient.getInstance().execute(screen::refreshRows);
+    }
+
     private static void addDiscoverEntry(DiscoverEntry entry) {
         DISCOVER_ENTRIES.removeIf(old -> old.relay == entry.relay && Objects.equals(old.room, entry.room)
                 && Objects.equals(old.address, entry.address));
@@ -1066,8 +1071,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
-            if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
-            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) relayProximity.put(parts[1], parts[2] + ":" + parts[3]); return; }
+            if (msg.equals("PROX_RESET")) { relayProximity.clear(); refreshDiscoverScreen(); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) { relayProximity.put(parts[1], parts[2] + ":" + parts[3]); refreshDiscoverScreen(); } return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
                 Thread t = new Thread(() -> {
@@ -1114,8 +1119,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String msg = fragments.toString(); fragments.setLength(0);
                 if (msg.startsWith("READY|")) ready.countDown();
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
-                else if (msg.equals("PROX_RESET")) relayProximity.clear();
-                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) relayProximity.put(parts[1], parts[2] + ":" + parts[3]); }
+                else if (msg.equals("PROX_RESET")) { relayProximity.clear(); refreshDiscoverScreen(); }
+                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) { relayProximity.put(parts[1], parts[2] + ":" + parts[3]); refreshDiscoverScreen(); } }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 else if (msg.equals("STATUS|WAITING")) {
                     if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
