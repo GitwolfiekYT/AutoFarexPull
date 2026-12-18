@@ -153,6 +153,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int homeRecoveryIndex;
     private static long homeRecoveryNextActionAt;
     private static boolean homeRecoveryCommandIssued;
+    private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
     private static RegistryKey<World> homeRecoveryDimension;
     private static volatile String preferredRecoveryHome;
@@ -713,10 +714,22 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryNames = List.of();
         homeRecoveryIndex = 0;
         homeRecoveryCommandIssued = false;
+        homeRecoveryTabFallbackRequested = false;
         homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
-        feedback("Farex потерял исходную позицию. Получаю список /home через TAB и ищу совпадение координат...", "yellow");
+        if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            homeRecoveryNames = List.of(preferredRecoveryHome);
+            feedback("Проверяю ранее найденный дом /home " + preferredRecoveryHome + "...", "yellow");
+        } else {
+            feedback("Farex потерял исходную позицию. Получаю список /home через TAB и ищу совпадение координат...", "yellow");
+            requestHomeRecoverySuggestions(mc);
+        }
+    }
+
+    private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
+        homeRecoveryTabFallbackRequested = true;
         try {
             var handler = mc.getNetworkHandler();
+            if (handler == null) { homeRecoveryActive = false; return; }
             var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
             handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
                 if (!homeRecoveryActive) return;
@@ -730,16 +743,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String name = suggestion.getText().trim();
                     if (name.startsWith("/home ")) name = name.substring(6).trim();
                     else if (name.startsWith("home ")) name = name.substring(5).trim();
-                    if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n")) names.add(name);
+                    if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\\n")
+                            && !name.equals(preferredRecoveryHome)) names.add(name);
                 }
-                List<String> ordered = new ArrayList<>(names);
-                if (preferredRecoveryHome != null && ordered.remove(preferredRecoveryHome)) ordered.add(0, preferredRecoveryHome);
-                homeRecoveryNames = List.copyOf(ordered);
+                homeRecoveryNames = List.copyOf(names);
                 homeRecoveryIndex = 0;
-                homeRecoveryNextActionAt = System.currentTimeMillis();
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
                 if (homeRecoveryNames.isEmpty()) {
                     homeRecoveryActive = false;
-                    feedback("TAB не предложил ни одного дома. Я не буду угадывать названия.", "red");
+                    feedback("TAB не предложил других домов. Я не буду угадывать названия.", "red");
                 } else {
                     feedback("Получено домов через TAB: " + homeRecoveryNames.size() + ". Проверяю их по координатам.", "aqua");
                 }
@@ -793,6 +806,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         homeRecoveryIndex++;
         homeRecoveryCommandIssued = false;
+        if (homeRecoveryIndex >= homeRecoveryNames.size() && preferredRecoveryHome != null && !homeRecoveryTabFallbackRequested) {
+            requestHomeRecoverySuggestions(mc);
+            return;
+        }
         homeRecoveryNextActionAt = now + 1000L;
     }
 
