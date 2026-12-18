@@ -982,10 +982,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) return 12000.0;
         if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) return 8000.0;
         double rarityBonus = stack.getRarity().ordinal() * 500.0;
+        double quantityBonus = Math.log1p(stack.getCount()) * 20.0;
         var food = stack.get(DataComponentTypes.FOOD);
-        if (food != null) return 1000.0 + rarityBonus + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
-        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) return 1.0;
-        return 100.0 + rarityBonus + Math.min(64, stack.getCount());
+        if (food != null) return 1000.0 + rarityBonus + quantityBonus
+                + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
+        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) return 1.0 + quantityBonus;
+        return 100.0 + rarityBonus + quantityBonus;
     }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
