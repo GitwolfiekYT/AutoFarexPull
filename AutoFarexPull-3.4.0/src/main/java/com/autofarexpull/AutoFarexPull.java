@@ -868,7 +868,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String name = suggestion.getText().trim();
                 if (name.startsWith("/home ")) name = name.substring(6).trim();
                 else if (name.startsWith("home ")) name = name.substring(5).trim();
-                if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\\n") && !name.contains(" ")) {
+                if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n") && !name.contains(" ")) {
                     names.add(name);
                 }
             }
