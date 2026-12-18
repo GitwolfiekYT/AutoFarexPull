@@ -1324,6 +1324,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private TextFieldWidget reconnectAttemptsField, reconnectIntervalField;
         private String reconnectIntervalUnit = "ч";
         private AttemptsSlider reconnectAttemptsSlider;
+        private ReconnectIntervalSlider reconnectIntervalSlider;
+        private ButtonWidget reconnectUnitButton;
 
         RelaySettingsScreen(Screen parent) { this(parent, "general"); }
         RelaySettingsScreen(Screen parent, String tab) {
@@ -1414,11 +1416,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             reconnectIntervalField.setText(Long.toString(Math.max(1L, reconnectIntervalMillis / divisor)));
             reconnectIntervalField.setTextPredicate(v -> v.isEmpty() || v.matches("\\d{1,10}"));
             addDrawableChild(reconnectIntervalField);
-            addDrawableChild(ButtonWidget.builder(Text.literal(reconnectIntervalUnit), button -> {
+            reconnectUnitButton = ButtonWidget.builder(Text.literal(reconnectIntervalUnit), button -> {
                 int current = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
                 reconnectIntervalUnit = unitNames[(current + 1) % unitNames.length];
                 button.setMessage(Text.literal(reconnectIntervalUnit));
-            }).dimensions(center - 20, 230, 55, 20).build());
+            }).dimensions(center - 20, 230, 55, 20).build();
+            addDrawableChild(reconnectUnitButton);
             addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить повторы"), button -> {
                 try {
                     int attempts = Integer.parseInt(reconnectAttemptsField.getText());
@@ -1428,16 +1431,27 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (attempts < 1 || attempts > 100 || millis < 1000L || millis > 315576000000L) throw new IllegalArgumentException();
                     reconnectAttempts = attempts;
                     reconnectIntervalMillis = millis;
+                    reconnectIntervalSlider.setMillis(millis);
                     savePersistentSettings();
                     feedback("Параметры переподключения сохранены.", "green");
                 } catch (Exception e) { feedback("Проверь число попыток (1–100) и интервал (от 1 секунды до 10 лет).", "red"); }
             }).dimensions(center + 45, 230, 100, 20).build());
+            reconnectIntervalSlider = new ReconnectIntervalSlider(center - 145, 256, 290, 20, reconnectIntervalMillis, millis -> {
+                reconnectIntervalMillis = millis;
+                reconnectIntervalUnit = "сек";
+                reconnectIntervalField.setText(Long.toString(Math.max(1L, Math.round(millis / 1000.0))));
+                reconnectUnitButton.setMessage(Text.literal(reconnectIntervalUnit));
+                savePersistentSettings();
+            });
+            addDrawableChild(reconnectIntervalSlider);
             addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
                 reconnectAttempts = 3; reconnectIntervalMillis = 3600000L;
                 reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
                 reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("1");
+                reconnectUnitButton.setMessage(Text.literal("ч"));
+                reconnectIntervalSlider.setMillis(3600000L);
                 savePersistentSettings();
-            }).dimensions(center + 45, 256, 100, 20).build());
+            }).dimensions(center + 45, 282, 100, 20).build());
         }
 
         private void initClient(int center) {
@@ -1572,6 +1586,35 @@ public final class AutoFarexPull implements ClientModInitializer {
             protected void updateMessage() { setMessage(Text.literal("Попытки: " + getAttempts())); }
             protected void applyValue() { consumer.accept(getAttempts()); }
             void setAttempts(int attempts) { setValue((Math.max(1, Math.min(100, attempts)) - 1) / 99.0); updateMessage(); }
+        }
+        private static final class ReconnectIntervalSlider extends SliderWidget {
+            private static final long MIN = 1000L;
+            private static final long MAX = 315576000000L;
+            private final java.util.function.LongConsumer consumer;
+            ReconnectIntervalSlider(int x, int y, int width, int height, long millis, java.util.function.LongConsumer consumer) {
+                super(x, y, width, height, Text.literal("Интервал: " + formatReconnectInterval()), toValue(millis));
+                this.consumer = consumer; updateMessage();
+            }
+            private static double toValue(long millis) {
+                double clamped = Math.max(MIN, Math.min(MAX, millis));
+                return (Math.log(clamped) - Math.log(MIN)) / (Math.log(MAX) - Math.log(MIN));
+            }
+            private long getMillis() {
+                double valueMillis = Math.exp(Math.log(MIN) + value * (Math.log(MAX) - Math.log(MIN)));
+                return Math.max(MIN, Math.min(MAX, Math.round(valueMillis / 1000.0) * 1000L));
+            }
+            protected void updateMessage() { setMessage(Text.literal("Интервал: " + formatDuration(getMillis()))); }
+            protected void applyValue() { consumer.accept(getMillis()); }
+            void setMillis(long millis) { setValue(toValue(millis)); updateMessage(); }
+            private static String formatDuration(long millis) {
+                long seconds = millis / 1000L;
+                if (seconds % 31557600L == 0) return (seconds / 31557600L) + " лет";
+                if (seconds % 604800L == 0) return (seconds / 604800L) + " нед.";
+                if (seconds % 86400L == 0) return (seconds / 86400L) + " дн.";
+                if (seconds % 3600L == 0) return (seconds / 3600L) + " ч.";
+                if (seconds % 60L == 0) return (seconds / 60L) + " мин.";
+                return seconds + " сек.";
+            }
         }
     }
 
