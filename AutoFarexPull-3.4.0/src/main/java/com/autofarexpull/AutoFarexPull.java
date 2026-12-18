@@ -934,9 +934,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!homeRecoveryCommandIssued && mc.world != null
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
-                && Math.abs(mc.player.getX() - homeRecoveryTarget.x) <= 0.75
-                && Math.abs(mc.player.getY() - homeRecoveryTarget.y) <= 1.25
-                && Math.abs(mc.player.getZ() - homeRecoveryTarget.z) <= 0.75) {
+                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 9.0) {
             homeRecoveryActive = false;
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
@@ -951,9 +949,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
-        boolean exactPosition = Math.abs(actual.x - homeRecoveryTarget.x) <= 0.75
-                && Math.abs(actual.y - homeRecoveryTarget.y) <= 1.25
-                && Math.abs(actual.z - homeRecoveryTarget.z) <= 0.75;
+        // Server /home plugins may place the player a little away from the saved center.
+        // A 3-block radius tolerates safe spawn offsets without accepting a different base.
+        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 9.0;
         if (sameDimension && exactPosition) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             savePersistentSettings();
@@ -1482,18 +1480,27 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (value == null) return Double.POSITIVE_INFINITY;
             int separator = value.indexOf(':');
             String bucket = separator > 0 ? value.substring(0, separator) : value;
-            // The Relay suffix is only a peer-order index, not a measured distance.
-            // Sorting by it makes rows jump around on every proximity refresh.
+            if (separator > 0) {
+                try { return Double.parseDouble(value.substring(separator + 1)); }
+                catch (NumberFormatException ignored) { }
+            }
             return switch (bucket) {
-                case "LAN", "NEAR" -> 0.0;
-                case "MEDIUM" -> 1000.0;
-                case "FAR" -> 2000.0;
+                case "LAN" -> 0.0;
+                case "NEAR" -> 64.0;
+                case "MEDIUM" -> 512.0;
+                case "FAR" -> 2048.0;
                 default -> Double.POSITIVE_INFINITY;
             };
         }
         private static String distanceLabel(String value) {
             String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
-            return switch (bucket) { case "NEAR" -> "БЛИЗКО"; case "MEDIUM" -> "СРЕДНЕ"; case "FAR" -> "ДАЛЕКО"; default -> "ДИСТАНЦИЯ НЕИЗВЕСТНА"; };
+            String range = switch (bucket) { case "NEAR" -> "БЛИЗКО"; case "MEDIUM" -> "СРЕДНЕ"; case "FAR" -> "ДАЛЕКО"; default -> null; };
+            if (range == null) return "ДИСТАНЦИЯ НЕИЗВЕСТНА";
+            if (value.contains(":")) {
+                try { return String.format(Locale.ROOT, "%.1f блоков (%s)", Double.parseDouble(value.substring(value.indexOf(':') + 1)), range); }
+                catch (NumberFormatException ignored) { }
+            }
+            return range;
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
@@ -2326,7 +2333,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.size() - maxLines)));
             int y = 88;
             int end = Math.min(lines.size(), scroll + maxLines);
-            context.enableScissor(24, 82, width - 24, height - 58);
+            // We already cap the rendered line range above; avoid a GUI scissor here.
+            // On some client scaling/GUI configurations the scissor clipped the entire text area.
             if (lines.isEmpty()) {
                 context.drawTextWithShadow(textRenderer, Text.literal("Нет текста для отображения."), 36, y, 0xFFFFFF);
             } else {
@@ -2335,7 +2343,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                     y += 12;
                 }
             }
-            context.disableScissor();
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal((infoSection ? "INFO" : "HELP") + " • " + (lines.isEmpty() ? 0 : scroll + 1)
                             + "/" + lines.size() + " • Колесо мыши — прокрутка"),
