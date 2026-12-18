@@ -2759,6 +2759,33 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         BlockPos waypoint = nav.path.get(nav.pathIndex);
         if (openDoorOnPath(mc, nav, waypoint)) return;
+
+        // Baritone-style progress watchdog: detect a route that exists on paper but
+        // does not move the player, then re-plan from the actual current position.
+        Vec3d currentPosition = player.getEntityPos();
+        if (nav.lastProgressPosition == null
+                || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.04) {
+            nav.lastProgressPosition = currentPosition;
+            nav.stuckTicks = 0;
+        } else if (++nav.stuckTicks >= 30) {
+            nav.stuckTicks = 0;
+            nav.lastProgressPosition = currentPosition;
+            nav.stuckReplans++;
+            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            if (replanned.isEmpty() && nav.stuckReplans <= 2) {
+                List<BlockPos> alternateGoals = nav.goals.stream()
+                        .filter(goal -> !goal.equals(player.getBlockPos())).toList();
+                replanned = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+            }
+            if (replanned.isEmpty()) {
+                abortRescueNavigation(mc, "Farex застрял: после повторного поиска безопасный маршрут не найден.");
+                return;
+            }
+            nav.path = replanned;
+            nav.pathIndex = replanned.size() > 1 ? 1 : 0;
+            if (nav.stuckReplans == 1) feedback("Маршрут заблокирован. Перестраиваю путь от текущей позиции...", "yellow");
+            return;
+        }
         Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
         double dx = waypointCenter.x - player.getX();
         double dz = waypointCenter.z - player.getZ();
@@ -3051,11 +3078,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         int doorWaitTicks;
         BlockPos lastDoorAttempt;
         long lastDoorAttemptAt;
+        Vec3d lastProgressPosition;
+        int stuckTicks;
+        int stuckReplans;
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
             this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = List.copyOf(goals);
             this.path = path; this.pathIndex = path.size() > 1 ? 1 : 0; this.stayAtAccess = stayAtAccess;
+            this.lastProgressPosition = origin;
         }
     }
 
