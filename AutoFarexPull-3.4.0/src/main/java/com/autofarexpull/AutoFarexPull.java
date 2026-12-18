@@ -1478,29 +1478,25 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private static double distanceRank(String value) {
             if (value == null) return Double.POSITIVE_INFINITY;
-            int separator = value.indexOf(':');
-            String bucket = separator > 0 ? value.substring(0, separator) : value;
-            if (separator > 0) {
-                try { return Double.parseDouble(value.substring(separator + 1)); }
-                catch (NumberFormatException ignored) { }
-            }
+            String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
+            // Only coarse categories are received from Relay; never expect or render exact distances.
             return switch (bucket) {
                 case "LAN" -> 0.0;
-                case "NEAR" -> 64.0;
-                case "MEDIUM" -> 512.0;
-                case "FAR" -> 2048.0;
+                case "NEAR" -> 1.0;
+                case "MEDIUM" -> 2.0;
+                case "FAR" -> 3.0;
                 default -> Double.POSITIVE_INFINITY;
             };
         }
         private static String distanceLabel(String value) {
             String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
-            String range = switch (bucket) { case "NEAR" -> "БЛИЗКО"; case "MEDIUM" -> "СРЕДНЕ"; case "FAR" -> "ДАЛЕКО"; default -> null; };
-            if (range == null) return "ДИСТАНЦИЯ НЕИЗВЕСТНА";
-            if (value.contains(":")) {
-                try { return String.format(Locale.ROOT, "%.1f блоков (%s)", Double.parseDouble(value.substring(value.indexOf(':') + 1)), range); }
-                catch (NumberFormatException ignored) { }
-            }
-            return range;
+            return switch (bucket) {
+                case "LAN" -> "ЛОКАЛЬНАЯ СЕТЬ";
+                case "NEAR" -> "БЛИЗКО";
+                case "MEDIUM" -> "СРЕДНЕ";
+                case "FAR" -> "ДАЛЕКО";
+                default -> "ДИСТАНЦИЯ НЕИЗВЕСТНА";
+            };
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
