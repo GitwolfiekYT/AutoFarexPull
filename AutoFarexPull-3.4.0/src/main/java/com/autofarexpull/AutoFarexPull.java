@@ -872,7 +872,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         long now = System.currentTimeMillis();
 
         // Main-hand use is disallowed too; AFP consumes food from the offhand.
-        if (player.isUsingItem() && player.getActiveHand() == Hand.MAIN_HAND) player.stopUsingItem();
+        if (player.isUsingItem() && (!player.getMainHandStack().isEmpty()
+                || player.getActiveHand() == Hand.MAIN_HAND)) player.stopUsingItem();
 
         if (discardRetreatTicks > 0) {
             player.setYaw(discardRetreatYaw);
