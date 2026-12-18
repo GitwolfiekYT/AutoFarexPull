@@ -154,7 +154,6 @@ async function loadRooms() {
           ownerHash: row.owner_hash,
           host: null,
           clients: new Map(),
-          positions: new Map()
         });
       }
     }
@@ -170,7 +169,6 @@ async function loadRooms() {
           ownerHash: item.ownerHash,
           host: null,
           clients: new Map(),
-          positions: new Map()
         });
       }
     }
