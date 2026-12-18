@@ -604,7 +604,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         tickReturnToAnchor(mc);
         ClientPlayerEntity player = mc.player;
-        if (player != null && player.isAlive()) tickSmartInventory(mc, player);
+        if (player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
         else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
