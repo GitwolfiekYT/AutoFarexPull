@@ -637,9 +637,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         maybeRestoreSession(mc);
         if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
             if (hostWorldMissingSince == 0L) hostWorldMissingSince = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - hostWorldMissingSince > 3000L) {
+            else if (System.currentTimeMillis() - hostWorldMissingSince > 30000L) {
                 stopHost();
-                feedback("Мир закрыт. Host временно остановлен, но постоянная сессия сохранена для следующего входа.", "yellow");
+                feedback("Мир недоступен более 30 секунд. Host остановлен, постоянная сессия сохранена для следующего входа.", "yellow");
             }
         } else {
             hostWorldMissingSince = 0L;
@@ -861,9 +861,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!homeRecoveryCommandIssued && mc.world != null
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
-                && Math.abs(mc.player.getX() - homeRecoveryTarget.x) <= 0.01
-                && Math.abs(mc.player.getY() - homeRecoveryTarget.y) <= 0.01
-                && Math.abs(mc.player.getZ() - homeRecoveryTarget.z) <= 0.01) {
+                && Math.abs(mc.player.getX() - homeRecoveryTarget.x) <= 0.75
+                && Math.abs(mc.player.getY() - homeRecoveryTarget.y) <= 1.25
+                && Math.abs(mc.player.getZ() - homeRecoveryTarget.z) <= 0.75) {
             homeRecoveryActive = false;
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
@@ -878,9 +878,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
-        boolean exactPosition = Math.abs(actual.x - homeRecoveryTarget.x) <= 0.01
-                && Math.abs(actual.y - homeRecoveryTarget.y) <= 0.01
-                && Math.abs(actual.z - homeRecoveryTarget.z) <= 0.01;
+        boolean exactPosition = Math.abs(actual.x - homeRecoveryTarget.x) <= 0.75
+                && Math.abs(actual.y - homeRecoveryTarget.y) <= 1.25
+                && Math.abs(actual.z - homeRecoveryTarget.z) <= 0.75;
         if (sameDimension && exactPosition) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             savePersistentSettings();
