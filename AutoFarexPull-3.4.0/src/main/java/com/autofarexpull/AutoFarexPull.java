@@ -156,6 +156,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean lastObservedAlive;
     private static volatile boolean homeRecoveryActive;
     private static volatile boolean homeRecoveryDeathPending;
+    private static volatile boolean homeRecoverySuggestionsPending;
     private static volatile List<String> homeRecoveryNames = List.of();
     private static int homeRecoveryIndex;
     private static long homeRecoveryNextActionAt;
@@ -779,18 +780,25 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryIndex = 0;
         homeRecoveryCommandIssued = false;
         homeRecoveryTabFallbackRequested = false;
+        homeRecoverySuggestionsPending = false;
         homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
         feedback("Farex потерял исходную позицию. Получаю список /home через TAB; сначала проверю ранее найденный дом, затем остальные варианты.", "yellow");
-        requestHomeRecoverySuggestions(mc);
+        if (mc.player != null && mc.player.isAlive()) requestHomeRecoverySuggestions(mc);
     }
 
     private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
         homeRecoveryTabFallbackRequested = true;
+        homeRecoverySuggestionsPending = true;
         try {
             var handler = mc.getNetworkHandler();
-            if (handler == null) { homeRecoveryActive = false; return; }
+            if (handler == null) {
+                homeRecoverySuggestionsPending = false;
+                homeRecoveryActive = false;
+                return;
+            }
             var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
             handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
+                homeRecoverySuggestionsPending = false;
                 if (!homeRecoveryActive) return;
                 if (error != null || suggestions == null) {
                     if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
@@ -827,7 +835,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             }));
         } catch (Exception e) {
+            homeRecoverySuggestionsPending = false;
             homeRecoveryActive = false;
+            markHomeRecoveryPositionHandled(mc);
             feedback("Не удалось запросить TAB-подсказки /home: " + e.getMessage(), "red");
         }
     }
@@ -835,6 +845,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickHomeRecovery(MinecraftClient mc) {
         if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
+        if (!homeRecoveryTabFallbackRequested) {
+            requestHomeRecoverySuggestions(mc);
+            return;
+        }
+        if (homeRecoverySuggestionsPending) return;
         long now = System.currentTimeMillis();
         if (now < homeRecoveryNextActionAt) return;
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
