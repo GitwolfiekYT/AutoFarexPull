@@ -11,13 +11,11 @@ const MAX_CLIENTS_PER_ROOM = Number(process.env.MAX_CLIENTS_PER_ROOM || 20);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 500);
 const MAX_MESSAGE_BYTES = 8192;
 const MAX_COORDINATE = 30000000;
-const MAX_PROXIMITY_PEERS = Math.max(16, Math.min(1024, Number(process.env.MAX_PROXIMITY_PEERS || 256)));
 const DATA_FILE = process.env.AFP_DATA_FILE || path.join(__dirname, 'data', 'rooms.json');
 const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
 const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 const rooms = new Map();
-const livePeers = new Map();
 const discoverySessions = new Map();
 const DISCOVERY_TIMEOUT_MS = 1800;
 const DISCOVERY_MIN_INTERVAL_MS = 3000;
@@ -290,7 +288,6 @@ wss.on('connection', async (ws, req, url) => {
     ws._afpRole = 'host';
     ws._afpRoom = roomCode;
     ws._afpPeerKey = roomCode + ':HOST';
-    livePeers.set(ws._afpPeerKey, ws);
     send(ws, `READY|${roomCode}`);
     for (const [id, client] of room.clients) {
       if (client.readyState === WebSocket.OPEN) {
@@ -325,7 +322,6 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('close', () => {
       if (room.host !== ws) return;
       room.host = null;
-      livePeers.delete(ws._afpPeerKey);
       for (const client of room.clients.values()) {
         client._afpAuthorized = false;
         send(client, 'STATUS|WAITING');
@@ -374,7 +370,6 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('close', () => {
       if (room.clients.get(clientId) === ws) room.clients.delete(clientId);
       livePeers.delete(ws._afpPeerKey);
-      livePositions.delete(ws._afpPeerKey);
       if (room.host) send(room.host, `LEAVE|${clientId}`);
     });
     ws.on('error', () => { });
