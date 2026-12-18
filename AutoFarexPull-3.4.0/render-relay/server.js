@@ -61,7 +61,8 @@ function publishProximity() {
       nearby.push({ id: otherKey, bucket, distance });
     }
     nearby.sort((a, b) => (a.distance - b.distance) || a.id.localeCompare(b.id));
-    nearby.forEach((item, index) => send(ws, `PROX|${item.id}|${item.bucket}|${index}`));
+    // Send the measured distance in blocks, not merely the peer's sort index.
+    nearby.forEach(item => send(ws, `PROX|${item.id}|${item.bucket}|${item.distance.toFixed(2)}`));
     send(ws, 'PROX_DONE');
   }
 }
