@@ -2576,7 +2576,7 @@ remove duplicate retreat        // Finish an AFP-started eating action before re
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
             mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
-                    || (player.isTouchingWater() && waypoint.getY() >= player.getBlockPos().getY()));
+                    || (player.isTouchingWater() && waypoint.getY() > player.getBlockPos().getY()));
             return;
         }
         double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
