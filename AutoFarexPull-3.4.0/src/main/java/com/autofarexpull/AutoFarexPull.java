@@ -2228,9 +2228,9 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
             if ("general".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFFFF);
                 String visibleRoom = HOST_RUNNING.get()
                         ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
                         : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
@@ -2239,27 +2239,27 @@ public final class AutoFarexPull implements ClientModInitializer {
                         : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
-                        width / 2, 178, 0xFFFFFF);
+                        width / 2, 178, 0xFFFFFFFF);
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
-                        width / 2, 202, 0xFFFFFF);
+                        width / 2, 202, 0xFFFFFFFF);
             } else if ("client".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0x888888);
+                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
             } else {
-                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
-                    width / 2, height - 48, 0xAAAAAA);
+                    width / 2, height - 48, 0xFFAAAAAA);
         }
 
         private void drawHpSummary(DrawContext context, int x, int y, String prefix, int hp) {
             String hearts = (hp % 2 == 0) ? Integer.toString(hp / 2) : (hp / 2) + ".5";
-            context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, y, 0xFFAA55);
+            context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, y, 0xFFFFAA55);
         }
 
         private static final class HpSlider extends SliderWidget {
@@ -2405,7 +2405,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
                     width / 2, 66, 0xFF55FFFF);
@@ -2417,17 +2417,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             // We already cap the rendered line range above; avoid a GUI scissor here.
             // On some client scaling/GUI configurations the scissor clipped the entire text area.
             if (lines.isEmpty()) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Нет текста для отображения."), 36, y, 0xFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Нет текста для отображения."), 36, y, 0xFFFFFFFF);
             } else {
                 for (int i = scroll; i < end; i++) {
-                    context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), 36, y, 0xFFFFFF);
+                    context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), 36, y, 0xFFFFFFFF);
                     y += 12;
                 }
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal((infoSection ? "INFO" : "HELP") + " • " + (lines.isEmpty() ? 0 : scroll + 1)
                             + "/" + lines.size() + " • Колесо мыши — прокрутка"),
-                    width / 2, height - 52, 0xAAAAAA);
+                    width / 2, height - 52, 0xFFAAAAAA);
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
