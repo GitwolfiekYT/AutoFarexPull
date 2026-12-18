@@ -926,7 +926,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (pendingHandTransferSlot >= 0 && now >= pendingHandTransferDeadline) pendingHandTransferSlot = -1;
-        if (rescueNavigation != null || returningToAnchor) return;
 
         if (discardRetreatTicks > 0) {
             player.setYaw(discardRetreatYaw);
@@ -950,6 +949,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastSmartInventoryAction = now;
             return;
         }
+        if (rescueNavigation != null || returningToAnchor) return;
         if (player.isUsingItem()) return;
         if (now - lastSmartInventoryAction < 750L) return;
         int syncId = player.playerScreenHandler.syncId;
