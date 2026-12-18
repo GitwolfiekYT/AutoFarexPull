@@ -1297,13 +1297,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                     button.active = false;
                 } else {
                     DiscoverEntry e = row.entry;
-                    String status = e.online ? "●" : "○";
                     String distance = e.relay ? distanceLabel(e.distance) : "";
-                    String transport = e.relay ? "INT" : "LAN";
-                    button.setMessage(Text.literal(status + "  " + e.name
+                    button.setMessage(Text.literal(e.name
                             + (e.room == null ? "" : "  •  " + e.room)
-                            + (distance.isEmpty() ? "" : "  •  " + distance)
-                            + "     " + transport));
+                            + (distance.isEmpty() ? "" : "  •  " + distance)));
                     button.active = true;
                 }
             }
@@ -2275,6 +2272,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Walks back to the position where Host was started. This is intentionally conservative. */
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
+        if (discardRetreatTicks > 0) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
         if (!HOST_RUNNING.get() || rescueNavigation != null || p == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
