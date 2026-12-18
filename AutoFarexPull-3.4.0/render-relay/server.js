@@ -36,7 +36,7 @@ function closeQuietly(ws, code, reason) {
 }
 function publishProximity() {
   if (livePeers.size > MAX_PROXIMITY_PEERS) {
-    for (const ws of livePeers.values()) send(ws, 'PROX_RESET');
+    for (const ws of livePeers.values()) { send(ws, 'PROX_RESET'); send(ws, 'PROX_DONE'); }
     return;
   }
   const now = Date.now();
