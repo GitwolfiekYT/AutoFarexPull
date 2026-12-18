@@ -136,6 +136,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long sessionRestoreStartedAt;
     private static long hostWorldMissingSince;
     private static final String EOF = "\u0000AFP_EOF";
+    private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
+    private static long lastRelayPositionPublish;
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
@@ -527,6 +529,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendClient("ESCAPE");
             }
         }
+        if (mc.player != null && System.currentTimeMillis() - lastRelayPositionPublish >= 2000L) {
+            lastRelayPositionPublish = System.currentTimeMillis();
+            String position = String.format(Locale.ROOT, "%.3f|%.3f|%.3f", mc.player.getX(), mc.player.getY(), mc.player.getZ());
+            RelayHostTransport hostRelay = relayHostTransport;
+            if (hostRelay != null) hostRelay.publishPosition(position);
+            LineConnection clientRelay = clientConnection;
+            if (clientRelay != null) clientRelay.publishPosition(position);
+        }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
@@ -781,6 +791,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private interface LineConnection extends AutoCloseable {
         String readLine() throws Exception;
         void writeLine(String line);
+        default void publishPosition(String coordinates) { }
         default void setReadTimeout(int millis) { }
         @Override void close();
     }
@@ -821,6 +832,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
                 Thread t = new Thread(() -> {
@@ -836,6 +849,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
+        }
+        void publishPosition(String coordinates) {
+            WebSocket socket = ws;
+            if (socket != null && !socket.isOutputClosed()) socket.sendText("POS|" + coordinates, true);
         }
         void sendTo(String id, String line) {
             WebSocket socket = ws; if (socket != null && socket.isOutputClosed() == false)
@@ -862,6 +879,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String msg = fragments.toString(); fragments.setLength(0);
                 if (msg.startsWith("READY|")) ready.countDown();
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
+                else if (msg.equals("PROX_RESET")) relayProximity.clear();
+                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 else if (msg.equals("STATUS|WAITING")) {
                     if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
@@ -874,6 +893,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
         void setAuthenticated(boolean value) { authenticated = value; }
+        public void publishPosition(String coordinates) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("POS|" + coordinates, true); }
         public void writeLine(String line) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("DATA|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true); }
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
@@ -1312,6 +1332,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } catch (Exception e) { throw new IllegalStateException("Не удалось зашифровать пакет AFP", e); }
         }
 
+        public void publishPosition(String coordinates) { delegate.publishPosition(coordinates); }
         public void setReadTimeout(int millis) { delegate.setReadTimeout(millis); }
         public void close() { delegate.close(); }
     }
