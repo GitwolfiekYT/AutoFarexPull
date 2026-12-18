@@ -342,7 +342,6 @@ wss.on('connection', async (ws, req, url) => {
     ws._afpRoom = roomCode;
     ws._afpClientId = clientId;
     ws._afpPeerKey = roomCode + ':' + clientId;
-    livePeers.set(ws._afpPeerKey, ws);
     send(ws, `READY|${roomCode}`);
     if (room.host && room.host.readyState === WebSocket.OPEN) {
       send(ws, 'STATUS|ONLINE');
@@ -369,7 +368,6 @@ wss.on('connection', async (ws, req, url) => {
     });
     ws.on('close', () => {
       if (room.clients.get(clientId) === ws) room.clients.delete(clientId);
-      livePeers.delete(ws._afpPeerKey);
       if (room.host) send(room.host, `LEAVE|${clientId}`);
     });
     ws.on('error', () => { });
