@@ -475,14 +475,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         endedNormally = true;
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
-                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        if (!established[0] || !manualCycle) {
+                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        }
                     } finally {
                         if (connection != null) connection.close();
                     }
+                    if (established[0] && manualCycle) {
+                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
+                        return;
+                    }
                     if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
-                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        if (established[0] && autoResumeClient) attempt = 0;
                         feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
                     }
                     if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
@@ -533,14 +537,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         endedNormally = true;
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
-                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        if (!established[0] || !manualCycle) {
+                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        }
                     } finally {
                         if (transport != null) transport.close();
                     }
+                    if (established[0] && manualCycle) {
+                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
+                        return;
+                    }
                     if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
-                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        if (established[0] && autoResumeClient) attempt = 0;
                         feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
                     }
                     if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
