@@ -2266,7 +2266,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
-        if (player == null || mc.world == null || mc.interactionManager == null || mc.currentScreen != null
+        if (!HOST_RUNNING.get() || player == null || mc.world == null || mc.interactionManager == null || mc.currentScreen != null
                 || !mc.world.getRegistryKey().equals(nav.dimension) || !player.isAlive()
                 || System.currentTimeMillis() - nav.startedAt > 60000L) {
             abortRescueNavigation(mc, "Навигация к точке спасения остановлена.");
@@ -2302,11 +2302,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (nav.pathIndex >= nav.path.size()) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-            if (nav.path.isEmpty()) {
-                if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
-                abortRescueNavigation(mc, "Не удалось подойти к точке спасения.");
+            if (nav.path.isEmpty() || (nav.path.size() == 1 && nav.goals.contains(player.getBlockPos()))) {
+                abortRescueNavigation(mc, "Не удалось открыть безопасный доступ к точке спасения.");
                 return;
             }
         }
@@ -2385,9 +2385,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
+        RescueNavigation nav = rescueNavigation;
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
+        if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
         rescueNavigation = null;
         feedback(message, "red");
     }
@@ -2469,6 +2471,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean tryBreakRescueObstruction(MinecraftClient mc, BlockPos target, float reach) {
         ClientPlayerEntity player = mc.player;
         if (player == null || mc.world == null || mc.interactionManager == null) return false;
+        if (rescueBreakingBlock != null && mc.world.getBlockState(rescueBreakingBlock).isAir()) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return true;
+        }
         HitResult hit = player.raycast(reach, 1.0f, false);
         if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) return false;
         BlockPos pos = blockHit.getBlockPos();
