@@ -2497,13 +2497,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + " принято.", "gold");
                 return;
             }
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            List<BlockPos> alternateGoals = nav.goals.stream()
+                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            nav.stayAtAccess = false;
             if (nav.path.isEmpty()) {
-                abortRescueNavigation(mc, "До блока дошёл, но сервер отклонил взаимодействие. Повторить путь не удалось.");
+                abortRescueNavigation(mc, "До блока дошёл, но сервер отклонил взаимодействие; другой доступной стороны нет.");
                 return;
             }
-            feedback("Сервер не принял взаимодействие. Перестраиваю подход, не возвращаясь к anchor.", "yellow");
+            feedback("Сервер не принял взаимодействие. Перехожу к другой стороне блока, не возвращаясь к anchor.", "yellow");
             return;
         }
         if (nav.path.isEmpty()) {
