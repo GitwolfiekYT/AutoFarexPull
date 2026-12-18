@@ -916,7 +916,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Ведущая рука освобождена: предмет сохранён в инвентаре.", "green");
             return;
         }
-remove duplicate retreat        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
+        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
         if (autoFoodActive) {
             if (player.isUsingItem()) return;
             if (autoFoodReturnSlot >= 0) player.getInventory().setSelectedSlot(autoFoodReturnSlot);
