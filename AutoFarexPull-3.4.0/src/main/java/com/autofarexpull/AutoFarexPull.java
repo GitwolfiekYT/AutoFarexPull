@@ -156,6 +156,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static Vec3d homeRecoveryTarget;
     private static RegistryKey<World> homeRecoveryDimension;
     private static volatile String preferredRecoveryHome;
+    private static volatile String lastConnectedHostName, lastConnectedRoom, lastConnectedAddress, lastConnectedRelayUrl;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -461,7 +462,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         socket.connect(new InetSocketAddress(host, port), 5000);
                         connection = new TcpLineConnection(socket);
                         authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
-                                "Подключено к LAN Host как " + playerName);
+                                "Подключено к LAN Host как " + playerName, host, null, host, null);
                         endedNormally = true;
                     } catch (Exception e) {
                         if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
@@ -513,7 +514,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         transport = new RelayClientTransport();
                         transport.connect(relayWebSocketUri("client", room, playerName));
                         authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
-                                "[Relay] Подключено к комнате " + room + " как " + playerName);
+                                "[Relay] Подключено к комнате " + room + " как " + playerName, room, room, null, relay);
                         endedNormally = true;
                     } catch (Exception e) {
                         if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
@@ -545,12 +546,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!"WELCOME".equals(connection.readLine())) throw new IOException("Неверный пароль комнаты");
     }
 
-    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage) throws Exception {
+    private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage,
+                                                  String lastName, String lastRoom, String lastAddress, String lastRelayUrl) throws Exception {
         // Publish the transport before the handshake so /afp disconnect can cancel a client
         // that is waiting for an offline Host to return.
         clientConnection = connection; connectedName = login;
         try {
             performHandshake(connection, login, password);
+            lastConnectedHostName = lastName;
+            lastConnectedRoom = lastRoom;
+            lastConnectedAddress = lastAddress;
+            lastConnectedRelayUrl = lastRelayUrl;
+            savePersistentSettings();
             connection.setReadTimeout(0);
             sendSavedStasis(connection);
             feedback(successMessage, "green");
@@ -1057,10 +1064,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .thenComparingLong(randomTieBreakers::get));
             List<DiscoverRow> next = new ArrayList<>();
             DiscoverEntry last = null;
-            if ("CLIENT".equals(savedRole) && savedClientRoom != null) {
-                for (DiscoverEntry e : entries) if (e.relay && savedClientRoom.equals(e.room)) { last = e; break; }
-            } else if ("LAN_CLIENT".equals(savedRole) && savedClientAddress != null) {
-                for (DiscoverEntry e : entries) if (!e.relay && savedClientAddress.equals(e.address)) { last = e; break; }
+            if (lastConnectedRoom != null) {
+                for (DiscoverEntry e : entries) if (e.relay && lastConnectedRoom.equals(e.room)) { last = e; break; }
+                if (last == null) last = new DiscoverEntry(lastConnectedHostName == null ? lastConnectedRoom : lastConnectedHostName,
+                        lastConnectedRoom, null, true, false, "UNKNOWN");
+            } else if (lastConnectedAddress != null) {
+                for (DiscoverEntry e : entries) if (!e.relay && lastConnectedAddress.equals(e.address)) { last = e; break; }
+                if (last == null) last = new DiscoverEntry(lastConnectedHostName == null ? lastConnectedAddress : lastConnectedHostName,
+                        null, lastConnectedAddress, false, false, "UNKNOWN");
             }
             if (last != null) {
                 next.add(new DiscoverRow("ПОСЛЕДНИЙ ПОДКЛЮЧЕННЫЙ ХОСТ", null));
@@ -1356,6 +1367,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Integer.parseInt(p.getProperty("stasis.z", "0")));
             }
             preferredRecoveryHome = p.getProperty("home.recovery.name");
+            lastConnectedHostName = p.getProperty("discover.last.name");
+            lastConnectedRoom = p.getProperty("discover.last.room");
+            lastConnectedAddress = p.getProperty("discover.last.address");
+            lastConnectedRelayUrl = p.getProperty("discover.last.relay");
             savedRole = p.getProperty("role", "");
             savedHostLogin = p.getProperty("host.login");
             savedHostPassword = p.getProperty("host.password");
@@ -1397,6 +1412,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty("stasis.z", Integer.toString(localStasis.getZ()));
             }
             put(p, "home.recovery.name", preferredRecoveryHome);
+            put(p, "discover.last.name", lastConnectedHostName);
+            put(p, "discover.last.room", lastConnectedRoom);
+            put(p, "discover.last.address", lastConnectedAddress);
+            put(p, "discover.last.relay", lastConnectedRelayUrl);
             p.setProperty("role", savedRole == null ? "" : savedRole);
             put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
             put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
