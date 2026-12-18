@@ -159,7 +159,8 @@ async function loadRooms() {
           name: clean(item.name || 'Host', 32),
           ownerHash: item.ownerHash,
           host: null,
-          clients: new Map()
+          clients: new Map(),
+          positions: new Map()
         });
       }
     }
@@ -249,7 +250,8 @@ wss.on('connection', async (ws, req, url) => {
         name: clean(url.searchParams.get('name') || 'Host', 32),
         ownerHash: ownerHash(token),
         host: null,
-        clients: new Map()
+        clients: new Map(),
+        positions: new Map()
       };
       try {
         await persistRoom(roomCode, room);
