@@ -689,6 +689,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lastObservedPosition = null;
                 lastObservedDimension = null;
                 lastObservedAlive = false;
+                homeRecoveryActive = false;
+                homeRecoveryCommandIssued = false;
             }
             return;
         }
@@ -769,6 +771,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickHomeRecovery(MinecraftClient mc) {
+        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         long now = System.currentTimeMillis();
         if (now < homeRecoveryNextActionAt) return;
