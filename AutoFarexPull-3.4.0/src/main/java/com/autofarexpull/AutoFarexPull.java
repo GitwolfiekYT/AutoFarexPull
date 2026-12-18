@@ -2374,7 +2374,7 @@ remove duplicate retreat        // Finish an AFP-started eating action before re
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
         // Jump only when an obstacle is directly ahead and the player is grounded.
-        if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2);
+        if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2 || p.horizontalCollision);
         else mc.options.jumpKey.setPressed(p.horizontalCollision);
     }
 
@@ -2547,7 +2547,7 @@ remove duplicate retreat        // Finish an AFP-started eating action before re
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
         boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
-                || (player.isTouchingWater() && waypoint.getY() >= player.getBlockPos().getY());
+                || (player.isTouchingWater() && waypoint.getY() > player.getBlockPos().getY());
         mc.options.jumpKey.setPressed(needsJump);
         if (player.horizontalCollision) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
