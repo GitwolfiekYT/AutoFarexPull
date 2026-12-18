@@ -1249,15 +1249,20 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         void refreshRows() {
             String query = searchField == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
-            List<DiscoverEntry> entries = new ArrayList<>(DISCOVER_ENTRIES);
+            List<DiscoverEntry> entries = new ArrayList<>();
+            for (DiscoverEntry entry : DISCOVER_ENTRIES) {
+                String distance = entry.relay
+                        ? relayProximity.getOrDefault(entry.room + ":HOST", "UNKNOWN")
+                        : entry.distance;
+                entries.add(new DiscoverEntry(entry.name, entry.room, entry.address,
+                        entry.relay, entry.online, distance));
+            }
             entries.removeIf(e -> !query.isEmpty() && !(e.name.toLowerCase(Locale.ROOT).contains(query)
                     || (e.room != null && e.room.toLowerCase(Locale.ROOT).contains(query))));
-            Map<DiscoverEntry, Long> randomTieBreakers = new HashMap<>();
-            for (DiscoverEntry entry : entries) randomTieBreakers.put(entry, RANDOM.nextLong());
             entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
                     .thenComparing(e -> e.relay)
                     .thenComparingDouble(e -> distanceRank(e.distance))
-                    .thenComparingLong(randomTieBreakers::get));
+                    .thenComparing(e -> e.name.toLowerCase(Locale.ROOT)));
             List<DiscoverRow> next = new ArrayList<>();
             DiscoverEntry last = null;
             if (lastConnectedRoom != null) {
