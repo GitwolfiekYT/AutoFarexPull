@@ -22,6 +22,7 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
@@ -140,6 +141,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
     private static long lastRelayPositionPublish;
     private static long lastSmartInventoryAction;
+    private static long lastFoodAction;
+    private static int autoFoodReturnSlot = -1;
+    private static int autoFoodSelectedSlot = -1;
+    private static boolean autoFoodActive;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -638,6 +643,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc.currentScreen != null || mc.interactionManager == null
                 || player.currentScreenHandler != player.playerScreenHandler) return;
         long now = System.currentTimeMillis();
+
+        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
+        if (autoFoodActive) {
+            if (player.isUsingItem()) return;
+            if (autoFoodReturnSlot >= 0) player.getInventory().selectedSlot = autoFoodReturnSlot;
+            autoFoodActive = false;
+            autoFoodReturnSlot = -1;
+            autoFoodSelectedSlot = -1;
+            lastSmartInventoryAction = now;
+            return;
+        }
+        if (player.isUsingItem()) return;
         if (now - lastSmartInventoryAction < 750L) return;
         int syncId = player.playerScreenHandler.syncId;
         // Equip a Totem from inventory into the offhand without dropping or overwriting items.
@@ -660,6 +677,42 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
         }
+        // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
+        // apples and premium foods are deliberately conserved for emergencies.
+        int hunger = player.getHungerManager().getFoodLevel();
+        boolean needsFood = hunger <= 17 || (player.getHealth() < player.getMaxHealth() - 1.0f && hunger > 6);
+        if (needsFood && now - lastFoodAction >= 1500L) {
+            int bestSlot = -1;
+            double bestScore = Double.NEGATIVE_INFINITY;
+            for (int slot = 0; slot < 36; slot++) {
+                ItemStack stack = player.getInventory().getStack(slot);
+                var food = stack.get(DataComponentTypes.FOOD);
+                if (stack.isEmpty() || food == null) continue;
+                double score = food.nutrition() * 2.0 + food.saturation();
+                if (stack.isOf(Items.APPLE)) score -= 8.0;
+                if (stack.isOf(Items.GOLDEN_APPLE)) score -= 30.0;
+                if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) score -= 100.0;
+                if (stack.isOf(Items.GOLDEN_CARROT)) score -= 12.0;
+                if (hunger >= 18 && food.nutrition() <= 2) score -= 5.0;
+                if (score > bestScore) { bestScore = score; bestSlot = slot; }
+            }
+            if (bestSlot >= 0 && bestScore > 0.0) {
+                int previousSlot = player.getInventory().selectedSlot;
+                if (bestSlot >= 9) {
+                    mc.interactionManager.clickSlot(syncId, bestSlot, previousSlot, SlotActionType.SWAP, player);
+                } else {
+                    player.getInventory().selectedSlot = bestSlot;
+                }
+                autoFoodReturnSlot = previousSlot;
+                autoFoodSelectedSlot = bestSlot < 9 ? bestSlot : previousSlot;
+                autoFoodActive = true;
+                lastFoodAction = now;
+                mc.interactionManager.interactItem(player, Hand.MAIN_HAND);
+                lastSmartInventoryAction = now;
+                return;
+            }
+        }
+
         // Keep the leading hand empty whenever there is a safe inventory slot available.
         if (!player.getMainHandStack().isEmpty()) {
             int selected = player.getInventory().selectedSlot;
@@ -862,10 +915,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<DiscoverEntry> entries = new ArrayList<>(DISCOVER_ENTRIES);
             entries.removeIf(e -> !query.isEmpty() && !(e.name.toLowerCase(Locale.ROOT).contains(query)
                     || (e.room != null && e.room.toLowerCase(Locale.ROOT).contains(query))));
+            Map<DiscoverEntry, Long> randomTieBreakers = new HashMap<>();
+            for (DiscoverEntry entry : entries) randomTieBreakers.put(entry, RANDOM.nextLong());
             entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
                     .thenComparing(e -> e.relay)
                     .thenComparingInt(e -> distanceRank(e.distance))
-                    .thenComparing(e -> e.name.toLowerCase(Locale.ROOT)));
+                    .thenComparingLong(randomTieBreakers::get));
             List<DiscoverRow> next = new ArrayList<>();
             DiscoverEntry last = null;
             if ("CLIENT".equals(savedRole) && savedClientRoom != null) {
