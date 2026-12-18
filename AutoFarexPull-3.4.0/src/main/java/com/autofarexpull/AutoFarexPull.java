@@ -2432,7 +2432,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || feetState.isOf(Blocks.SOUL_FIRE) || headState.isOf(Blocks.SOUL_FIRE)
                 || feetState.isOf(Blocks.POWDER_SNOW) || headState.isOf(Blocks.POWDER_SNOW)
                 || floorState.isOf(Blocks.MAGMA_BLOCK) || floorState.isOf(Blocks.CAMPFIRE)
-                || floorState.isOf(Blocks.SOUL_CAMPFIRE)) return false;
+                || floorState.isOf(Blocks.SOUL_CAMPFIRE) || floorState.isOf(Blocks.CACTUS)
+                || floorState.isOf(Blocks.SWEET_BERRY_BUSH) || floorState.isOf(Blocks.WITHER_ROSE)
+                || floorState.isOf(Blocks.POWDER_SNOW)) return false;
         return feetState.getCollisionShape(world, feet).isEmpty()
                 && headState.getCollisionShape(world, feet.up()).isEmpty()
                 && !floorState.getCollisionShape(world, feet.down()).isEmpty();
