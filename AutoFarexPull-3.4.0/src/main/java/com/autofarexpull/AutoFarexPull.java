@@ -842,10 +842,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
-        private static int distanceRank(String bucket) {
-            return switch (bucket) { case "NEAR" -> 0; case "MEDIUM" -> 1; case "FAR" -> 2; default -> 3; };
+        private static int distanceRank(String value) {
+            int separator = value.indexOf(':');
+            if (separator > 0) try { return Integer.parseInt(value.substring(separator + 1)); } catch (NumberFormatException ignored) { }
+            String bucket = separator > 0 ? value.substring(0, separator) : value;
+            return switch (bucket) { case "NEAR" -> 1000; case "MEDIUM" -> 2000; case "FAR" -> 3000; default -> 4000; };
         }
-        private static String distanceLabel(String bucket) {
+        private static String distanceLabel(String value) {
+            String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
             return switch (bucket) { case "NEAR" -> "БЛИЗКО"; case "MEDIUM" -> "СРЕДНЕ"; case "FAR" -> "ДАЛЕКО"; default -> "ДИСТАНЦИЯ НЕИЗВЕСТНА"; };
         }
 
