@@ -1468,7 +1468,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             valueField.setMaxLength(2);
             valueField.setTextPredicate(text -> text.isEmpty() || (text.matches("\\d{1,2}") && Integer.parseInt(text) >= 1 && Integer.parseInt(text) <= 20));
             valueField.setText(Integer.toString(value));
-            HpSlider slider = new HpSlider(center - 82, y + 17, 154, 20, value, hp -> {
+            HpSlider slider = new HpSlider(center - 82, y + 17, 154, 20, value, withTotem ? "С тотемом" : "Без тотема", hp -> {
                 if (withTotem) autoRescueWithTotemHp = hp; else autoRescueNoTotemHp = hp;
                 if (!valueField.getText().equals(Integer.toString(hp))) valueField.setText(Integer.toString(hp));
                 savePersistentSettings();
@@ -1550,12 +1550,14 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private static final class HpSlider extends SliderWidget {
             private final java.util.function.IntConsumer consumer;
-            HpSlider(int x, int y, int width, int height, int hp, java.util.function.IntConsumer consumer) {
-                super(x, y, width, height, Text.literal(hp + " HP"), (clampHp(hp) - 1) / 19.0);
+            private final String heading;
+            HpSlider(int x, int y, int width, int height, int hp, String heading, java.util.function.IntConsumer consumer) {
+                super(x, y, width, height, Text.literal(heading + ": " + hp + " HP"), (clampHp(hp) - 1) / 19.0);
                 this.consumer = consumer;
+                this.heading = heading;
                 updateMessage();
             }
-            protected void updateMessage() { setMessage(Text.literal(getHp() + " HP")); }
+            protected void updateMessage() { setMessage(Text.literal(heading + ": " + getHp() + " HP")); }
             protected void applyValue() { consumer.accept(getHp()); }
             private int getHp() { return clampHp(1 + (int)Math.round(value * 19.0)); }
             void setHp(int hp) { setValue((clampHp(hp) - 1) / 19.0); updateMessage(); }
