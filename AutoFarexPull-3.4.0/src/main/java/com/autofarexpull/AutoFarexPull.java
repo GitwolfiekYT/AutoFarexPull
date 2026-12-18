@@ -2639,18 +2639,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (target == null) { feedback("У клиента " + request.owner + " не задана точка спасения!", "red"); return; }
         BlockState state = mc.world.getBlockState(target);
         if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
+
+        // Always use the same side-aware navigation state machine, even when the target
+        // appears to be in reach. A one-off raycast here could be rejected by the server
+        // and then immediately repeated from the same position on every client tick.
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
-        aimAt(player, stasisAimPoint(mc.world, target));
-        HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
-        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
-            var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
-            if (result.isAccepted()) {
-                restoreView = new RestoreView(oldYaw, oldPitch);
-                feedback("Спасение: " + request.owner + " — взаимодействие принято блоком " + target.toShortString(), "gold");
-                return;
-            }
-            feedback("Блок в досягаемости, но взаимодействие не принято. Пробую подойти с другой стороны.", "yellow");
-        }
         startRescueNavigation(mc, request, oldYaw, oldPitch);
     }
 
@@ -2659,26 +2652,87 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (player == null || mc.world == null) return;
         BlockPos target = request.pos;
         List<BlockPos> goals = new ArrayList<>();
-        List<BlockPos> visibleGoals = new ArrayList<>();
         for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
             for (int dy : new int[]{0, 1, -1}) {
                 BlockPos candidate = target.offset(direction).add(0, dy, 0);
-                if (!canStandAt(mc.world, candidate)) continue;
-                if (!goals.contains(candidate)) goals.add(candidate);
-                if (canSeeTargetFrom(mc.world, player, candidate, target) && !visibleGoals.contains(candidate)) visibleGoals.add(candidate);
+                if (canStandAt(mc.world, candidate) && !goals.contains(candidate)) goals.add(candidate);
             }
         }
+        List<BlockPos> visibleGoals = goals.stream()
+                .filter(candidate -> canSeeTargetFrom(mc.world, player, candidate, target)).toList();
         List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
         List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
         if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
         rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
                 mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
+        if (!path.isEmpty()) rescueNavigation.activeAccessGoal = path.get(path.size() - 1).toImmutable();
         rescueBreakingBlock = null;
         if (path.isEmpty()) {
-            feedback("Прямого безопасного пути к точке нет. Проверяю видимые препятствия перед блоком.", "yellow");
+            feedback("Не найден безопасный подход к точке спасения. Проверю доступные стороны и препятствия.", "yellow");
         } else {
-            feedback("Люк вне досягаемости или закрыт препятствием. Прокладываю путь к точке спасения...", "yellow");
+            feedback("Прокладываю маршрут к точке спасения...", "yellow");
         }
+    }
+
+    private static boolean planNextRescueAccess(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null) return false;
+        List<BlockPos> remaining = nav.goals.stream()
+                .filter(goal -> !nav.rejectedAccessGoals.contains(goal))
+                .filter(goal -> canStandAt(mc.world, goal))
+                .toList();
+        if (remaining.isEmpty()) return false;
+
+        List<BlockPos> visible = remaining.stream()
+                .filter(goal -> canSeeTargetFrom(mc.world, player, goal, nav.request.pos))
+                .toList();
+        List<BlockPos> preferred = visible.isEmpty() ? remaining : visible;
+        List<BlockPos> nextPath = findRescuePath(mc.world, player, player.getBlockPos(), preferred, nav.blockedDoors);
+        if (nextPath.isEmpty() && !preferred.equals(remaining)) {
+            nextPath = findRescuePath(mc.world, player, player.getBlockPos(), remaining, nav.blockedDoors);
+        }
+        if (nextPath.isEmpty()) return false;
+
+        nav.path = nextPath;
+        nav.pathIndex = nextPath.size() > 1 ? 1 : 0;
+        nav.activeAccessGoal = nextPath.get(nextPath.size() - 1).toImmutable();
+        nav.lastProgressPosition = player.getEntityPos();
+        nav.stuckTicks = 0;
+        nav.accessWaitTicks = 0;
+        return true;
+    }
+
+    private static boolean tryRescueInteractionAtAccess(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null
+                || nav.activeAccessGoal == null || nav.pathIndex < nav.path.size()
+                || !player.getBlockPos().equals(nav.activeAccessGoal)) return false;
+
+        aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
+        HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
+        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
+            var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            if (result.isAccepted()) {
+                beginRescueReturn(mc, nav);
+                feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
+                        + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
+                return true;
+            }
+        }
+
+        // A rejected interaction is tied to this exact standing position. Do not
+        // aim/interact again from here on the next tick: mark this side failed and
+        // physically path to another side before issuing another packet.
+        nav.rejectedAccessGoals.add(nav.activeAccessGoal.toImmutable());
+        if (!nav.accessRejectionReported) {
+            feedback("Сервер отклонил взаимодействие с этой стороны. Перехожу к другой стороне точки спасения.", "yellow");
+            nav.accessRejectionReported = true;
+        }
+        nav.activeAccessGoal = null;
+        if (!planNextRescueAccess(mc, nav)) {
+            abortRescueNavigation(mc, "Сервер отклонил взаимодействие со всех доступных сторон точки спасения.");
+        }
+        return true;
     }
 
     private static void tickRescueNavigation(MinecraftClient mc) {
@@ -2715,56 +2769,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             abortRescueNavigation(mc, "Точка спасения больше не является люком, кнопкой или рычагом.");
             return;
         }
-        aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
-        HitResult targetHit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
-        if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
-            mc.interactionManager.cancelBlockBreaking();
-            rescueBreakingBlock = null;
-            var interaction = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
-            if (interaction.isAccepted()) {
-                beginRescueReturn(mc, nav);
-                feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + " принято.", "gold");
-                return;
-            }
-            List<BlockPos> alternateGoals = nav.goals.stream()
-                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
-            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-            nav.stayAtAccess = false;
-            if (nav.path.isEmpty()) {
-                abortRescueNavigation(mc, "До блока дошёл, но сервер отклонил взаимодействие; другой доступной стороны нет.");
-                return;
-            }
-            feedback("Сервер не принял взаимодействие. Перехожу к другой стороне блока, не возвращаясь к anchor.", "yellow");
-            return;
-        }
-        if (nav.path.isEmpty()) {
+        // Interact only after physically reaching the selected access position.
+        // Never repeat a rejected click from the same side on consecutive ticks.
+        if (tryRescueInteractionAtAccess(mc, nav)) return;
+        if (nav.path.isEmpty() || nav.pathIndex >= nav.path.size()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
-            List<BlockPos> routeGoals = nav.goals;
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals, nav.blockedDoors);
-            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-            if (nav.path.isEmpty()) {
-                abortRescueNavigation(mc, "Не найден безопасный путь, а препятствие нельзя безопасно сломать.");
+            if (!planNextRescueAccess(mc, nav)) {
+                abortRescueNavigation(mc, "Не удалось найти другой безопасный подход к точке спасения.");
                 return;
             }
-        }
-        if (nav.pathIndex >= nav.path.size()) {
-            if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
-            List<BlockPos> alternateGoals = nav.goals.stream()
-                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
-            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-            if (nav.path.isEmpty()) {
-                // A route may end at a valid access point while the player's actual
-                // position is still settling. Keep aiming briefly, then try another side.
-                if (nav.goals.contains(player.getBlockPos()) && nav.accessWaitTicks++ < 12) {
-                    releaseReturnKeys(mc);
-                    return;
-                }
-                abortRescueNavigation(mc, "Не удалось открыть безопасный доступ к точке спасения после проверки всех сторон.");
-                return;
-            }
-            nav.accessWaitTicks = 0;
+            if (tryRescueInteractionAtAccess(mc, nav)) return;
         }
         BlockPos waypoint = nav.path.get(nav.pathIndex);
         if (openDoorOnPath(mc, nav, waypoint)) return;
@@ -3138,6 +3152,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         int pathIndex;
         boolean returning;
         int accessWaitTicks;
+        BlockPos activeAccessGoal;
+        final Set<BlockPos> rejectedAccessGoals = new HashSet<>();
+        boolean accessRejectionReported;
         int doorWaitTicks;
         int doorAttempts;
         BlockPos waitingDoor;
