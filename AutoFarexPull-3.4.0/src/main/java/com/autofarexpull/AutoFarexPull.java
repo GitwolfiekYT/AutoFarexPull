@@ -114,6 +114,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile BlockPos localStasis;
     private static volatile boolean spyMode;
     private static boolean spySneakForced;
+    private static volatile boolean rescueInteractionActive;
     private static volatile Vec3d hostAnchor;
     private static volatile RegistryKey<World> hostAnchorDimension;
     private static volatile boolean returningToAnchor;
@@ -666,10 +667,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
-        if (spyMode && HOST_RUNNING.get()) {
+        if (spyMode && HOST_RUNNING.get() && !rescueInteractionActive) {
             mc.options.sneakKey.setPressed(true);
             spySneakForced = true;
-        } else if (spySneakForced) {
+        } else if (spySneakForced && !rescueInteractionActive) {
             mc.options.sneakKey.setPressed(false);
             spySneakForced = false;
         }
@@ -2640,11 +2641,24 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockState state = mc.world.getBlockState(target);
         if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
 
-        // Always use the same side-aware navigation state machine, even when the target
-        // appears to be in reach. A one-off raycast here could be rejected by the server
-        // and then immediately repeated from the same position on every client tick.
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
-        startRescueNavigation(mc, request, oldYaw, oldPitch);
+
+        // Try the exact current position first. If the stasis block is already in reach,
+        // Farex must interact immediately instead of taking an unnecessary lap around it.
+        // On rejection, the navigation state machine marks this position as failed and
+        // deliberately moves to another access side.
+        List<BlockPos> goals = new ArrayList<>();
+        for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (int dy : new int[]{0, 1, -1}) {
+                BlockPos candidate = target.offset(direction).add(0, dy, 0);
+                if (canStandAt(mc.world, candidate) && !goals.contains(candidate)) goals.add(candidate);
+            }
+        }
+        List<BlockPos> path = List.of();
+        rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
+                mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, false);
+        rescueNavigation.activeAccessGoal = player.getBlockPos().toImmutable();
+        rescueBreakingBlock = null;
     }
 
     private static void startRescueNavigation(MinecraftClient mc, RescueRequest request, float oldYaw, float oldPitch) {
@@ -2710,9 +2724,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || nav.activeAccessGoal == null || nav.pathIndex < nav.path.size()
                 || !player.getBlockPos().equals(nav.activeAccessGoal)) return false;
 
+        // In SpyMode the Host normally holds Shift continuously. Some servers reject
+        // block interactions while the player is sneaking, so briefly release sneak,
+        // let that state and the new look direction reach the server, then click.
+        if (spyMode && HOST_RUNNING.get()) {
+            rescueInteractionActive = true;
+            mc.options.sneakKey.setPressed(false);
+            spySneakForced = false;
+        }
         // The server validates reach and hit direction using the last rotation packet.
-        // Set the view first, keep the player stationary, and allow that rotation to be
-        // sent before transmitting the block interaction packet.
+        // Keep the player stationary while the updated rotation/sneak state is sent.
         releaseReturnKeys(mc);
         mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
@@ -2729,6 +2750,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             if (result.isAccepted()) {
                 nav.waitingForAimSync = false;
+                rescueInteractionActive = false;
                 beginRescueReturn(mc, nav);
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
@@ -2739,6 +2761,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // A rejected interaction is tied to this exact standing position. Do not
         // repeat it here: mark this side failed and physically path to another side.
         nav.waitingForAimSync = false;
+        rescueInteractionActive = false;
         nav.rejectedAccessGoals.add(nav.activeAccessGoal.toImmutable());
         if (!nav.accessRejectionReported) {
             feedback("Сервер отклонил взаимодействие с этой стороны. Перехожу к другой стороне точки спасения.", "yellow");
@@ -2907,6 +2930,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
+        rescueInteractionActive = false;
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
@@ -2917,6 +2941,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
         RescueNavigation nav = rescueNavigation;
+        rescueInteractionActive = false;
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
