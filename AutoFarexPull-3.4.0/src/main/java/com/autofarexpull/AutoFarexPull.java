@@ -2663,7 +2663,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
-        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), routeGoals);
+        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
         if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
         rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
                 mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
@@ -2719,7 +2719,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             List<BlockPos> alternateGoals = nav.goals.stream()
                     .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             nav.stayAtAccess = false;
             if (nav.path.isEmpty()) {
@@ -2732,7 +2732,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (nav.path.isEmpty()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             List<BlockPos> routeGoals = nav.goals;
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), routeGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals, nav.blockedDoors);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             if (nav.path.isEmpty()) {
                 abortRescueNavigation(mc, "Не найден безопасный путь, а препятствие нельзя безопасно сломать.");
@@ -2743,7 +2743,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             List<BlockPos> alternateGoals = nav.goals.stream()
                     .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             if (nav.path.isEmpty()) {
                 // A route may end at a valid access point while the player's actual
@@ -2771,11 +2771,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.stuckTicks = 0;
             nav.lastProgressPosition = currentPosition;
             nav.stuckReplans++;
-            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), nav.goals);
+            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals, nav.blockedDoors);
             if (replanned.isEmpty() && nav.stuckReplans <= 2) {
                 List<BlockPos> alternateGoals = nav.goals.stream()
                         .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-                replanned = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
+                replanned = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
             }
             if (replanned.isEmpty()) {
                 abortRescueNavigation(mc, "Farex застрял: после повторного поиска безопасный маршрут не найден.");
@@ -2804,7 +2804,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 mc.options.forwardKey.setPressed(false);
                 mc.options.jumpKey.setPressed(false);
             } else {
-                nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), nav.goals);
+                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals, nav.blockedDoors);
                 nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
                 if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
             }
