@@ -926,7 +926,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!homeRecoveryCommandIssued && mc.world != null
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
-                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 9.0) {
+                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 64.0) {
             homeRecoveryActive = false;
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
@@ -942,8 +942,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
         // Server /home plugins may place the player a little away from the saved center.
-        // A 3-block radius tolerates safe spawn offsets without accepting a different base.
-        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 9.0;
+        // An 8-block radius tolerates common server-side home spawn offsets without accepting a distant base.
+        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
         if (sameDimension && exactPosition) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             savePersistentSettings();
@@ -1904,11 +1904,11 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static String worldFingerprint(MinecraftClient mc) {
         try {
-            String server = mc.getCurrentServerEntry() == null ? "singleplayer"
-                    : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
+            // Hosts and clients are normally connected to different Minecraft servers.
+            // Compare coordinate spaces by dimension, never by the server address.
             String dimension = mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(("AFP-WORLD-v1|" + server + "|" + dimension).getBytes(StandardCharsets.UTF_8));
+                    .digest(("AFP-DIMENSION-v2|" + dimension).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (Exception e) { return "0".repeat(64); }
     }
