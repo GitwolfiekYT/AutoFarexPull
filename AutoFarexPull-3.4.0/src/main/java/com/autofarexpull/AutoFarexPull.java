@@ -477,7 +477,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
                         if (!established[0] || !manualCycle) {
-                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
                         }
                     } finally {
                         if (connection != null) connection.close();
@@ -488,7 +488,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                     if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
                         if (established[0] && autoResumeClient) attempt = 0;
-                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
                     }
                     if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
@@ -539,7 +539,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
                         if (!established[0] || !manualCycle) {
-                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
                         }
                     } finally {
                         if (transport != null) transport.close();
@@ -550,7 +550,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                     if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
                         if (established[0] && autoResumeClient) attempt = 0;
-                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
                     }
                     if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
