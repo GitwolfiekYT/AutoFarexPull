@@ -1107,6 +1107,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final Screen parent;
         private final String tab;
         private TextFieldWidget relayField;
+        private TextFieldWidget reconnectAttemptsField, reconnectIntervalField;
+        private String reconnectIntervalUnit = "ч";
+        private AttemptsSlider reconnectAttemptsSlider;
 
         RelaySettingsScreen(Screen parent) { this(parent, "general"); }
         RelaySettingsScreen(Screen parent, String tab) {
@@ -1159,6 +1162,66 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (HOST_RUNNING.get() && active != null) active.close();
                 } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
             }).dimensions(center + 5, 124, 140, 20).build());
+
+            reconnectAttemptsField = new TextFieldWidget(textRenderer, center + 92, 178, 53, 20, Text.literal("Попытки"));
+            reconnectAttemptsField.setMaxLength(3);
+            reconnectAttemptsField.setText(Integer.toString(reconnectAttempts));
+            reconnectAttemptsField.setTextPredicate(v -> v.isEmpty() || (v.matches("\\d{1,3}") && Integer.parseInt(v) <= 100));
+            reconnectAttemptsSlider = new AttemptsSlider(center - 145, 178, 225, 20, reconnectAttempts, value -> {
+                reconnectAttempts = value;
+                if (!reconnectAttemptsField.getText().equals(Integer.toString(value))) reconnectAttemptsField.setText(Integer.toString(value));
+                savePersistentSettings();
+            });
+            reconnectAttemptsField.setChangedListener(v -> {
+                if (v.matches("\\d{1,3}") && Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 100) {
+                    reconnectAttempts = Integer.parseInt(v);
+                    reconnectAttemptsSlider.setAttempts(reconnectAttempts);
+                    savePersistentSettings();
+                }
+            });
+            addDrawableChild(reconnectAttemptsSlider);
+            addDrawableChild(reconnectAttemptsField);
+
+            long[] units = {1000L, 60000L, 3600000L, 86400000L, 604800000L, 31557600000L};
+            String[] unitNames = {"сек", "мин", "ч", "дн", "нед", "лет"};
+            int unitIndex = 2;
+            if (reconnectIntervalMillis % 31557600000L == 0) unitIndex = 5;
+            else if (reconnectIntervalMillis % 604800000L == 0) unitIndex = 4;
+            else if (reconnectIntervalMillis % 86400000L == 0) unitIndex = 3;
+            else if (reconnectIntervalMillis % 3600000L == 0) unitIndex = 2;
+            else if (reconnectIntervalMillis % 60000L == 0) unitIndex = 1;
+            else unitIndex = 0;
+            reconnectIntervalUnit = unitNames[unitIndex];
+            long divisor = units[unitIndex];
+            reconnectIntervalField = new TextFieldWidget(textRenderer, center - 145, 230, 120, 20, Text.literal("Интервал"));
+            reconnectIntervalField.setMaxLength(10);
+            reconnectIntervalField.setText(Long.toString(Math.max(1L, reconnectIntervalMillis / divisor)));
+            reconnectIntervalField.setTextPredicate(v -> v.isEmpty() || v.matches("\\d{1,10}"));
+            addDrawableChild(reconnectIntervalField);
+            addDrawableChild(ButtonWidget.builder(Text.literal(reconnectIntervalUnit), button -> {
+                int current = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
+                reconnectIntervalUnit = unitNames[(current + 1) % unitNames.length];
+                button.setMessage(Text.literal(reconnectIntervalUnit));
+            }).dimensions(center - 20, 230, 55, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить повторы"), button -> {
+                try {
+                    int attempts = Integer.parseInt(reconnectAttemptsField.getText());
+                    long amount = Long.parseLong(reconnectIntervalField.getText());
+                    int selected = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
+                    long millis = Math.multiplyExact(amount, units[selected]);
+                    if (attempts < 1 || attempts > 100 || millis < 1000L || millis > 315576000000L) throw new IllegalArgumentException();
+                    reconnectAttempts = attempts;
+                    reconnectIntervalMillis = millis;
+                    savePersistentSettings();
+                    feedback("Параметры переподключения сохранены.", "green");
+                } catch (Exception e) { feedback("Проверь число попыток (1–100) и интервал (от 1 секунды до 10 лет).", "red"); }
+            }).dimensions(center + 45, 230, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
+                reconnectAttempts = 3; reconnectIntervalMillis = 3600000L;
+                reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
+                reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("1");
+                savePersistentSettings();
+            }).dimensions(center + 45, 256, 100, 20).build());
         }
 
         private void initClient(int center) {
@@ -1280,6 +1343,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             protected void applyValue() { consumer.accept(getHp()); }
             private int getHp() { return clampHp(1 + (int)Math.round(value * 19.0)); }
             void setHp(int hp) { setValue((clampHp(hp) - 1) / 19.0); updateMessage(); }
+        }
+        private static final class AttemptsSlider extends SliderWidget {
+            private final java.util.function.IntConsumer consumer;
+            AttemptsSlider(int x, int y, int width, int height, int attempts, java.util.function.IntConsumer consumer) {
+                super(x, y, width, height, Text.literal(attempts + " попыток"), (Math.max(1, Math.min(100, attempts)) - 1) / 99.0);
+                this.consumer = consumer; updateMessage();
+            }
+            private int getAttempts() { return Math.max(1, Math.min(100, 1 + (int)Math.round(value * 99.0))); }
+            protected void updateMessage() { setMessage(Text.literal("Попытки: " + getAttempts())); }
+            protected void applyValue() { consumer.accept(getAttempts()); }
+            void setAttempts(int attempts) { setValue((Math.max(1, Math.min(100, attempts)) - 1) / 99.0); updateMessage(); }
         }
     }
 
