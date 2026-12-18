@@ -817,6 +817,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
         }
+        // When every slot is occupied, discard only explicitly recognized low-value junk.
+        // Named, enchanted, durable, and unknown items are never auto-dropped.
+        boolean inventoryFull = true;
+        for (int slot = 0; slot < 36; slot++) {
+            if (player.getInventory().getStack(slot).isEmpty()) { inventoryFull = false; break; }
+        }
+        if (inventoryFull) {
+            int discardSlot = findSafeDiscardSlot(player);
+            if (discardSlot >= 0) {
+                mc.interactionManager.clickSlot(syncId, discardSlot, 1, SlotActionType.THROW, player);
+                lastSmartInventoryAction = now;
+                feedback("Инвентарь заполнен: освобождаю слот от низкоценного мусора.", "yellow");
+                return;
+            }
+        }
+
         // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
         // apples and premium foods are deliberately conserved for emergencies.
         int hunger = player.getHungerManager().getFoodLevel();
@@ -872,6 +888,34 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             }
         }
+    }
+
+    private static int findSafeDiscardSlot(ClientPlayerEntity player) {
+        int selected = -1;
+        double lowestScore = Double.POSITIVE_INFINITY;
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (stack.isEmpty() || stack.hasCustomName() || stack.hasEnchantments() || stack.getMaxDamage() > 0) continue;
+            if (!stack.isOf(Items.ROTTEN_FLESH) && !stack.isOf(Items.POISONOUS_POTATO)) continue;
+            double score = inventoryItemScore(stack);
+            if (score < lowestScore) { lowestScore = score; selected = slot; }
+        }
+        return selected;
+    }
+
+    /** Conservative relative value score used by the full-inventory cleanup policy. */
+    private static double inventoryItemScore(ItemStack stack) {
+        if (stack.isEmpty()) return Double.POSITIVE_INFINITY;
+        if (stack.hasCustomName() || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
+        if (stack.isOf(Items.TOTEM_OF_UNDYING)) return 20000.0;
+        if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) return 19000.0;
+        if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)) return 15000.0;
+        if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) return 12000.0;
+        if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) return 8000.0;
+        var food = stack.get(DataComponentTypes.FOOD);
+        if (food != null) return 1000.0 + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
+        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) return 1.0;
+        return 100.0 + Math.min(64, stack.getCount());
     }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
