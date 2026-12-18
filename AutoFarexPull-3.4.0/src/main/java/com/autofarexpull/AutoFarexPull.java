@@ -151,6 +151,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int discardRetreatTicks;
     private static float discardRetreatYaw;
     private static float discardOriginalYaw;
+    private static int pendingHandTransferSlot = -1;
+    private static long pendingHandTransferDeadline;
     private static Vec3d lastObservedPosition;
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
@@ -856,12 +858,46 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc.currentScreen != null || mc.interactionManager == null
-                || player.currentScreenHandler != player.playerScreenHandler
-                || rescueNavigation != null || returningToAnchor) return;
+                || player.currentScreenHandler != player.playerScreenHandler) return;
         long now = System.currentTimeMillis();
 
-        // Move away from the drop point for a short moment so the thrown junk cannot be
-        // immediately collected again. The original view is restored afterwards.
+        // Preserve the main-hand stack first; the main hand must be empty during normal operation.
+        if (!player.isUsingItem() && !autoFoodActive && !player.getMainHandStack().isEmpty()) {
+            int selected = player.getInventory().getSelectedSlot();
+            int destination = pendingHandTransferSlot;
+            if (destination < 0 || !player.getInventory().getStack(destination).isEmpty()) {
+                destination = -1;
+                for (int slot = 0; slot < 36; slot++) {
+                    if (slot != selected && player.getInventory().getStack(slot).isEmpty()) { destination = slot; break; }
+                }
+            }
+            if (destination < 0) {
+                if (pendingHandTransferSlot >= 0 && now < pendingHandTransferDeadline) return;
+                pendingHandTransferSlot = -1;
+                int discardSlot = findLowestValueDiscardSlot(player, selected);
+                if (discardSlot < 0) return;
+                float yaw = player.getYaw();
+                player.setYaw(yaw + 90.0f);
+                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
+                        inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                player.setYaw(yaw);
+                pendingHandTransferSlot = discardSlot;
+                pendingHandTransferDeadline = now + 2500L;
+                lastSmartInventoryAction = now;
+                feedback("Ведущая рука: выброшен целый стак с минимальным баллом ценности.", "yellow");
+                return;
+            }
+            int syncId = player.playerScreenHandler.syncId;
+            mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
+            mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(destination), 0, SlotActionType.PICKUP, player);
+            pendingHandTransferSlot = -1;
+            lastSmartInventoryAction = now;
+            feedback("Ведущая рука освобождена: предмет сохранён в инвентаре.", "green");
+            return;
+        }
+        if (pendingHandTransferSlot >= 0 && now >= pendingHandTransferDeadline) pendingHandTransferSlot = -1;
+        if (rescueNavigation != null || returningToAnchor) return;
+
         if (discardRetreatTicks > 0) {
             player.setYaw(discardRetreatYaw);
             mc.options.forwardKey.setPressed(true);
@@ -900,7 +936,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         if (player.getInventory().getStack(h).isEmpty()) { hotbarSlot = h; break; }
                     }
                     if (hotbarSlot < 0) hotbarSlot = player.getInventory().getSelectedSlot();
-                    mc.interactionManager.clickSlot(syncId, inventorySlot, hotbarSlot, SlotActionType.SWAP, player);
+                    mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(inventorySlot), hotbarSlot, SlotActionType.SWAP, player);
                 }
                 mc.interactionManager.clickSlot(syncId, 45, hotbarSlot, SlotActionType.SWAP, player);
                 lastSmartInventoryAction = now;
@@ -1018,40 +1054,45 @@ public final class AutoFarexPull implements ClientModInitializer {
         return 12.0 + stack.getRarity().ordinal() * 8.0;
     }
 
-    private static int findSafeDiscardSlot(ClientPlayerEntity player) {
+    private static int inventoryIndexToHandlerSlot(int index) { return index < 9 ? 36 + index : index; }
+
+    /** Every stack can be sacrificed; custom data, rarity and durability raise its score but do not protect it absolutely. */
+    private static int findLowestValueDiscardSlot(ClientPlayerEntity player, int excludedSlot) {
         int selected = -1;
-        double lowestScore = Double.POSITIVE_INFINITY;
+        double lowest = Double.POSITIVE_INFINITY;
         for (int slot = 0; slot < 36; slot++) {
+            if (slot == excludedSlot) continue;
             ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isEmpty() || stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0
-                    || stack.get(DataComponentTypes.LORE) != null || stack.get(DataComponentTypes.CUSTOM_DATA) != null
-                    || stack.getRarity().ordinal() >= 2) continue;
-            if (!stack.isOf(Items.ROTTEN_FLESH) && !stack.isOf(Items.POISONOUS_POTATO)) continue;
+            if (stack.isEmpty()) continue;
             double score = inventoryItemScore(stack);
-            if (score < lowestScore) { lowestScore = score; selected = slot; }
+            if (score < lowest) { lowest = score; selected = slot; }
         }
         return selected;
     }
 
-    /** Conservative relative value score used by the full-inventory cleanup policy. */
+    /** Weighted value for a full stack, combining usefulness, rarity, properties and count. */
     private static double inventoryItemScore(ItemStack stack) {
-        if (stack.isEmpty()) return -1000.0;
-        if (stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
-        if (stack.isOf(Items.TOTEM_OF_UNDYING)) return 20000.0;
-        if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) return 19000.0;
-        if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
-                || stack.isOf(Items.NETHERITE_BLOCK) || stack.isOf(Items.SHULKER_BOX)) return 18000.0;
-        if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)
-                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) return 15000.0;
-        if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) return 12000.0;
-        if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) return 8000.0;
-        double rarityBonus = stack.getRarity().ordinal() * 500.0;
-        double quantityBonus = Math.log1p(stack.getCount()) * 20.0;
+        if (stack.isEmpty()) return 0.0;
+        double unit = 100.0 + stack.getRarity().ordinal() * 350.0;
+        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) unit = 2.0;
+        else if (stack.isOf(Items.STICK) || stack.isOf(Items.DIRT) || stack.isOf(Items.COBBLESTONE)
+                || stack.isOf(Items.GRAVEL) || stack.isOf(Items.SAND) || stack.isOf(Items.NETHERRACK)) unit = 8.0;
+        else if (stack.isOf(Items.TOTEM_OF_UNDYING)) unit = 20000.0;
+        else if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) unit = 19000.0;
+        else if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
+                || stack.isOf(Items.NETHERITE_BLOCK) || stack.isOf(Items.SHULKER_BOX)) unit = 18000.0;
+        else if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)
+                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) unit = 15000.0;
+        else if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) unit = 12000.0;
+        else if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) unit = 8000.0;
         var food = stack.get(DataComponentTypes.FOOD);
-        if (food != null) return 1000.0 + rarityBonus + quantityBonus
-                + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
-        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) return 1.0 + quantityBonus;
-        return 100.0 + rarityBonus + quantityBonus;
+        if (food != null) unit += 150.0 + food.nutrition() * 18.0 + food.nutrition() * food.saturation() * 12.0;
+        if (stack.getMaxDamage() > 0) unit += 700.0 + (1.0 - (double) stack.getDamage() / stack.getMaxDamage()) * 900.0;
+        if (stack.hasEnchantments()) unit += 1200.0;
+        if (stack.getCustomName() != null) unit += 350.0;
+        if (stack.get(DataComponentTypes.LORE) != null) unit += 250.0;
+        if (stack.get(DataComponentTypes.CUSTOM_DATA) != null) unit += 250.0;
+        return unit * stack.getCount();
     }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
@@ -1298,7 +1339,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else {
                     DiscoverEntry e = row.entry;
                     String distance = e.relay ? distanceLabel(e.distance) : "";
-                    button.setMessage(Text.literal(e.name
+                    button.setMessage(Text.literal("[" + (e.relay ? "INT" : "LAN") + "] "
+                            + (e.online ? "[ONLINE] " : "[OFFLINE] ") + e.name
                             + (e.room == null ? "" : "  •  " + e.room)
                             + (distance.isEmpty() ? "" : "  •  " + distance)));
                     button.active = true;
@@ -1338,6 +1380,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            refreshRows();
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
@@ -1352,14 +1395,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             width / 2, 89 + i * 27, 0xFFCC66);
                     continue;
                 }
-                DiscoverEntry entry = row.entry;
-                String tag = entry.relay ? "INT" : "LAN";
-                int color = entry.relay ? 0x55CCFF : 0x55FF88;
-                context.drawTextWithShadow(textRenderer, Text.literal(tag),
-                        width / 2 + 158, 91 + i * 27, color);
-                context.drawTextWithShadow(textRenderer,
-                        Text.literal(entry.online ? "ОНЛАЙН" : "ОФФЛАЙН"),
-                        width / 2 - 182, 91 + i * 27, entry.online ? 0x55FF55 : 0xFF7777);
+                // Transport and online state are included in each clickable row label.
             }
         }
 
@@ -2109,7 +2145,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "/afp disconnect — отключить Client и забыть его сессию.",
                 "/afp stop — остановить Host.",
                 "Настройки клиента: автопереподключение, автоспасение, пороги HP и поломка брони.",
-                "Инвентарь: тотем автоматически переносится в offhand; ведущая рука освобождается, если есть свободный слот. При полном инвентаре AFP ничего не выбрасывает.",
+                "Инвентарь: ведущая рука всегда освобождается. Если места нет, AFP оценивает все стаки по полезности, редкости, свойствам и количеству, выбрасывает целый стак с минимальным баллом и сохраняет предмет из руки в освободившемся слоте.",
                 "Настройки повторов: число попыток 1–100, интервал от 1 секунды до 10 лет.",
                 "Общие настройки: адрес Relay. Значения сохраняются автоматически."
         );
@@ -2276,7 +2312,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        if (!HOST_RUNNING.get() || rescueNavigation != null || p == null || mc.world == null) {
+        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || p == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -2348,10 +2384,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimAt(player, stasisAimPoint(mc.world, target));
         HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
         if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
-            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
-            restoreView = new RestoreView(oldYaw, oldPitch);
-            feedback("Спасение: " + request.owner + " — взаимодействие с " + stasisType(state) + " " + target.toShortString(), "gold");
-            return;
+            var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            if (result.isAccepted()) {
+                restoreView = new RestoreView(oldYaw, oldPitch);
+                feedback("Спасение: " + request.owner + " — взаимодействие принято блоком " + target.toShortString(), "gold");
+                return;
+            }
+            feedback("Блок в досягаемости, но взаимодействие не принято. Пробую подойти с другой стороны.", "yellow");
         }
         startRescueNavigation(mc, request, oldYaw, oldPitch);
     }
@@ -2416,9 +2455,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (visibleAccessPoints == 1) nav.stayAtAccess = true;
             mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = null;
-            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
-            beginRescueReturn(mc, nav);
-            feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + ".", "gold");
+            var interaction = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            if (interaction.isAccepted()) {
+                beginRescueReturn(mc, nav);
+                feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + " принято.", "gold");
+                return;
+            }
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            if (nav.path.isEmpty()) {
+                abortRescueNavigation(mc, "До блока дошёл, но сервер отклонил взаимодействие. Повторить путь не удалось.");
+                return;
+            }
+            feedback("Сервер не принял взаимодействие. Перестраиваю подход, не возвращаясь к anchor.", "yellow");
             return;
         }
         if (nav.path.isEmpty()) {
