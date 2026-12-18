@@ -2933,6 +2933,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (BlockPos pos : candidates) {
             BlockState state = mc.world.getBlockState(pos);
             if (!isClosedOpenableDoor(state)) continue;
+            if (nav.lastDoorAttempt != null && !nav.lastDoorAttempt.equals(pos)) nav.doorWaitTicks = 0;
             if (pos.equals(nav.lastDoorAttempt) && System.currentTimeMillis() - nav.lastDoorAttemptAt < 650L) {
                 releaseReturnKeys(mc);
                 return true;
@@ -2957,7 +2958,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (result.isAccepted()) {
                 nav.lastDoorAttempt = pos.toImmutable();
                 nav.lastDoorAttemptAt = System.currentTimeMillis();
-                nav.doorWaitTicks = 0;
+                // Wooden doors should open on the first accepted interaction. If the
+                // server repeatedly accepts without changing the state (e.g. iron door),
+                // stop treating it as a traversable door and route around it.
+                if (++nav.doorWaitTicks >= 3) {
+                    nav.blockedDoors.add(pos.toImmutable());
+                    nav.path = List.of();
+                    nav.pathIndex = 0;
+                    nav.doorWaitTicks = 0;
+                    nav.lastDoorAttempt = null;
+                }
                 return true;
             }
             if (++nav.doorWaitTicks > 8) {
