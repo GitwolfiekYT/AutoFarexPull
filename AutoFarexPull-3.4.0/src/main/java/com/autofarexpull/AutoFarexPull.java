@@ -2411,7 +2411,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockState floorState = world.getBlockState(feet.down());
         return feetState.getCollisionShape(world, feet).isEmpty()
                 && headState.getCollisionShape(world, feet.up()).isEmpty()
-                && floorState.isSolidBlock(world, feet.down());
+                && !floorState.getCollisionShape(world, feet.down()).isEmpty();
     }
 
     private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
