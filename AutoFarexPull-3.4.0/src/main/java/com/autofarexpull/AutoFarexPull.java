@@ -2287,6 +2287,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = null;
             mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            int visibleAccessPoints = 0;
+            for (BlockPos candidate : nav.goals) if (canSeeTargetFrom(mc.world, player, candidate, nav.request.pos)) visibleAccessPoints++;
+            if (visibleAccessPoints == 1) nav.stayAtAccess = true;
             beginRescueReturn(mc, nav);
             feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + ".", "gold");
             return;
@@ -2508,7 +2511,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final RegistryKey<World> dimension;
         final float savedYaw, savedPitch;
         final List<BlockPos> goals;
-        final boolean stayAtAccess;
+        boolean stayAtAccess;
         final long startedAt = System.currentTimeMillis();
         List<BlockPos> path;
         int pathIndex;
