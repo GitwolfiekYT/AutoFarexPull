@@ -1387,6 +1387,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override protected void init() {
+            activeDiscoverScreen = this;
+            // init() recreates every row button when returning from the password prompt.
+            // Invalidate the row cache so refreshRows writes labels into the new widgets.
+            rows = new ArrayList<>();
             int center = width / 2;
             searchField = new TextFieldWidget(textRenderer, center - 190, 48, 380, 20, Text.literal("Поиск"));
             searchField.setMaxLength(64);
@@ -2928,56 +2932,83 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || (state.getBlock() instanceof DoorBlock && state.contains(DoorBlock.OPEN));
     }
 
+    private static boolean isDoorOpenAt(World world, BlockPos pos) {
+        for (BlockPos check : new BlockPos[]{pos, pos.up(), pos.down()}) {
+            BlockState state = world.getBlockState(check);
+            if (state.getBlock() instanceof DoorBlock && state.contains(DoorBlock.OPEN)
+                    && state.get(DoorBlock.OPEN)) return true;
+        }
+        return false;
+    }
+
+    private static void abandonBlockedDoor(RescueNavigation nav, BlockPos pos) {
+        nav.blockedDoors.add(pos.toImmutable());
+        nav.path = List.of();
+        nav.pathIndex = 0;
+        nav.doorWaitTicks = 0;
+        nav.doorAttempts = 0;
+        nav.waitingDoor = null;
+    }
+
     private static boolean openDoorOnPath(MinecraftClient mc, RescueNavigation nav, BlockPos waypoint) {
         ClientPlayerEntity player = mc.player;
         if (player == null || mc.world == null || mc.interactionManager == null) return false;
+
+        // Once interacted with, do not move or jump until the client receives the
+        // authoritative block update confirming that this exact door is open.
+        if (nav.waitingDoor != null) {
+            BlockPos pending = nav.waitingDoor;
+            if (isDoorOpenAt(mc.world, pending)) {
+                nav.waitingDoor = null;
+                nav.doorWaitTicks = 0;
+                nav.doorAttempts = 0;
+                nav.lastDoorAttempt = null;
+                releaseReturnKeys(mc);
+                return true; // one settling tick; resume pathing on the next tick
+            }
+            releaseReturnKeys(mc);
+            nav.doorWaitTicks++;
+            if (nav.doorWaitTicks < 10) return true;
+            if (nav.doorAttempts >= 3) {
+                abandonBlockedDoor(nav, pending);
+                return true;
+            }
+            nav.waitingDoor = null; // retry interaction below
+        }
+
         BlockPos[] candidates = {waypoint, waypoint.up(), player.getBlockPos(), player.getBlockPos().up()};
         for (BlockPos pos : candidates) {
             BlockState state = mc.world.getBlockState(pos);
             if (!isClosedOpenableDoor(state)) continue;
-            if (nav.lastDoorAttempt != null && !nav.lastDoorAttempt.equals(pos)) nav.doorWaitTicks = 0;
-            if (pos.equals(nav.lastDoorAttempt) && System.currentTimeMillis() - nav.lastDoorAttemptAt < 650L) {
-                releaseReturnKeys(mc);
-                return true;
-            }
+            if (nav.blockedDoors.contains(pos)) continue;
+
             aimAt(player, Vec3d.ofCenter(pos));
             HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
-            if (!(hit instanceof BlockHitResult blockHit) || !blockHit.getBlockPos().equals(pos)) {
-                // Stop at the door instead of pushing into its collision box. If the
-                // door remains un-targetable, discard this route and let A* re-plan.
+            if (!(hit instanceof BlockHitResult blockHit)) {
                 releaseReturnKeys(mc);
-                if (++nav.doorWaitTicks >= 12) {
-                    nav.blockedDoors.add(pos.toImmutable());
-                    nav.path = List.of();
-                    nav.pathIndex = 0;
-                    nav.doorWaitTicks = 0;
-                    nav.lastDoorAttempt = null;
-                }
+                if (++nav.doorWaitTicks >= 12) abandonBlockedDoor(nav, pos);
                 return true;
             }
+            BlockState hitState = mc.world.getBlockState(blockHit.getBlockPos());
+            // A door has two block halves; accept a ray hit on either half of the same door.
+            if (!(hitState.getBlock() instanceof DoorBlock) || hitState.getBlock() != state.getBlock()
+                    || !isClosedOpenableDoor(hitState)) {
+                releaseReturnKeys(mc);
+                if (++nav.doorWaitTicks >= 12) abandonBlockedDoor(nav, pos);
+                return true;
+            }
+
             var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             releaseReturnKeys(mc);
             if (result.isAccepted()) {
+                nav.waitingDoor = pos.toImmutable();
                 nav.lastDoorAttempt = pos.toImmutable();
                 nav.lastDoorAttemptAt = System.currentTimeMillis();
-                // Wooden doors should open on the first accepted interaction. If the
-                // server repeatedly accepts without changing the state (e.g. iron door),
-                // stop treating it as a traversable door and route around it.
-                if (++nav.doorWaitTicks >= 3) {
-                    nav.blockedDoors.add(pos.toImmutable());
-                    nav.path = List.of();
-                    nav.pathIndex = 0;
-                    nav.doorWaitTicks = 0;
-                    nav.lastDoorAttempt = null;
-                }
+                nav.doorAttempts++;
+                nav.doorWaitTicks = 0;
                 return true;
             }
-            if (++nav.doorWaitTicks > 8) {
-                nav.blockedDoors.add(pos.toImmutable());
-                nav.path = List.of();
-                nav.pathIndex = 0;
-                nav.doorWaitTicks = 0;
-            }
+            if (++nav.doorWaitTicks >= 8) abandonBlockedDoor(nav, pos);
             return true;
         }
         nav.doorWaitTicks = 0;
@@ -3107,6 +3138,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean returning;
         int accessWaitTicks;
         int doorWaitTicks;
+        int doorAttempts;
+        BlockPos waitingDoor;
         final Set<BlockPos> blockedDoors = new HashSet<>();
         BlockPos lastDoorAttempt;
         long lastDoorAttemptAt;
