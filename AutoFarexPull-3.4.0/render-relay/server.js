@@ -60,9 +60,10 @@ function publishProximity() {
       const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
       nearby.push({ id: otherKey, bucket, distance });
     }
-    nearby.sort((a, b) => (a.distance - b.distance) || a.id.localeCompare(b.id));
-    // Send the measured distance in blocks, not merely the peer's sort index.
-    nearby.forEach(item => send(ws, `PROX|${item.id}|${item.bucket}|${item.distance.toFixed(2)}`));
+    // Never disclose coordinates or exact distances to clients. Only coarse buckets leave the Relay.
+    // Stable ordering by opaque peer id avoids leaking relative distance through list ordering.
+    nearby.sort((a, b) => a.id.localeCompare(b.id));
+    nearby.forEach(item => send(ws, `PROX|${item.id}|${item.bucket}`));
     send(ws, 'PROX_DONE');
   }
 }
