@@ -895,7 +895,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         double lowestScore = Double.POSITIVE_INFINITY;
         for (int slot = 0; slot < 36; slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isEmpty() || stack.hasCustomName() || stack.hasEnchantments() || stack.getMaxDamage() > 0) continue;
+            if (stack.isEmpty() || stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) continue;
             if (!stack.isOf(Items.ROTTEN_FLESH) && !stack.isOf(Items.POISONOUS_POTATO)) continue;
             double score = inventoryItemScore(stack);
             if (score < lowestScore) { lowestScore = score; selected = slot; }
@@ -906,7 +906,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Conservative relative value score used by the full-inventory cleanup policy. */
     private static double inventoryItemScore(ItemStack stack) {
         if (stack.isEmpty()) return Double.POSITIVE_INFINITY;
-        if (stack.hasCustomName() || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
+        if (stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
         if (stack.isOf(Items.TOTEM_OF_UNDYING)) return 20000.0;
         if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) return 19000.0;
         if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)) return 15000.0;
