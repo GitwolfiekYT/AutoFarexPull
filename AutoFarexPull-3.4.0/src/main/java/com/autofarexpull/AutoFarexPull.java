@@ -2663,7 +2663,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
-        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), routeGoals);
         if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
         rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
                 mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
@@ -2719,7 +2719,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             List<BlockPos> alternateGoals = nav.goals.stream()
                     .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             nav.stayAtAccess = false;
             if (nav.path.isEmpty()) {
@@ -2732,7 +2732,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (nav.path.isEmpty()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             List<BlockPos> routeGoals = nav.goals;
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), routeGoals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             if (nav.path.isEmpty()) {
                 abortRescueNavigation(mc, "Не найден безопасный путь, а препятствие нельзя безопасно сломать.");
@@ -2743,7 +2743,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             List<BlockPos> alternateGoals = nav.goals.stream()
                     .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
             if (nav.path.isEmpty()) {
                 // A route may end at a valid access point while the player's actual
@@ -2771,11 +2771,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.stuckTicks = 0;
             nav.lastProgressPosition = currentPosition;
             nav.stuckReplans++;
-            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            List<BlockPos> replanned = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), nav.goals);
             if (replanned.isEmpty() && nav.stuckReplans <= 2) {
                 List<BlockPos> alternateGoals = nav.goals.stream()
                         .filter(goal -> !goal.equals(player.getBlockPos())).toList();
-                replanned = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
+                replanned = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), alternateGoals);
             }
             if (replanned.isEmpty()) {
                 abortRescueNavigation(mc, "Farex застрял: после повторного поиска безопасный маршрут не найден.");
@@ -2804,7 +2804,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 mc.options.forwardKey.setPressed(false);
                 mc.options.jumpKey.setPressed(false);
             } else {
-                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+                nav.path = findRescuePath(mc.world, player, player.getBlockPos(, nav.blockedDoors), nav.goals);
                 nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
                 if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
             }
@@ -2941,6 +2941,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 // door remains un-targetable, discard this route and let A* re-plan.
                 releaseReturnKeys(mc);
                 if (++nav.doorWaitTicks >= 12) {
+                    nav.blockedDoors.add(pos.toImmutable());
                     nav.path = List.of();
                     nav.pathIndex = 0;
                     nav.doorWaitTicks = 0;
@@ -2981,6 +2982,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static List<BlockPos> findRescuePath(World world, ClientPlayerEntity player, BlockPos start, List<BlockPos> goals) {
+        return findRescuePath(world, player, start, goals, Set.of());
+    }
+
+    private static List<BlockPos> findRescuePath(World world, ClientPlayerEntity player, BlockPos start,
+                                                  List<BlockPos> goals, Set<BlockPos> blockedDoors) {
         if (goals.isEmpty()) return List.of();
         Set<BlockPos> goalSet = new HashSet<>(goals);
         PriorityQueue<PathNode> open = new PriorityQueue<>(Comparator.comparingDouble((PathNode node) -> node.cost + pathHeuristic(node.pos, goals)));
@@ -2999,7 +3005,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 for (int dy : new int[]{0, 1, -1}) {
                     BlockPos next = base.add(0, dy, 0);
                     if (Math.abs(next.getX() - start.getX()) > 24 || Math.abs(next.getZ() - start.getZ()) > 24
-                            || Math.abs(next.getY() - start.getY()) > 6 || !canStandAt(world, next)) continue;
+                            || Math.abs(next.getY() - start.getY()) > 6
+                            || blockedDoors.contains(next) || blockedDoors.contains(next.up())
+                            || !canStandAt(world, next)) continue;
                     int nextCost = node.cost + (dy == 0 ? 10 : dy > 0 ? 18 : 12);
                     BlockState feet = world.getBlockState(next);
                     BlockState head = world.getBlockState(next.up());
@@ -3083,6 +3091,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean returning;
         int accessWaitTicks;
         int doorWaitTicks;
+        final Set<BlockPos> blockedDoors = new HashSet<>();
         BlockPos lastDoorAttempt;
         long lastDoorAttemptAt;
         Vec3d lastProgressPosition;
