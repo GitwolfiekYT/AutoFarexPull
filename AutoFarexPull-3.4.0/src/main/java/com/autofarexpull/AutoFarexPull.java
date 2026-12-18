@@ -591,6 +591,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void stopHost() {
         HOST_RUNNING.set(false);
+        homeRecoveryActive = false;
+        homeRecoveryCommandIssued = false;
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
         ServerSocket server = hostServer; if (server != null) try { server.close(); } catch (IOException ignored) { }
         DatagramSocket ds = discoverySocket; if (ds != null) ds.close();
@@ -756,6 +758,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
             feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
+            return;
+        }
+        if (!homeRecoveryCommandIssued && mc.world != null
+                && homeRecoveryDimension.equals(mc.world.getRegistryKey())
+                && Math.abs(mc.player.getX() - homeRecoveryTarget.x) <= 0.01
+                && Math.abs(mc.player.getY() - homeRecoveryTarget.y) <= 0.01
+                && Math.abs(mc.player.getZ() - homeRecoveryTarget.z) <= 0.01) {
+            homeRecoveryActive = false;
+            feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
         }
         if (!homeRecoveryCommandIssued) {
