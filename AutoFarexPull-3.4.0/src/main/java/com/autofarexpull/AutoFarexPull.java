@@ -2332,7 +2332,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.pathIndex++;
             return;
         }
-        aimAt(player, waypointCenter);
+        aimHorizontallyAt(player, waypointCenter);
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
         boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
@@ -2360,7 +2360,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 nav.pathIndex++;
                 return;
             }
-            aimAt(player, center);
+            aimHorizontallyAt(player, center);
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
             mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
@@ -2368,7 +2368,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         double distanceSquared = player.getPos().squaredDistanceTo(nav.origin);
         if (distanceSquared > 0.04) {
-            aimAt(player, nav.origin);
+            aimHorizontallyAt(player, nav.origin);
             mc.options.forwardKey.setPressed(true);
             mc.options.jumpKey.setPressed(player.horizontalCollision);
             return;
@@ -2416,6 +2416,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
         rescueNavigation = null;
         feedback(message, "red");
+    }
+
+    private static void aimHorizontallyAt(ClientPlayerEntity player, Vec3d target) {
+        double dx = target.x - player.getX();
+        double dz = target.z - player.getZ();
+        player.setYaw((float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+        player.setPitch(0.0f);
     }
 
     private static void aimAt(ClientPlayerEntity player, Vec3d target) {
