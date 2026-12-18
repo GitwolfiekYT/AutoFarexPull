@@ -47,7 +47,7 @@ gradle wrapper --gradle-version 9.2.1
 dir build\libs\*.jar
 ```
 
-Ожидаемый файл: `build\libs\AutoFarexPull-3.7.2.jar`.
+Ожидаемый файл: `build\libs\AutoFarexPull-3.8.5.jar`.
 
 ## Возможности 3.7.0
 
