@@ -870,6 +870,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || player.currentScreenHandler != player.playerScreenHandler) return;
         long now = System.currentTimeMillis();
 
+        // Main-hand use is disallowed too; AFP consumes food from the offhand.
+        if (player.isUsingItem() && player.getActiveHand() == Hand.MAIN_HAND) player.stopUsingItem();
+
         if (discardRetreatTicks > 0) {
             player.setYaw(discardRetreatYaw);
             mc.options.forwardKey.setPressed(true);
