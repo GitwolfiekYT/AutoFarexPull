@@ -2267,7 +2267,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
-        if (mc.currentScreen != null) {
+        if (mc.currentScreen != null || (player != null && player.isUsingItem())) {
             releaseReturnKeys(mc);
             if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = null;
