@@ -2460,8 +2460,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimHorizontallyAt(player, waypointCenter);
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
-        boolean needsJump = waypoint.getY() > player.getBlockPos().getY()
-                || player.horizontalCollision || player.isTouchingWater();
+        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
         mc.options.jumpKey.setPressed(needsJump);
         if (player.horizontalCollision) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
@@ -2489,8 +2488,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             aimHorizontallyAt(player, center);
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
-            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY()
-                    || player.horizontalCollision || player.isTouchingWater());
+            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
             return;
         }
         double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
