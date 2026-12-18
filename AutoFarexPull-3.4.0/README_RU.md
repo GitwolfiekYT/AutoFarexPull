@@ -73,6 +73,9 @@ AutoFarexPull (AFP) — клиентский Fabric-мод для Minecraft 1.21
 ```text
 /afp host <пароль>
 /afp settings
+/afp help
+/afp info
+/afp reconnect
 /afp spymode
 /afp discover
 /afp connect <ip> <пароль>
