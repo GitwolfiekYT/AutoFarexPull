@@ -165,6 +165,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static BlockPos rescueBreakingBlock;
     private static volatile Vec3d discoveryPosition;
     private static volatile String discoveryWorldFingerprint;
+    private static volatile String discoveryFingerprintSource;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -672,7 +673,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc.player;
         if (player != null && mc.world != null) {
             discoveryPosition = player.getPos();
-            discoveryWorldFingerprint = worldFingerprint(mc);
+            String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
+                    : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
+            String fingerprintSource = serverKey + "|" + mc.world.getRegistryKey().getValue();
+            if (!fingerprintSource.equals(discoveryFingerprintSource)) {
+                discoveryFingerprintSource = fingerprintSource;
+                discoveryWorldFingerprint = worldFingerprint(mc);
+            }
         }
         if (player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
