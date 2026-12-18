@@ -173,11 +173,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
                         .then(ClientCommandManager.literal("reconnect").executes(ctx -> {
                             if ("LAN_CLIENT".equals(savedRole) && savedClientAddress != null && savedClientPassword != null) {
-                                connect(savedClientAddress, PORT, savedClientPassword, false);
+                                connect(savedClientAddress, PORT, savedClientPassword, false, true);
                                 feedback("[AFP] Ручной цикл переподключения LAN запущен.", "aqua");
                             } else if ("CLIENT".equals(savedRole) && savedClientRoom != null && savedClientPassword != null) {
                                 relayBaseUrl = savedClientRelay == null ? relayBaseUrl : savedClientRelay;
-                                connectRelay(savedClientRoom, savedClientPassword, false);
+                                connectRelay(savedClientRoom, savedClientPassword, false, true);
                                 feedback("[AFP] Ручной цикл переподключения Relay запущен.", "aqua");
                             } else {
                                 feedback("Нет сохранённой клиентской сессии для переподключения.", "red");
@@ -420,6 +420,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void connect(String host, int port, String password, boolean remember) {
+        connect(host, port, password, remember, false);
+    }
+
+    private static void connect(String host, int port, String password, boolean remember, boolean manualCycle) {
         String playerName = currentPlayerName();
         if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         disconnect();
@@ -430,7 +434,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole) && (autoResumeClient || manualCycle)) {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     TcpLineConnection connection = null;
                     try {
@@ -444,12 +448,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } finally {
                         if (connection != null) connection.close();
                     }
-                    if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) return;
+                    if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
                         try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                     }
                 }
-                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) return;
+                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
                 feedback("[LAN] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
                 try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
@@ -461,6 +465,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void connectRelay(String room, String password, boolean remember) {
+        connectRelay(room, password, remember, false);
+    }
+
+    private static void connectRelay(String room, String password, boolean remember, boolean manualCycle) {
         String playerName = currentPlayerName();
         if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
@@ -474,7 +482,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String relay = relayBaseUrl;
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole) && (autoResumeClient || manualCycle)) {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     RelayClientTransport transport = null;
                     try {
@@ -488,12 +496,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } finally {
                         if (transport != null) transport.close();
                     }
-                    if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) return;
+                    if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
                         try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                     }
                 }
-                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) return;
+                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
                 feedback("[Relay] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
                 try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
