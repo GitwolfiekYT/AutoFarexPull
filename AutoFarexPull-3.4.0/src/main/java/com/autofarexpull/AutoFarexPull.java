@@ -863,10 +863,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (stack.isEmpty() || food == null) continue;
                 double effectiveSaturation = food.nutrition() * food.saturation() * 2.0;
                 double score = food.nutrition() * 2.0 + effectiveSaturation;
-                if (stack.isOf(Items.APPLE)) score -= 8.0;
-                if (stack.isOf(Items.GOLDEN_APPLE)) score -= 30.0;
-                if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) score -= 100.0;
-                if (stack.isOf(Items.GOLDEN_CARROT)) score -= 12.0;
+                if (stack.isOf(Items.APPLE)) continue; // Never spend ordinary apples just to refill hunger.
+                if (stack.isOf(Items.GOLDEN_APPLE) && player.getHealth() > 6.0f) continue;
+                if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE) && player.getHealth() > 2.0f) continue;
+                if (stack.isOf(Items.GOLDEN_CARROT)) score -= 100.0;
                 if (hunger >= 18 && food.nutrition() <= 2) score -= 5.0;
                 if (score > bestScore) { bestScore = score; bestSlot = slot; }
             }
