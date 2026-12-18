@@ -686,7 +686,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 discoveryWorldFingerprint = worldFingerprint(mc);
             }
         }
-        if (player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
+        if (HOST_RUNNING.get() && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
         else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
@@ -1184,6 +1184,9 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void discoverHosts() {
         DISCOVER_ENTRIES.clear();
+        relayProximity.clear();
+        // Force an immediate POS publish so the Relay recalculates proximity for every /afp discover.
+        lastRelayPositionPublish = 0L;
         MinecraftClient mc = MinecraftClient.getInstance();
         mc.execute(() -> {
             DiscoverScreen screen = new DiscoverScreen(mc.currentScreen);
@@ -1430,7 +1433,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-            refreshRows();
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
@@ -2246,13 +2248,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                     width / 2, 66, 0x55FFFF);
             context.fill(24, 82, width - 24, height - 58, 0xAA101820);
             List<String> lines = wrappedLines();
-            int y = 88;
             int maxLines = Math.max(1, (height - 142) / 12);
+            scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.size() - maxLines)));
+            int y = 88;
             int end = Math.min(lines.size(), scroll + maxLines);
-            for (int i = scroll; i < end; i++) {
-                context.drawTextWithShadow(textRenderer, lines.get(i), 36, y, 0xFFFFFF);
-                y += 12;
+            context.enableScissor(24, 82, width - 24, height - 58);
+            if (lines.isEmpty()) {
+                context.drawTextWithShadow(textRenderer, Text.literal("Нет текста для отображения."), 36, y, 0xFFFFFF);
+            } else {
+                for (int i = scroll; i < end; i++) {
+                    context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), 36, y, 0xFFFFFF);
+                    y += 12;
+                }
             }
+            context.disableScissor();
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal((infoSection ? "INFO" : "HELP") + " • " + (lines.isEmpty() ? 0 : scroll + 1)
                             + "/" + lines.size() + " • Колесо мыши — прокрутка"),
@@ -2520,9 +2529,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
         HitResult targetHit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
         if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
-            int visibleAccessPoints = 0;
-            for (BlockPos candidate : nav.goals) if (canSeeTargetFrom(mc.world, player, candidate, nav.request.pos)) visibleAccessPoints++;
-            if (visibleAccessPoints == 1) nav.stayAtAccess = true;
             mc.interactionManager.cancelBlockBreaking();
             rescueBreakingBlock = null;
             var interaction = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
@@ -2628,14 +2634,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void beginRescueReturn(MinecraftClient mc, RescueNavigation nav) {
         ClientPlayerEntity player = mc.player;
         if (player == null) { rescueNavigation = null; return; }
-        if (nav.stayAtAccess) {
-            hostAnchor = player.getEntityPos();
-            hostAnchorDimension = mc.world.getRegistryKey();
-            savedHostX = hostAnchor.x; savedHostY = hostAnchor.y; savedHostZ = hostAnchor.z;
-            savePersistentSettings();
-            finishRescueNavigation(mc, nav, "До люка удалось добраться только с одной стороны. Остаюсь на этой позиции и обновляю точку возврата.");
-            return;
-        }
         mc.options.forwardKey.setPressed(false);
         mc.options.jumpKey.setPressed(false);
         mc.interactionManager.cancelBlockBreaking();
