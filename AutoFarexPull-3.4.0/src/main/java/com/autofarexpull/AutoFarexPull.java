@@ -829,7 +829,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String home = homeRecoveryNames.get(homeRecoveryIndex);
             mc.getNetworkHandler().sendChatCommand("home " + home);
             homeRecoveryCommandIssued = true;
-            homeRecoveryNextActionAt = now + 3000L;
+            homeRecoveryNextActionAt = now + 7000L;
             return;
         }
         Vec3d actual = mc.player.getEntityPos();
@@ -861,6 +861,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || player.currentScreenHandler != player.playerScreenHandler) return;
         long now = System.currentTimeMillis();
 
+        if (discardRetreatTicks > 0) {
+            player.setYaw(discardRetreatYaw);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+            if (--discardRetreatTicks == 0) {
+                mc.options.forwardKey.setPressed(false);
+                player.setYaw(discardOriginalYaw);
+            }
+            return;
+        }
+
         // Preserve the main-hand stack first; the main hand must be empty during normal operation.
         if (!player.isUsingItem() && !autoFoodActive && !player.getMainHandStack().isEmpty()) {
             int selected = player.getInventory().getSelectedSlot();
@@ -881,8 +893,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
                         inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
                 player.setYaw(yaw);
+                discardOriginalYaw = yaw;
+                discardRetreatYaw = yaw + 90.0f;
+                discardRetreatTicks = 12;
+                if (rescueNavigation != null) rescueNavigation.path = List.of();
                 pendingHandTransferSlot = discardSlot;
-                pendingHandTransferDeadline = now + 2500L;
+                pendingHandTransferDeadline = now + 4000L;
                 lastSmartInventoryAction = now;
                 feedback("Ведущая рука: выброшен целый стак с минимальным баллом ценности.", "yellow");
                 return;
@@ -2426,6 +2442,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
+        if (discardRetreatTicks > 0) {
+            releaseReturnKeys(mc);
+            if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return;
+        }
         if (mc.currentScreen != null || (player != null && player.isUsingItem())) {
             releaseReturnKeys(mc);
             if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
