@@ -259,7 +259,6 @@ wss.on('connection', async (ws, req, url) => {
         ownerHash: ownerHash(token),
         host: null,
         clients: new Map(),
-        positions: new Map()
       };
       try {
         await persistRoom(roomCode, room);
