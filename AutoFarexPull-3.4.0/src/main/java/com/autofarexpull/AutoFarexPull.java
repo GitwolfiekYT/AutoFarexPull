@@ -2182,12 +2182,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .dimensions(center - 70, height - 28, 140, 20).build());
         }
 
-        private List<OrderedText> wrappedLines() {
-            List<OrderedText> wrapped = new ArrayList<>();
-            for (String line : (infoSection ? INFO : HELP)) {
-                List<OrderedText> parts = textRenderer.wrapLines(Text.literal(line), Math.max(120, width - 72));
-                if (parts.isEmpty()) wrapped.add(Text.literal("").asOrderedText());
-                else wrapped.addAll(parts);
+        private List<String> wrappedLines() {
+            List<String> wrapped = new ArrayList<>();
+            int maxWidth = Math.max(120, width - 72);
+            for (String paragraph : (infoSection ? INFO : HELP)) {
+                StringBuilder line = new StringBuilder();
+                for (String word : paragraph.split("\\s+")) {
+                    String candidate = line.isEmpty() ? word : line + " " + word;
+                    if (!line.isEmpty() && textRenderer.getWidth(candidate) > maxWidth) {
+                        wrapped.add(line.toString());
+                        line.setLength(0);
+                        line.append(word);
+                    } else {
+                        if (!line.isEmpty()) line.append(' ');
+                        line.append(word);
+                    }
+                }
+                if (!line.isEmpty()) wrapped.add(line.toString());
+                wrapped.add("");
             }
             return wrapped;
         }
@@ -2198,12 +2210,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
                     width / 2, 66, 0x55FFFF);
-            List<OrderedText> lines = wrappedLines();
+            context.fill(24, 82, width - 24, height - 58, 0xAA101820);
+            List<String> lines = wrappedLines();
             int y = 88;
             int maxLines = Math.max(1, (height - 142) / 12);
             int end = Math.min(lines.size(), scroll + maxLines);
             for (int i = scroll; i < end; i++) {
-                context.drawTextWithShadow(textRenderer, lines.get(i), 36, y, 0xDDDDDD);
+                context.drawTextWithShadow(textRenderer, lines.get(i), 36, y, 0xFFFFFF);
                 y += 12;
             }
             context.drawCenteredTextWithShadow(textRenderer,
@@ -2213,7 +2226,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            List<OrderedText> lines = wrappedLines();
+            List<String> lines = wrappedLines();
             int maxLines = Math.max(1, (height - 142) / 12);
             scroll = Math.max(0, Math.min(Math.max(0, lines.size() - maxLines), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
@@ -2337,7 +2350,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostAnchorDimension = mc.world.getRegistryKey();
             feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
         }
-        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle() || p.isTouchingWater() || !p.isOnGround() || mc.currentScreen != null) {
+        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle()
+                || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -2362,8 +2376,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
         // Jump only when an obstacle is directly ahead and the player is grounded.
-        if (p.horizontalCollision) mc.options.jumpKey.setPressed(true);
-        else mc.options.jumpKey.setPressed(false);
+        if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2);
+        else mc.options.jumpKey.setPressed(p.horizontalCollision);
     }
 
     private static void releaseReturnKeys(MinecraftClient mc) {
@@ -2531,7 +2545,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimHorizontallyAt(player, waypointCenter);
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
-        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
+        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
+                || (player.isTouchingWater() && waypoint.getY() >= player.getBlockPos().getY());
         mc.options.jumpKey.setPressed(needsJump);
         if (player.horizontalCollision) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
@@ -2559,7 +2574,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             aimHorizontallyAt(player, center);
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
-            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
+            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision
+                    || (player.isTouchingWater() && waypoint.getY() >= player.getBlockPos().getY()));
             return;
         }
         double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
