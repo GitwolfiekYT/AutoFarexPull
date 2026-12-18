@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.DoorBlock;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
@@ -985,9 +986,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc.currentScreen != null || mc.interactionManager == null
                 || player.currentScreenHandler != player.playerScreenHandler) return;
+        // Inventory clicks can desynchronise movement/interactions with Anchor and Stasis.
+        // Never mutate slots while either navigation controller owns the player.
+        if (rescueNavigation != null || returningToAnchor) return;
         long now = System.currentTimeMillis();
 
-        // Main-hand use is disallowed too; AFP consumes food from the offhand.
+        // Farex's main hand is reserved as an empty interaction hand.
         if (player.isUsingItem() && (!player.getMainHandStack().isEmpty()
                 || player.getActiveHand() == Hand.MAIN_HAND)) player.stopUsingItem();
 
@@ -1004,7 +1008,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         // Preserve the main-hand stack first; the main hand must be empty during normal operation.
-        if (!player.isUsingItem() && !autoFoodActive && !player.getMainHandStack().isEmpty()) {
+        if (!player.isUsingItem() && !player.getMainHandStack().isEmpty()) {
             int selected = player.getInventory().getSelectedSlot();
             int destination = -1;
             for (int slot = 0; slot < 36; slot++) {
@@ -1036,22 +1040,23 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Ведущая рука освобождена: предмет сохранён в инвентаре.", "green");
             return;
         }
-        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
-        if (autoFoodActive) {
-            if (player.isUsingItem()) return;
-            if (autoFoodReturnSlot >= 0) {
-                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
-                        inventoryIndexToHandlerSlot(autoFoodReturnSlot), 40, SlotActionType.SWAP, player);
-            }
-            autoFoodActive = false;
-            autoFoodReturnSlot = -1;
-            lastSmartInventoryAction = now;
-            return;
-        }
-        if (rescueNavigation != null || returningToAnchor) return;
+        // AFP never places food or ordinary items in the offhand. Only a Totem may occupy it.
         if (player.isUsingItem()) return;
         if (now - lastSmartInventoryAction < 750L) return;
         int syncId = player.playerScreenHandler.syncId;
+        // Clear an accidental non-Totem offhand stack into an empty inventory slot first.
+        if (!player.getOffHandStack().isEmpty() && !player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
+            int emptySlot = -1;
+            for (int slot = 0; slot < 36; slot++) {
+                if (player.getInventory().getStack(slot).isEmpty()) { emptySlot = slot; break; }
+            }
+            if (emptySlot >= 0) {
+                mc.interactionManager.clickSlot(syncId, 45, 0, SlotActionType.PICKUP, player);
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(emptySlot), 0, SlotActionType.PICKUP, player);
+                lastSmartInventoryAction = now;
+            }
+            return;
+        }
         // Equip a Totem from inventory into the offhand without dropping or overwriting items.
         if (!player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
             for (int inventorySlot = 0; inventorySlot < 36; inventorySlot++) {
@@ -1072,41 +1077,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
         }
-        // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
-        // apples and premium foods are deliberately conserved for emergencies.
-        int hunger = player.getHungerManager().getFoodLevel();
-        boolean needsFood = hunger <= 17 || (player.getHealth() < player.getMaxHealth() - 1.0f && hunger > 6 && hunger < 20);
-        if (needsFood && now - lastFoodAction >= 1500L) {
-            int bestSlot = -1;
-            double bestScore = Double.NEGATIVE_INFINITY;
-            for (int slot = 0; slot < 36; slot++) {
-                ItemStack stack = player.getInventory().getStack(slot);
-                var food = stack.get(DataComponentTypes.FOOD);
-                if (stack.isEmpty() || food == null) continue;
-                double effectiveSaturation = food.nutrition() * food.saturation() * 2.0;
-                boolean injured = player.getHealth() < player.getMaxHealth() - 1.0f;
-                if (stack.isOf(Items.APPLE)) continue; // Never spend ordinary apples just to refill hunger.
-                if (stack.isOf(Items.GOLDEN_APPLE) && player.getHealth() > 6.0f) continue;
-                if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE) && player.getHealth() > 2.0f) continue;
-                double score = injured
-                        ? food.nutrition() * 2.0 + effectiveSaturation
-                        : 100.0 - foodValuePenalty(stack) + Math.min(8, food.nutrition()) * 2.0 + Math.log1p(stack.getCount()) * 4.0;
-                if (hunger >= 18 && food.nutrition() <= 2) score -= 5.0;
-                if (score > bestScore) { bestScore = score; bestSlot = slot; }
-            }
-            if (bestSlot >= 0 && bestScore > 0.0) {
-                // Swap food into offhand. Any existing offhand item (including a Totem)
-                // is preserved in the food's original inventory slot and restored afterwards.
-                autoFoodReturnSlot = bestSlot;
-                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(bestSlot),
-                        40, SlotActionType.SWAP, player);
-                autoFoodActive = true;
-                lastFoodAction = now;
-                mc.interactionManager.interactItem(player, Hand.OFF_HAND);
-                lastSmartInventoryAction = now;
-                return;
-            }
-        }
+        // Food automation is intentionally disabled: the offhand is reserved exclusively for Totems.
 
         // Keep the leading hand empty whenever there is a safe inventory slot available.
         if (!player.getMainHandStack().isEmpty()) {
@@ -1175,42 +1146,61 @@ public final class AutoFarexPull implements ClientModInitializer {
         return selected;
     }
 
-    /** Weighted value for a full stack, combining usefulness, rarity, properties and count. */
+    /**
+     * Relative stack value. Count contributes only a small logarithmic bonus:
+     * a large stack of disposable wool must never outrank a single diamond,
+     * and useful utility items (pearls, rockets, food) are protected.
+     */
     private static double inventoryItemScore(ItemStack stack) {
         if (stack.isEmpty()) return 0.0;
-        String itemId = Registries.ITEM.getId(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
-        double unit = 100.0 + stack.getRarity().ordinal() * 350.0;
-        if (itemId.contains("compass")) unit = 12000.0; // Server navigation/menu compasses are important utility items.
-        else if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
-                || itemId.contains("rotten_flesh") || itemId.contains("poisonous_potato")) unit = 2.0;
-        else if (itemId.contains("dirt") || itemId.contains("sand") || itemId.contains("gravel")
-                || itemId.contains("cobblestone") || itemId.contains("netherrack") || itemId.contains("tuff")
-                || itemId.contains("deepslate") || itemId.contains("stone") || itemId.contains("stick")) unit = 8.0;
-        else if (itemId.contains("coal") || itemId.contains("charcoal")) unit = 35.0;
-        else if (itemId.contains("copper")) unit = 90.0;
-        else if (itemId.contains("lapis") || itemId.contains("redstone") || itemId.contains("quartz")) unit = 160.0;
-        else if (itemId.contains("iron") || itemId.contains("amethyst")) unit = 260.0;
-        else if (itemId.contains("gold")) unit = 650.0;
-        else if (itemId.contains("emerald")) unit = 1200.0;
-        else if (itemId.contains("diamond")) unit = 1500.0;
-        else if (itemId.contains("netherite") || itemId.contains("ancient_debris")) unit = 2500.0;
-        else if (itemId.contains("totem")) unit = 20000.0;
-        else if (stack.isOf(Items.TOTEM_OF_UNDYING)) unit = 20000.0;
-        else if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) unit = 19000.0;
-        else if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
-                || stack.isOf(Items.NETHERITE_BLOCK) || stack.isOf(Items.SHULKER_BOX)) unit = 18000.0;
-        else if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)
-                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) unit = 15000.0;
-        else if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) unit = 12000.0;
-        else if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) unit = 8000.0;
-        var food = stack.get(DataComponentTypes.FOOD);
-        if (food != null) unit += 150.0 + food.nutrition() * 18.0 + food.nutrition() * food.saturation() * 12.0;
-        if (stack.getMaxDamage() > 0) unit += 700.0 + (1.0 - (double) stack.getDamage() / stack.getMaxDamage()) * 900.0;
-        if (stack.hasEnchantments()) unit += 1200.0;
-        if (stack.getCustomName() != null) unit += 350.0;
-        if (stack.get(DataComponentTypes.LORE) != null) unit += 250.0;
-        if (stack.get(DataComponentTypes.CUSTOM_DATA) != null) unit += 250.0;
-        return unit * stack.getCount();
+        String id = Registries.ITEM.getId(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
+        double value;
+        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
+                || id.contains("rotten_flesh") || id.contains("poisonous_potato")) value = 1.0;
+        else if (id.contains("wool") || id.contains("carpet") || id.contains("dye")
+                || id.contains("flower") || id.contains("sapling") || id.contains("leaves")
+                || id.contains("seeds") || id.contains("kelp") || id.contains("vine")
+                || id.contains("cobweb")) value = 8.0;
+        else if (id.contains("dirt") || id.contains("sand") || id.contains("gravel")
+                || id.contains("cobblestone") || id.contains("netherrack") || id.contains("tuff")
+                || id.contains("deepslate") || id.equals("stone") || id.equals("stick")) value = 12.0;
+        else if (id.contains("string") || id.contains("feather") || id.contains("leather")
+                || id.contains("bone") || id.contains("flint")) value = 35.0;
+        else if (id.contains("coal") || id.contains("charcoal")) value = 90.0;
+        else if (id.contains("copper")) value = 180.0;
+        else if (id.contains("lapis") || id.contains("redstone") || id.contains("quartz")) value = 350.0;
+        else if (id.contains("iron") || id.contains("amethyst")) value = 650.0;
+        else if (id.contains("gold")) value = 1100.0;
+        else if (id.contains("emerald")) value = 1800.0;
+        else if (id.contains("diamond")) value = 2600.0;
+        else if (id.contains("netherite") || id.contains("ancient_debris")) value = 4200.0;
+        else value = 220.0 + stack.getRarity().ordinal() * 180.0;
+
+        if (stack.isOf(Items.ENDER_PEARL)) value = 9000.0;
+        else if (stack.isOf(Items.ENDER_EYE) || stack.isOf(Items.BLAZE_ROD)
+                || stack.isOf(Items.FIREWORK_ROCKET)) value = 5000.0;
+        else if (stack.isOf(Items.COMPASS) || stack.isOf(Items.CLOCK)) value = 7000.0;
+        else if (stack.isOf(Items.TOTEM_OF_UNDYING)) value = 20000.0;
+        else if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) value = 19000.0;
+        else if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG)
+                || stack.isOf(Items.BEACON) || stack.isOf(Items.NETHERITE_BLOCK)
+                || stack.getItem() instanceof net.minecraft.item.BlockItem blockItem
+                    && blockItem.getBlock() instanceof net.minecraft.block.ShulkerBoxBlock) value = 18000.0;
+        else if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.NETHERITE_INGOT)
+                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) value = 15000.0;
+
+        if (stack.get(DataComponentTypes.FOOD) != null) {
+            var food = stack.get(DataComponentTypes.FOOD);
+            value += 180.0 + food.nutrition() * 25.0 + food.nutrition() * food.saturation() * 12.0;
+        }
+        if (stack.getMaxDamage() > 0) value += 500.0
+                + (1.0 - (double) stack.getDamage() / stack.getMaxDamage()) * 900.0;
+        if (stack.hasEnchantments()) value += 1800.0;
+        if (stack.getCustomName() != null) value += 1200.0;
+        if (stack.get(DataComponentTypes.LORE) != null) value += 900.0;
+        if (stack.get(DataComponentTypes.CUSTOM_DATA) != null) value += 900.0;
+        // Count is a tiebreaker, never a multiplier of item importance.
+        return value + Math.min(120.0, Math.log1p(stack.getCount()) * 18.0);
     }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
@@ -2449,6 +2439,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final String room;
         private final String address;
         private TextFieldWidget passwordField;
+        private ButtonWidget visibilityButton;
+        private boolean passwordVisible;
 
         ConnectPromptScreen(Screen parent, boolean relay, String room, String address) {
             super(Text.literal("Подключение AutoFarexPull"));
@@ -2460,30 +2452,53 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override protected void init() {
             int center = width / 2;
-            passwordField = new TextFieldWidget(textRenderer, center - 110, 100, 220, 20, Text.literal("Пароль комнаты"));
+            passwordField = new TextFieldWidget(textRenderer, center - 110, 100, 184, 20, Text.literal("Пароль комнаты"));
             passwordField.setMaxLength(128);
             passwordField.setPlaceholder(Text.literal("Пароль AFP"));
             passwordField.addFormatter((value, firstCharacterIndex) ->
-                    OrderedText.styledForwardsVisitedString("•".repeat(value.length()), Style.EMPTY));
+                    OrderedText.styledForwardsVisitedString(passwordVisible ? value : "•".repeat(value.length()), Style.EMPTY));
             addDrawableChild(passwordField);
+            visibilityButton = addDrawableChild(ButtonWidget.builder(Text.literal("◉"), button -> {
+                passwordVisible = !passwordVisible;
+                button.setMessage(Text.literal(passwordVisible ? "⊗" : "◉"));
+                passwordField.setText(passwordField.getText());
+                passwordField.setFocused(true);
+            }).dimensions(center + 78, 100, 32, 20).build());
 
-            addDrawableChild(ButtonWidget.builder(Text.literal("ПОДКЛЮЧИТЬСЯ"), button -> {
-                String password = passwordField.getText();
-                if (password.length() < 4 || password.length() > 128) {
-                    feedback("Укажи пароль комнаты (4–128 символов).", "red");
-                    return;
-                }
+            addDrawableChild(ButtonWidget.builder(Text.literal("ПОДКЛЮЧИТЬСЯ"), button -> submitPassword())
+                    .dimensions(center - 110, 140, 220, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Отмена"), button -> client.setScreen(parent))
+                    .dimensions(center - 110, 166, 220, 20).build());
+            setInitialFocus(passwordField);
+        }
+
+        private void submitPassword() {
+            String password = passwordField.getText();
+            if (password.length() < 4 || password.length() > 128) {
+                feedback("Укажи пароль комнаты (4–128 символов).", "red");
+                return;
+            }
+            try {
                 if (relay) {
                     relayBaseUrl = normalizeRelayBase(relayBaseUrl);
                     connectRelay(room, password);
                 } else {
                     connect(address, PORT, password);
                 }
-                client.setScreen(parent);
-            }).dimensions(center - 110, 140, 220, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Отмена"), button -> client.setScreen(parent))
-                     .dimensions(center - 110, 166, 220, 20).build());
-            setInitialFocus(passwordField);
+                // Do not return to the stale Discover list after starting a connection.
+                activeDiscoverScreen = null;
+                client.setScreen(null);
+            } catch (Exception e) {
+                feedback("Не удалось начать подключение: " + e.getMessage(), "red");
+            }
+        }
+
+        @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                submitPassword();
+                return true;
+            }
+            return super.keyPressed(keyCode, scanCode, modifiers);
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
@@ -2743,6 +2758,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.accessWaitTicks = 0;
         }
         BlockPos waypoint = nav.path.get(nav.pathIndex);
+        if (openDoorOnPath(mc, nav, waypoint)) return;
         Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
         double dx = waypointCenter.x - player.getX();
         double dz = waypointCenter.z - player.getZ();
@@ -2864,9 +2880,51 @@ public final class AutoFarexPull implements ClientModInitializer {
             return feetState.getCollisionShape(world, feet).isEmpty()
                     && headState.getCollisionShape(world, feet.up()).isEmpty();
         }
-        return feetState.getCollisionShape(world, feet).isEmpty()
-                && headState.getCollisionShape(world, feet.up()).isEmpty()
+        return isPathClearance(world, feet, feetState)
+                && isPathClearance(world, feet.up(), headState)
                 && !floorState.getCollisionShape(world, feet.down()).isEmpty();
+    }
+
+    private static boolean isClosedOpenableDoor(BlockState state) {
+        return state != null && state.isIn(BlockTags.DOORS)
+                && state.contains(DoorBlock.OPEN) && !state.get(DoorBlock.OPEN);
+    }
+
+    private static boolean isPathClearance(World world, BlockPos pos, BlockState state) {
+        // Closed doors are not solid route blockers: they are explicit interaction nodes.
+        return state.getCollisionShape(world, pos).isEmpty()
+                || (state.isIn(BlockTags.DOORS) && state.contains(DoorBlock.OPEN));
+    }
+
+    private static boolean openDoorOnPath(MinecraftClient mc, RescueNavigation nav, BlockPos waypoint) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null) return false;
+        BlockPos[] candidates = {waypoint, waypoint.up(), player.getBlockPos(), player.getBlockPos().up()};
+        for (BlockPos pos : candidates) {
+            BlockState state = mc.world.getBlockState(pos);
+            if (!isClosedOpenableDoor(state)) continue;
+            aimAt(player, Vec3d.ofCenter(pos));
+            HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
+            if (!(hit instanceof BlockHitResult blockHit) || !blockHit.getBlockPos().equals(pos)) {
+                // Stop at the door instead of pushing into its collision box.
+                releaseReturnKeys(mc);
+                return true;
+            }
+            var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            releaseReturnKeys(mc);
+            if (result.isAccepted()) {
+                nav.doorWaitTicks = 0;
+                return true;
+            }
+            if (++nav.doorWaitTicks > 8) {
+                nav.path = List.of();
+                nav.pathIndex = 0;
+                nav.doorWaitTicks = 0;
+            }
+            return true;
+        }
+        nav.doorWaitTicks = 0;
+        return false;
     }
 
     private static Vec3d stasisAimPoint(World world, BlockPos target) {
@@ -2892,7 +2950,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         open.add(new PathNode(start, 0));
         BlockPos found = null;
         int expanded = 0;
-        while (!open.isEmpty() && expanded++ < 1200) {
+        while (!open.isEmpty() && expanded++ < 3000) {
             PathNode node = open.poll();
             if (node.cost != costs.getOrDefault(node.pos, Integer.MAX_VALUE)) continue;
             if (goalSet.contains(node.pos)) { found = node.pos; break; }
@@ -2901,8 +2959,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 for (int dy : new int[]{0, 1, -1}) {
                     BlockPos next = base.add(0, dy, 0);
                     if (Math.abs(next.getX() - start.getX()) > 24 || Math.abs(next.getZ() - start.getZ()) > 24
-                            || Math.abs(next.getY() - start.getY()) > 4 || !canStandAt(world, next)) continue;
-                    int nextCost = node.cost + (dy == 0 ? 10 : 14);
+                            || Math.abs(next.getY() - start.getY()) > 6 || !canStandAt(world, next)) continue;
+                    int nextCost = node.cost + (dy == 0 ? 10 : dy > 0 ? 18 : 12);
+                    BlockState feet = world.getBlockState(next);
+                    BlockState head = world.getBlockState(next.up());
+                    if (isClosedOpenableDoor(feet) || isClosedOpenableDoor(head)) nextCost += 12;
                     if (nextCost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
                     costs.put(next, nextCost);
                     parents.put(next, node.pos);
@@ -2981,6 +3042,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         int pathIndex;
         boolean returning;
         int accessWaitTicks;
+        int doorWaitTicks;
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
