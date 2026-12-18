@@ -1246,6 +1246,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (last == null) last = new DiscoverEntry(lastConnectedHostName == null ? lastConnectedAddress : lastConnectedHostName,
                         null, lastConnectedAddress, false, false, "UNKNOWN");
             }
+            if (last != null && !query.isEmpty()
+                    && !last.name.toLowerCase(Locale.ROOT).contains(query)
+                    && (last.room == null || !last.room.toLowerCase(Locale.ROOT).contains(query))) last = null;
             if (last != null) {
                 next.add(new DiscoverRow("ПОСЛЕДНИЙ ПОДКЛЮЧЕННЫЙ ХОСТ", null));
                 next.add(new DiscoverRow(null, last));
