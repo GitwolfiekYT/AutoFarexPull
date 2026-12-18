@@ -47,7 +47,7 @@ function publishProximity() {
     if (!ws || ws.readyState !== WebSocket.OPEN) continue;
     const origin = livePositions.get(key);
     send(ws, 'PROX_RESET');
-    if (!origin || now - origin.updatedAt > POSITION_TTL_MS) continue;
+    if (!origin || now - origin.updatedAt > POSITION_TTL_MS) { send(ws, 'PROX_DONE'); continue; }
     const nearby = [];
     for (const [otherKey, otherWs] of livePeers) {
       if (otherKey === key || !otherWs || otherWs.readyState !== WebSocket.OPEN) continue;
@@ -62,6 +62,7 @@ function publishProximity() {
     }
     nearby.sort((a, b) => (a.distance - b.distance) || a.id.localeCompare(b.id));
     nearby.forEach((item, index) => send(ws, `PROX|${item.id}|${item.bucket}|${index}`));
+    send(ws, 'PROX_DONE');
   }
 }
 function acceptPosition(ws, room, id, message) {
