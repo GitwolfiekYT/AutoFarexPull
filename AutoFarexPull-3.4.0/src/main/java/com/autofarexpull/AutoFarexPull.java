@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.ShapeContext;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
@@ -2228,7 +2229,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockState state = mc.world.getBlockState(target);
         if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
-        aimAt(player, Vec3d.ofCenter(target));
+        aimAt(player, stasisAimPoint(mc.world, target));
         HitResult hit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
         if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
             mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
@@ -2291,7 +2292,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             abortRescueNavigation(mc, "Точка спасения больше не является люком, кнопкой или рычагом.");
             return;
         }
-        aimAt(player, Vec3d.ofCenter(nav.request.pos));
+        aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
         HitResult targetHit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
         if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
             int visibleAccessPoints = 0;
@@ -2443,9 +2444,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && !floorState.getCollisionShape(world, feet.down()).isEmpty();
     }
 
+    private static Vec3d stasisAimPoint(World world, BlockPos target) {
+        var outline = world.getBlockState(target).getOutlineShape(world, target, ShapeContext.absent());
+        if (outline.isEmpty()) return Vec3d.ofCenter(target);
+        return outline.getBoundingBox().offset(target).getCenter();
+    }
+
     private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
         Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
-        HitResult hit = world.raycast(new RaycastContext(from, Vec3d.ofCenter(target),
+        HitResult hit = world.raycast(new RaycastContext(from, stasisAimPoint(world, target),
                 RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
         return hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target);
     }
