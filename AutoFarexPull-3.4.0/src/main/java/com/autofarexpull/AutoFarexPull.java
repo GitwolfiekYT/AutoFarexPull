@@ -754,6 +754,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                     && dimension.equals(lastObservedDimension)
                     && current.squaredDistanceTo(lastObservedPosition) >= 256.0;
             if (died || changedDimension || farTeleport) {
+                // A death/teleport invalidates the old path and its movement-key state.
+                // Never let a pre-teleport trapdoor route keep steering Farex after respawn.
+                if (rescueNavigation != null) {
+                    abortRescueNavigation(mc, "Смерть или телепортация обнаружена: сбрасываю старую навигацию к точке спасения.");
+                } else {
+                    releaseReturnKeys(mc);
+                    rescueBreakingBlock = null;
+                }
                 startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
             }
         }
