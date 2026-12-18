@@ -28,6 +28,7 @@ import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
@@ -890,17 +891,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (discardSlot < 0) return;
                 float yaw = player.getYaw();
                 player.setYaw(yaw + 90.0f);
-                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
-                        inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                int syncId = player.playerScreenHandler.syncId;
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                // The selected stack is transferred into the just-freed slot immediately.
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
+                mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(discardSlot), 0, SlotActionType.PICKUP, player);
                 player.setYaw(yaw);
                 discardOriginalYaw = yaw;
                 discardRetreatYaw = yaw + 90.0f;
                 discardRetreatTicks = 12;
                 if (rescueNavigation != null) rescueNavigation.path = List.of();
-                pendingHandTransferSlot = discardSlot;
-                pendingHandTransferDeadline = now + 4000L;
+                pendingHandTransferSlot = -1;
                 lastSmartInventoryAction = now;
-                feedback("Ведущая рука: выброшен целый стак с минимальным баллом ценности.", "yellow");
+                feedback("Ведущая рука освобождена: выброшен целый стак с минимальным баллом, предмет сохранён в его слоте.", "yellow");
                 return;
             }
             int syncId = player.playerScreenHandler.syncId;
@@ -1089,10 +1092,22 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Weighted value for a full stack, combining usefulness, rarity, properties and count. */
     private static double inventoryItemScore(ItemStack stack) {
         if (stack.isEmpty()) return 0.0;
+        String itemId = Registries.ITEM.getId(stack.getItem()).getPath().toLowerCase(Locale.ROOT);
         double unit = 100.0 + stack.getRarity().ordinal() * 350.0;
-        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) unit = 2.0;
-        else if (stack.isOf(Items.STICK) || stack.isOf(Items.DIRT) || stack.isOf(Items.COBBLESTONE)
-                || stack.isOf(Items.GRAVEL) || stack.isOf(Items.SAND) || stack.isOf(Items.NETHERRACK)) unit = 8.0;
+        if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
+                || itemId.contains("rotten_flesh") || itemId.contains("poisonous_potato")) unit = 2.0;
+        else if (itemId.contains("dirt") || itemId.contains("sand") || itemId.contains("gravel")
+                || itemId.contains("cobblestone") || itemId.contains("netherrack") || itemId.contains("tuff")
+                || itemId.contains("deepslate") || itemId.contains("stone") || itemId.contains("stick")) unit = 8.0;
+        else if (itemId.contains("coal") || itemId.contains("charcoal")) unit = 35.0;
+        else if (itemId.contains("copper")) unit = 90.0;
+        else if (itemId.contains("lapis") || itemId.contains("redstone") || itemId.contains("quartz")) unit = 160.0;
+        else if (itemId.contains("iron") || itemId.contains("amethyst")) unit = 260.0;
+        else if (itemId.contains("gold")) unit = 650.0;
+        else if (itemId.contains("emerald")) unit = 1200.0;
+        else if (itemId.contains("diamond")) unit = 1500.0;
+        else if (itemId.contains("netherite") || itemId.contains("ancient_debris")) unit = 2500.0;
+        else if (itemId.contains("totem")) unit = 20000.0;
         else if (stack.isOf(Items.TOTEM_OF_UNDYING)) unit = 20000.0;
         else if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) unit = 19000.0;
         else if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
