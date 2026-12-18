@@ -160,6 +160,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile List<String> homeRecoveryNames = List.of();
     private static int homeRecoveryIndex;
     private static long homeRecoveryNextActionAt;
+    private static long homeRecoverySuggestionsStartedAt;
+    private static long homeRecoveryGeneration;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
@@ -789,6 +791,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
         homeRecoveryTabFallbackRequested = true;
         homeRecoverySuggestionsPending = true;
+        long generation = ++homeRecoveryGeneration;
+        homeRecoverySuggestionsStartedAt = System.currentTimeMillis();
         try {
             var handler = mc.getNetworkHandler();
             if (handler == null) {
@@ -798,6 +802,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
             handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
+                if (generation != homeRecoveryGeneration) return;
                 homeRecoverySuggestionsPending = false;
                 if (!homeRecoveryActive) return;
                 if (error != null || suggestions == null) {
@@ -849,8 +854,24 @@ public final class AutoFarexPull implements ClientModInitializer {
             requestHomeRecoverySuggestions(mc);
             return;
         }
-        if (homeRecoverySuggestionsPending) return;
         long now = System.currentTimeMillis();
+        if (homeRecoverySuggestionsPending) {
+            if (now - homeRecoverySuggestionsStartedAt < 5000L) return;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryGeneration++;
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = now;
+                feedback("TAB не ответил за 5 секунд. Пробую ранее сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("TAB не ответил за 5 секунд, а сохранённого дома нет. Не могу безопасно угадать название /home.", "red");
+                return;
+            }
+        }
         if (now < homeRecoveryNextActionAt) return;
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
             homeRecoveryActive = false;
@@ -1314,7 +1335,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rowButtons.add(addDrawableChild(button));
             }
             addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> {
-                scrollOffset = 0; DISCOVER_ENTRIES.clear(); refreshRows();
+                scrollOffset = 0; DISCOVER_ENTRIES.clear(); relayProximity.clear();
+                lastRelayPositionPublish = 0L; refreshRows();
                 Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-refresh"); lan.setDaemon(true); lan.start();
                 Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-refresh"); relay.setDaemon(true); relay.start();
             }).dimensions(center - 190, height - 48, 110, 20).build());
