@@ -947,13 +947,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
         if (stack.isOf(Items.TOTEM_OF_UNDYING)) return 20000.0;
         if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) return 19000.0;
-        if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)) return 15000.0;
+        if (stack.isOf(Items.NETHER_STAR) || stack.isOf(Items.DRAGON_EGG) || stack.isOf(Items.BEACON)
+                || stack.isOf(Items.NETHERITE_BLOCK) || stack.isOf(Items.SHULKER_BOX)) return 18000.0;
+        if (stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.DIAMOND) || stack.isOf(Items.NETHERITE_INGOT)
+                || stack.isOf(Items.ANCIENT_DEBRIS) || stack.isOf(Items.END_CRYSTAL)) return 15000.0;
         if (stack.isOf(Items.EMERALD) || stack.isOf(Items.DIAMOND_BLOCK) || stack.isOf(Items.NETHERITE_SCRAP)) return 12000.0;
         if (stack.isOf(Items.ENDER_PEARL) || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.IRON_INGOT)) return 8000.0;
+        double rarityBonus = stack.getRarity().ordinal() * 500.0;
         var food = stack.get(DataComponentTypes.FOOD);
-        if (food != null) return 1000.0 + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
+        if (food != null) return 1000.0 + rarityBonus + food.nutrition() * 20.0 + food.nutrition() * food.saturation() * 20.0;
         if (stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)) return 1.0;
-        return 100.0 + Math.min(64, stack.getCount());
+        return 100.0 + rarityBonus + Math.min(64, stack.getCount());
     }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
