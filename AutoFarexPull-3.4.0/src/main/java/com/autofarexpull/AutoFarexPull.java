@@ -1279,9 +1279,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         private static double distanceRank(String value) {
             if (value == null) return Double.POSITIVE_INFINITY;
             int separator = value.indexOf(':');
-            if (separator > 0) try { return Double.parseDouble(value.substring(separator + 1)); } catch (NumberFormatException ignored) { }
             String bucket = separator > 0 ? value.substring(0, separator) : value;
-            return switch (bucket) { case "NEAR" -> 1000.0; case "MEDIUM" -> 2000.0; case "FAR" -> 3000.0; default -> Double.POSITIVE_INFINITY; };
+            double rank = 0.0;
+            if (separator > 0) {
+                try { rank = Double.parseDouble(value.substring(separator + 1)); }
+                catch (NumberFormatException ignored) { return Double.POSITIVE_INFINITY; }
+            }
+            return switch (bucket) {
+                case "LAN", "NEAR" -> rank;
+                case "MEDIUM" -> 1000.0 + rank;
+                case "FAR" -> 2000.0 + rank;
+                default -> Double.POSITIVE_INFINITY;
+            };
         }
         private static String distanceLabel(String value) {
             String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
