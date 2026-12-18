@@ -780,7 +780,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-refresh"); lan.setDaemon(true); lan.start();
                 Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-refresh"); relay.setDaemon(true); relay.start();
             }).dimensions(center - 150, height - 48, 95, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> { activeDiscoverScreen = null; client.setScreen(parent); })
                     .dimensions(center + 55, height - 48, 95, 20).build());
             refreshRows();
         }
@@ -791,7 +791,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             entries.removeIf(e -> !query.isEmpty() && !(e.name.toLowerCase(Locale.ROOT).contains(query)
                     || (e.room != null && e.room.toLowerCase(Locale.ROOT).contains(query))));
             entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
-                    .thenComparing(e -> !e.relay)
+                    .thenComparing(e -> e.relay)
                     .thenComparingInt(e -> distanceRank(e.distance))
                     .thenComparing(e -> e.name.toLowerCase(Locale.ROOT)));
             List<DiscoverRow> next = new ArrayList<>();
