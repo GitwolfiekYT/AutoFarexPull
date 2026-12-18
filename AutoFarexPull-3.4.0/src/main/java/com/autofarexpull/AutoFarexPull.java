@@ -185,6 +185,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                             }
                             return 1;
                         }))
+                        .then(ClientCommandManager.literal("help").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new HelpInfoScreen(mc.currentScreen, false)));
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("info").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new HelpInfoScreen(mc.currentScreen, true)));
+                            return 1;
+                        }))
                         .then(ClientCommandManager.literal("spymode").executes(ctx -> {
                             spyMode = !spyMode;
                             savePersistentSettings();
@@ -1487,6 +1497,86 @@ public final class AutoFarexPull implements ClientModInitializer {
             protected void applyValue() { consumer.accept(getAttempts()); }
             void setAttempts(int attempts) { setValue((Math.max(1, Math.min(100, attempts)) - 1) / 99.0); updateMessage(); }
         }
+    }
+
+    private static final class HelpInfoScreen extends Screen {
+        private final Screen parent;
+        private boolean infoSection;
+        private int scroll;
+        private static final List<String> INFO = List.of(
+                "AutoFarexPull — All-In-One мод эвакуации для Minecraft 1.21.11.",
+                "Один клиент может работать как Host и как Client.",
+                "Поддерживаются прямое подключение по LAN и интернет Relay.",
+                "Relay хранит реестр комнат, а не игровые координаты.",
+                "Временные координаты Relay используются только для сортировки Discover.",
+                "Координаты не сохраняются в Supabase и не выводятся в логи.",
+                "Host проверяет пароль комнаты перед разрешением координатных обновлений.",
+                "Каждый игрок задаёт собственную точку спасения командой /afp stasisat.",
+                "Автоспасение использует уровень здоровья и наличие тотема.",
+                "Настройки сохраняются локально в config игрового экземпляра."
+        );
+        private static final List<String> HELP = List.of(
+                "/afp host <пароль> — запустить Host.",
+                "/afp discover — открыть список LAN и Relay-хостов.",
+                "/afp connect <адрес> <пароль> — подключиться к LAN Host.",
+                "/afp joinlan <адрес> <ник> — открыть подключение к LAN.",
+                "/afp joinrelay <комната> <ник> — открыть подключение к Relay.",
+                "/afp relay connect <комната> <пароль> — подключиться к Relay.",
+                "/afp relay set <URL> — изменить адрес Relay.",
+                "/afp relay status — показать настройки Relay.",
+                "/afp stasisat — назначить люк, кнопку или рычаг для спасения.",
+                "/afp pull — отправить ручной запрос спасения.",
+                "/afp enable / disable — включить или выключить автоспасение.",
+                "/afp spymode — переключить SpyMode.",
+                "/afp reconnect — вручную запустить новый цикл переподключения.",
+                "/afp settings — открыть настройки.",
+                "/afp clients — показать подключённых клиентов Host.",
+                "/afp disconnect — отключить Client и забыть его сессию.",
+                "/afp stop — остановить Host.",
+                "Настройки клиента: автопереподключение, автоспасение, пороги HP и поломка брони.",
+                "Настройки повторов: число попыток 1–100, интервал от 1 секунды до 10 лет.",
+                "Общие настройки: адрес Relay. Значения сохраняются автоматически."
+        );
+
+        HelpInfoScreen(Screen parent, boolean infoSection) {
+            super(Text.literal("AutoFarexPull — Справка"));
+            this.parent = parent;
+            this.infoSection = infoSection;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            addDrawableChild(ButtonWidget.builder(Text.literal("INFO"), b -> { infoSection = true; scroll = 0; })
+                    .dimensions(center - 105, 42, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> { infoSection = false; scroll = 0; })
+                    .dimensions(center + 5, 42, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(center - 70, height - 28, 140, 20).build());
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
+            List<String> lines = infoSection ? INFO : HELP;
+            int y = 76;
+            int maxLines = Math.max(1, (height - 120) / 18);
+            for (int i = scroll; i < Math.min(lines.size(), scroll + maxLines); i++) {
+                context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), width / 2 - 190, y, 0xDDDDDD);
+                y += 18;
+            }
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal((infoSection ? "INFO" : "HELP") + " • " + (scroll + 1) + "/" + lines.size() + " • Колесо мыши — прокрутка"),
+                    width / 2, height - 52, 0xAAAAAA);
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            List<String> lines = infoSection ? INFO : HELP;
+            int maxLines = Math.max(1, (height - 120) / 18);
+            scroll = Math.max(0, Math.min(Math.max(0, lines.size() - maxLines), scroll + (verticalAmount < 0 ? 1 : -1)));
+            return true;
+        }
+
+        @Override public void close() { client.setScreen(parent); }
     }
 
     private static final class ConnectPromptScreen extends Screen {
