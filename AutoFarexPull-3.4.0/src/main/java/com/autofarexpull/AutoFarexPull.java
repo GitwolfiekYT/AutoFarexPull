@@ -576,7 +576,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (mc.player != null && System.currentTimeMillis() - lastRelayPositionPublish >= 2000L) {
             lastRelayPositionPublish = System.currentTimeMillis();
-            String position = String.format(Locale.ROOT, "%.3f|%.3f|%.3f", mc.player.getX(), mc.player.getY(), mc.player.getZ());
+            String position = String.format(Locale.ROOT, "%s|%.6f|%.6f|%.6f", worldFingerprint(mc), mc.player.getX(), mc.player.getY(), mc.player.getZ());
             RelayHostTransport hostRelay = relayHostTransport;
             if (hostRelay != null) hostRelay.publishPosition(position);
             LineConnection clientRelay = clientConnection;
@@ -1162,6 +1162,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) {
             feedback("Не удалось сохранить настройки AFP: " + e.getMessage(), "red");
         }
+    }
+
+    private static String worldFingerprint(MinecraftClient mc) {
+        try {
+            String server = mc.getCurrentServerEntry() == null ? "singleplayer"
+                    : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
+            String dimension = mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(("AFP-WORLD-v1|" + server + "|" + dimension).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) { return "0".repeat(64); }
     }
 
     private static String formatReconnectInterval() {
