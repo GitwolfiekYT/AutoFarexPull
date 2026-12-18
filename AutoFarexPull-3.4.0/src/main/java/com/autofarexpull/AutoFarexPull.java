@@ -888,6 +888,27 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             }
         }
+        // Keep the selected slot empty, then place the highest-value inventory items in the remaining hotbar slots.
+        int lowestHotbarSlot = -1;
+        double lowestHotbarScore = Double.POSITIVE_INFINITY;
+        for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
+            if (hotbarSlot == player.getInventory().selectedSlot) continue;
+            double score = inventoryItemScore(player.getInventory().getStack(hotbarSlot));
+            if (score < lowestHotbarScore) { lowestHotbarScore = score; lowestHotbarSlot = hotbarSlot; }
+        }
+        int bestInventorySlot = -1;
+        double bestInventoryScore = Double.NEGATIVE_INFINITY;
+        for (int inventorySlot = 9; inventorySlot < 36; inventorySlot++) {
+            ItemStack stack = player.getInventory().getStack(inventorySlot);
+            if (stack.isEmpty()) continue;
+            double score = inventoryItemScore(stack);
+            if (score > bestInventoryScore) { bestInventoryScore = score; bestInventorySlot = inventorySlot; }
+        }
+        if (lowestHotbarSlot >= 0 && bestInventorySlot >= 0 && bestInventoryScore > Math.max(10.0, lowestHotbarScore + 25.0)) {
+            mc.interactionManager.clickSlot(syncId, bestInventorySlot, lowestHotbarSlot, SlotActionType.SWAP, player);
+            lastSmartInventoryAction = now;
+            return;
+        }
     }
 
     private static int findSafeDiscardSlot(ClientPlayerEntity player) {
@@ -905,7 +926,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Conservative relative value score used by the full-inventory cleanup policy. */
     private static double inventoryItemScore(ItemStack stack) {
-        if (stack.isEmpty()) return Double.POSITIVE_INFINITY;
+        if (stack.isEmpty()) return -1000.0;
         if (stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) return 10000.0;
         if (stack.isOf(Items.TOTEM_OF_UNDYING)) return 20000.0;
         if (stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)) return 19000.0;
