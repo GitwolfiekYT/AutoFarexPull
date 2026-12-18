@@ -136,10 +136,10 @@ Supabase хранит только код комнаты, display name и SHA-25
 
 ```bat
 gradle wrapper --gradle-version 9.2.1
-.\\gradlew.bat build
+.\\gradlew.bat clean build
 ```
 
-JAR появится в `build/libs/`, файл с версией 3.5.3 можно положить в папку `mods` клиента Minecraft.
+JAR появится в `build/libs/`, файл `AutoFarexPull-3.7.0.jar` можно положить в папку `mods` клиента Minecraft.
 
 ## Совместимость
 
