@@ -1278,11 +1278,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override protected void init() {
             int center = width / 2;
             addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> openTab("general"))
-                    .dimensions(center - 150, 34, 96, 22).build());
+                    .dimensions(center - 150, 34, 72, 22).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Клиент"), b -> openTab("client"))
-                    .dimensions(center - 48, 34, 96, 22).build());
+                    .dimensions(center - 74, 34, 72, 22).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Хост"), b -> openTab("host"))
-                    .dimensions(center + 54, 34, 96, 22).build());
+                    .dimensions(center + 2, 34, 72, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
+                    .dimensions(center + 78, 34, 72, 22).build());
 
             if ("general".equals(tab)) initGeneral(center);
             else if ("client".equals(tab)) initClient(center);
