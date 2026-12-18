@@ -47,7 +47,7 @@ function publishProximity() {
     for (const [otherKey, otherWs] of livePeers) {
       if (otherKey === key || !otherWs || otherWs.readyState !== WebSocket.OPEN) continue;
       const target = livePositions.get(otherKey);
-      if (!target || now - target.updatedAt > POSITION_TTL_MS) continue;
+      if (!target || now - target.updatedAt > POSITION_TTL_MS || target.world !== origin.world) continue;
       const dx = origin.x - target.x;
       const dy = origin.y - target.y;
       const dz = origin.z - target.z;
@@ -64,14 +64,14 @@ function acceptPosition(ws, room, id, message) {
   if (ws._afpRole === 'client' && !ws._afpAuthorized) return;
   if (now - (ws._afpLastPositionAt || 0) < POSITION_MIN_INTERVAL_MS) return;
   const fields = message.split('|');
-  if (fields.length !== 4) return;
-  const x = Number(fields[1]), y = Number(fields[2]), z = Number(fields[3]);
+  if (fields.length !== 5 || !/^[a-f0-9]{64}$/.test(fields[1])) return;
+  const x = Number(fields[2]), y = Number(fields[3]), z = Number(fields[4]);
   if (![x, y, z].every(Number.isFinite) || Math.abs(x) > MAX_COORDINATE ||
       Math.abs(y) > MAX_COORDINATE || Math.abs(z) > MAX_COORDINATE) return;
   ws._afpLastPositionAt = now;
   const key = ws._afpPeerKey;
   if (!key || livePeers.get(key) !== ws) return;
-  livePositions.set(key, { x, y, z, updatedAt: now });
+  livePositions.set(key, { world: fields[1], x, y, z, updatedAt: now });
   // Coordinates are transient process memory only. Never log or persist these values.
   publishProximity();
 }
