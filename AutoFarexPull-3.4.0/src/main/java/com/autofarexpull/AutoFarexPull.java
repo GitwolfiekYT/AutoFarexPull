@@ -15,6 +15,8 @@ import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ServerInfo;
+import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
+import com.mojang.brigadier.suggestion.Suggestions;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
@@ -162,6 +164,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long homeRecoveryNextActionAt;
     private static long homeRecoverySuggestionsStartedAt;
     private static long homeRecoveryGeneration;
+    private static int homeRecoveryCompletionSequence;
+    private static int homeRecoveryCompletionId = -1;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
@@ -791,77 +795,98 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
         homeRecoveryTabFallbackRequested = true;
         homeRecoverySuggestionsPending = true;
-        long generation = ++homeRecoveryGeneration;
+        homeRecoveryGeneration++;
         homeRecoverySuggestionsStartedAt = System.currentTimeMillis();
-        try {
-            var handler = mc.getNetworkHandler();
-            if (handler == null) {
-                homeRecoverySuggestionsPending = false;
-                if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
-                    homeRecoveryNames = List.of(preferredRecoveryHome);
-                    homeRecoveryIndex = 0;
-                    homeRecoveryCommandIssued = false;
-                    homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
-                    feedback("Список TAB недоступен. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
-                } else {
-                    homeRecoveryActive = false;
-                    markHomeRecoveryPositionHandled(mc);
-                    feedback("Сеть недоступна для TAB-подсказок, сохранённого дома нет.", "red");
-                }
-                return;
-            }
-            var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
-            handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
-                if (generation != homeRecoveryGeneration) return;
-                homeRecoverySuggestionsPending = false;
-                if (!homeRecoveryActive) return;
-                if (error != null || suggestions == null) {
-                    if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
-                        homeRecoveryNames = List.of(preferredRecoveryHome);
-                        homeRecoveryIndex = 0;
-                        homeRecoveryCommandIssued = false;
-                        homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
-                        feedback("TAB-подсказки недоступны. Проверяю сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
-                    } else {
-                        homeRecoveryActive = false;
-                        markHomeRecoveryPositionHandled(mc);
-                        feedback("Не удалось получить TAB-подсказки /home; названия домов не буду угадывать.", "red");
-                    }
-                    return;
-                }
-                LinkedHashSet<String> names = new LinkedHashSet<>();
-                if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) names.add(preferredRecoveryHome);
-                for (var suggestion : suggestions.getList()) {
-                    String name = suggestion.getText().trim();
-                    if (name.startsWith("/home ")) name = name.substring(6).trim();
-                    else if (name.startsWith("home ")) name = name.substring(5).trim();
-                    if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n")) names.add(name);
-                }
-                homeRecoveryNames = List.copyOf(names);
-                homeRecoveryIndex = 0;
-                homeRecoveryCommandIssued = false;
-                homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
-                if (homeRecoveryNames.isEmpty()) {
-                    homeRecoveryActive = false;
-                    markHomeRecoveryPositionHandled(mc);
-                    feedback("TAB не предложил домов. Я не буду угадывать названия.", "red");
-                } else {
-                    feedback("Получено вариантов /home: " + homeRecoveryNames.size() + ". Проверяю каждый по координатам.", "aqua");
-                }
-            }));
-        } catch (Exception e) {
+        var handler = mc.getNetworkHandler();
+        if (handler == null) {
             homeRecoverySuggestionsPending = false;
             if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
                 homeRecoveryNames = List.of(preferredRecoveryHome);
                 homeRecoveryIndex = 0;
                 homeRecoveryCommandIssued = false;
                 homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
-                feedback("Ошибка TAB-подсказок. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+                feedback("Серверные TAB-подсказки недоступны. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
                 markHomeRecoveryPositionHandled(mc);
-                feedback("Не удалось запросить TAB-подсказки /home: " + e.getMessage(), "red");
+                feedback("Нет соединения для запроса серверных TAB-подсказок /home.", "red");
             }
+            return;
+        }
+
+        // Ask the actual server for completions. The local Brigadier dispatcher does not
+        // contain server-side homes (for example, MineBlaze /home suggestions).
+        int requestId = ++homeRecoveryCompletionSequence;
+        if (requestId == 0) requestId = ++homeRecoveryCompletionSequence;
+        homeRecoveryCompletionId = requestId;
+        try {
+            handler.sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/home "));
+            feedback("Запрашиваю список домов у сервера через TAB…", "yellow");
+        } catch (Exception e) {
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
+                feedback("Не удалось запросить TAB у сервера. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("Ошибка запроса серверных TAB-подсказок: " + e.getMessage(), "red");
+            }
+        }
+    }
+
+    /**
+     * Called by the packet mixin when the server answers our command-completion request.
+     * The request id prevents normal chat-screen TAB responses from being mistaken for ours.
+     */
+    public static void onServerHomeRecoverySuggestions(int completionId, Suggestions suggestions) {
+        if (completionId != homeRecoveryCompletionId || !homeRecoverySuggestionsPending) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            if (completionId != homeRecoveryCompletionId || !homeRecoverySuggestionsPending || !homeRecoveryActive) return;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            if (suggestions == null) {
+                handleHomeRecoverySuggestionFailure(mc, "Сервер вернул пустой ответ TAB.");
+                return;
+            }
+            LinkedHashSet<String> names = new LinkedHashSet<>();
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) names.add(preferredRecoveryHome);
+            for (var suggestion : suggestions.getList()) {
+                String name = suggestion.getText().trim();
+                if (name.startsWith("/home ")) name = name.substring(6).trim();
+                else if (name.startsWith("home ")) name = name.substring(5).trim();
+                if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\\n") && !name.contains(" ")) {
+                    names.add(name);
+                }
+            }
+            homeRecoveryNames = List.copyOf(names);
+            homeRecoveryIndex = 0;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryNextActionAt = System.currentTimeMillis() + 750L;
+            if (homeRecoveryNames.isEmpty()) {
+                handleHomeRecoverySuggestionFailure(mc, "Сервер ответил, но не предложил ни одного имени дома.");
+            } else {
+                feedback("Сервер прислал вариантов /home: " + homeRecoveryNames.size() + ". Проверяю каждый по координатам.", "aqua");
+            }
+        });
+    }
+
+    private static void handleHomeRecoverySuggestionFailure(MinecraftClient mc, String reason) {
+        if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            homeRecoveryNames = List.of(preferredRecoveryHome);
+            homeRecoveryIndex = 0;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
+            feedback(reason + " Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+        } else {
+            homeRecoveryActive = false;
+            markHomeRecoveryPositionHandled(mc);
+            feedback(reason + " Сохранённого дома нет — название угадывать не буду.", "red");
         }
     }
 
@@ -876,6 +901,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (homeRecoverySuggestionsPending) {
             if (now - homeRecoverySuggestionsStartedAt < 5000L) return;
             homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
             homeRecoveryGeneration++;
             if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
                 homeRecoveryNames = List.of(preferredRecoveryHome);
