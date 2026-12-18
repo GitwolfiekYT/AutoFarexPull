@@ -309,8 +309,12 @@ wss.on('connection', async (ws, req, url) => {
       room.host = null;
       livePeers.delete(ws._afpPeerKey);
       livePositions.delete(ws._afpPeerKey);
+      for (const client of room.clients.values()) {
+        client._afpAuthorized = false;
+        livePositions.delete(client._afpPeerKey);
+        send(client, 'STATUS|WAITING');
+      }
       publishProximity();
-      for (const client of room.clients.values()) { client._afpAuthorized = false; send(client, 'STATUS|WAITING'); }
     });
     ws.on('error', () => { });
     return;
