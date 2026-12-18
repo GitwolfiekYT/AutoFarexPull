@@ -1251,9 +1251,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 next.add(new DiscoverRow(null, last));
             }
             next.add(new DiscoverRow("ОНЛАЙН ХОСТЫ", null));
-            for (DiscoverEntry e : entries) if (e.online && e != last) next.add(new DiscoverRow(null, e));
+            for (DiscoverEntry e : entries) if (e.online) next.add(new DiscoverRow(null, e));
             next.add(new DiscoverRow("ОФФЛАЙН ХОСТЫ", null));
-            for (DiscoverEntry e : entries) if (!e.online && e != last) next.add(new DiscoverRow(null, e));
+            for (DiscoverEntry e : entries) if (!e.online) next.add(new DiscoverRow(null, e));
             rows = next;
             scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, rows.size() - rowButtons.size())));
             for (int i = 0; i < rowButtons.size(); i++) {
