@@ -169,6 +169,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                             mc.execute(() -> mc.setScreen(new RelaySettingsScreen(mc.currentScreen)));
                             return 1;
                         }))
+                        .then(ClientCommandManager.literal("reconnect").executes(ctx -> {
+                            if ("LAN_CLIENT".equals(savedRole) && savedClientAddress != null && savedClientPassword != null) {
+                                connect(savedClientAddress, PORT, savedClientPassword, false);
+                                feedback("[AFP] Ручной цикл переподключения LAN запущен.", "aqua");
+                            } else if ("CLIENT".equals(savedRole) && savedClientRoom != null && savedClientPassword != null) {
+                                relayBaseUrl = savedClientRelay == null ? relayBaseUrl : savedClientRelay;
+                                connectRelay(savedClientRoom, savedClientPassword, false);
+                                feedback("[AFP] Ручной цикл переподключения Relay запущен.", "aqua");
+                            } else {
+                                feedback("Нет сохранённой клиентской сессии для переподключения.", "red");
+                                return 0;
+                            }
+                            return 1;
+                        }))
                         .then(ClientCommandManager.literal("spymode").executes(ctx -> {
                             spyMode = !spyMode;
                             savePersistentSettings();
@@ -403,7 +417,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     TcpLineConnection connection = null;
                     try {
@@ -447,7 +461,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String relay = relayBaseUrl;
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "CLIENT".equals(savedRole) && autoResumeClient) {
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     RelayClientTransport transport = null;
                     try {
@@ -930,6 +944,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
             autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
             autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
+            reconnectAttempts = Math.max(1, Math.min(100, Integer.parseInt(p.getProperty("reconnect.attempts", "3"))));
+            reconnectIntervalMillis = Math.max(1000L, Math.min(315576000000L, Long.parseLong(p.getProperty("reconnect.intervalMillis", "3600000"))));
             autoEnabled = Boolean.parseBoolean(p.getProperty("autoRescue", "false"));
             autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
@@ -967,6 +983,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("relay.url", relayBaseUrl == null ? DEFAULT_RELAY : relayBaseUrl);
             p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
             p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
+            p.setProperty("reconnect.attempts", Integer.toString(reconnectAttempts));
+            p.setProperty("reconnect.intervalMillis", Long.toString(reconnectIntervalMillis));
             p.setProperty("autoRescue", Boolean.toString(autoEnabled));
             p.setProperty("autoRescue.noTotemHp", Integer.toString(autoRescueNoTotemHp));
             p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
@@ -998,6 +1016,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) {
             feedback("Не удалось сохранить настройки AFP: " + e.getMessage(), "red");
         }
+    }
+
+    private static String formatReconnectInterval() {
+        long seconds = Math.max(1L, reconnectIntervalMillis / 1000L);
+        if (seconds % 604800L == 0) return (seconds / 604800L) + " нед.";
+        if (seconds % 86400L == 0) return (seconds / 86400L) + " дн.";
+        if (seconds % 3600L == 0) return (seconds / 3600L) + " ч.";
+        if (seconds % 60L == 0) return (seconds / 60L) + " мин.";
+        return seconds + " сек.";
     }
 
     private static int clampHp(int hp) { return Math.max(1, Math.min(20, hp)); }
