@@ -797,7 +797,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             var handler = mc.getNetworkHandler();
             if (handler == null) {
                 homeRecoverySuggestionsPending = false;
-                homeRecoveryActive = false;
+                if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                    homeRecoveryNames = List.of(preferredRecoveryHome);
+                    homeRecoveryIndex = 0;
+                    homeRecoveryCommandIssued = false;
+                    homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
+                    feedback("Список TAB недоступен. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+                } else {
+                    homeRecoveryActive = false;
+                    markHomeRecoveryPositionHandled(mc);
+                    feedback("Сеть недоступна для TAB-подсказок, сохранённого дома нет.", "red");
+                }
                 return;
             }
             var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
@@ -841,9 +851,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             }));
         } catch (Exception e) {
             homeRecoverySuggestionsPending = false;
-            homeRecoveryActive = false;
-            markHomeRecoveryPositionHandled(mc);
-            feedback("Не удалось запросить TAB-подсказки /home: " + e.getMessage(), "red");
+            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = System.currentTimeMillis() + 250L;
+                feedback("Ошибка TAB-подсказок. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                markHomeRecoveryPositionHandled(mc);
+                feedback("Не удалось запросить TAB-подсказки /home: " + e.getMessage(), "red");
+            }
         }
     }
 
