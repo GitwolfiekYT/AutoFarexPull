@@ -145,6 +145,17 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int autoFoodReturnSlot = -1;
     private static int autoFoodSelectedSlot = -1;
     private static boolean autoFoodActive;
+    private static Vec3d lastObservedPosition;
+    private static RegistryKey<World> lastObservedDimension;
+    private static boolean lastObservedAlive;
+    private static volatile boolean homeRecoveryActive;
+    private static volatile List<String> homeRecoveryNames = List.of();
+    private static int homeRecoveryIndex;
+    private static long homeRecoveryNextActionAt;
+    private static boolean homeRecoveryCommandIssued;
+    private static Vec3d homeRecoveryTarget;
+    private static RegistryKey<World> homeRecoveryDimension;
+    private static volatile String preferredRecoveryHome;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -616,6 +627,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             spySneakForced = false;
         }
         tickReturnToAnchor(mc);
+        tickHomeRecovery(mc);
+        trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
         if (player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
@@ -646,6 +659,118 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+
+    /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
+    private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
+        ClientPlayerEntity player = mc.player;
+        if (!HOST_RUNNING.get() || player == null || mc.world == null) {
+            if (!HOST_RUNNING.get()) {
+                lastObservedPosition = null;
+                lastObservedDimension = null;
+                lastObservedAlive = false;
+            }
+            return;
+        }
+        Vec3d current = player.getPos();
+        RegistryKey<World> dimension = mc.world.getRegistryKey();
+        if (!homeRecoveryActive && lastObservedPosition != null && lastObservedDimension != null) {
+            boolean died = lastObservedAlive && !player.isAlive();
+            boolean changedDimension = lastObservedAlive && player.isAlive() && !dimension.equals(lastObservedDimension);
+            boolean farTeleport = lastObservedAlive && player.isAlive()
+                    && dimension.equals(lastObservedDimension)
+                    && current.squaredDistanceTo(lastObservedPosition) >= 256.0;
+            if (died || changedDimension || farTeleport) {
+                startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+            }
+        }
+        if (player.isAlive() && !homeRecoveryActive) {
+            lastObservedPosition = current;
+            lastObservedDimension = dimension;
+        }
+        lastObservedAlive = player.isAlive();
+    }
+
+    private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
+        if (homeRecoveryActive || mc.getNetworkHandler() == null) return;
+        homeRecoveryActive = true;
+        homeRecoveryTarget = target;
+        homeRecoveryDimension = dimension;
+        homeRecoveryNames = List.of();
+        homeRecoveryIndex = 0;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
+        feedback("Farex потерял исходную позицию. Получаю список /home через TAB и ищу совпадение координат...", "yellow");
+        try {
+            var handler = mc.getNetworkHandler();
+            var parse = handler.getCommandDispatcher().parse("home ", handler.getCommandSource());
+            handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
+                if (!homeRecoveryActive) return;
+                if (error != null || suggestions == null) {
+                    homeRecoveryActive = false;
+                    feedback("Не удалось получить TAB-подсказки /home. Автоматический перебор отменён.", "red");
+                    return;
+                }
+                LinkedHashSet<String> names = new LinkedHashSet<>();
+                for (var suggestion : suggestions.getList()) {
+                    String name = suggestion.getText().trim();
+                    if (name.startsWith("/home ")) name = name.substring(6).trim();
+                    else if (name.startsWith("home ")) name = name.substring(5).trim();
+                    if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n")) names.add(name);
+                }
+                List<String> ordered = new ArrayList<>(names);
+                if (preferredRecoveryHome != null && ordered.remove(preferredRecoveryHome)) ordered.add(0, preferredRecoveryHome);
+                homeRecoveryNames = List.copyOf(ordered);
+                homeRecoveryIndex = 0;
+                homeRecoveryNextActionAt = System.currentTimeMillis();
+                if (homeRecoveryNames.isEmpty()) {
+                    homeRecoveryActive = false;
+                    feedback("TAB не предложил ни одного дома. Я не буду угадывать названия.", "red");
+                } else {
+                    feedback("Получено домов через TAB: " + homeRecoveryNames.size() + ". Проверяю их по координатам.", "aqua");
+                }
+            }));
+        } catch (Exception e) {
+            homeRecoveryActive = false;
+            feedback("Не удалось запросить TAB-подсказки /home: " + e.getMessage(), "red");
+        }
+    }
+
+    private static void tickHomeRecovery(MinecraftClient mc) {
+        if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
+        long now = System.currentTimeMillis();
+        if (now < homeRecoveryNextActionAt) return;
+        if (homeRecoveryIndex >= homeRecoveryNames.size()) {
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
+            return;
+        }
+        if (!homeRecoveryCommandIssued) {
+            String home = homeRecoveryNames.get(homeRecoveryIndex);
+            mc.getNetworkHandler().sendChatCommand("home " + home);
+            homeRecoveryCommandIssued = true;
+            homeRecoveryNextActionAt = now + 3000L;
+            return;
+        }
+        Vec3d actual = mc.player.getPos();
+        boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
+        boolean exactPosition = Math.abs(actual.x - homeRecoveryTarget.x) <= 0.01
+                && Math.abs(actual.y - homeRecoveryTarget.y) <= 0.01
+                && Math.abs(actual.z - homeRecoveryTarget.z) <= 0.01;
+        if (sameDimension && exactPosition) {
+            preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
+            savePersistentSettings();
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            lastObservedPosition = actual;
+            lastObservedDimension = mc.world.getRegistryKey();
+            feedback("Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
+            return;
+        }
+        homeRecoveryIndex++;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryNextActionAt = now + 1000L;
+    }
 
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc.currentScreen != null || mc.interactionManager == null
@@ -1229,6 +1354,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Integer.parseInt(p.getProperty("stasis.y", "0")),
                         Integer.parseInt(p.getProperty("stasis.z", "0")));
             }
+            preferredRecoveryHome = p.getProperty("home.recovery.name");
             savedRole = p.getProperty("role", "");
             savedHostLogin = p.getProperty("host.login");
             savedHostPassword = p.getProperty("host.password");
@@ -1269,6 +1395,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty("stasis.y", Integer.toString(localStasis.getY()));
                 p.setProperty("stasis.z", Integer.toString(localStasis.getZ()));
             }
+            put(p, "home.recovery.name", preferredRecoveryHome);
             p.setProperty("role", savedRole == null ? "" : savedRole);
             put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
             put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
