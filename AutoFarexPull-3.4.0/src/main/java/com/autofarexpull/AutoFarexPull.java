@@ -2284,12 +2284,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimAt(player, Vec3d.ofCenter(nav.request.pos));
         HitResult targetHit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
         if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
-            mc.interactionManager.cancelBlockBreaking();
-            rescueBreakingBlock = null;
-            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             int visibleAccessPoints = 0;
             for (BlockPos candidate : nav.goals) if (canSeeTargetFrom(mc.world, player, candidate, nav.request.pos)) visibleAccessPoints++;
             if (visibleAccessPoints == 1) nav.stayAtAccess = true;
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             beginRescueReturn(mc, nav);
             feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + ".", "gold");
             return;
