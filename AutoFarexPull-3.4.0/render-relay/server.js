@@ -214,7 +214,7 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) send(ws, 'PING');
-  for (const room of rooms.values()) publishProximity(room);
+  publishProximity();
 }, 5000);
 
 server.on('upgrade', (req, socket, head) => {
@@ -285,7 +285,7 @@ wss.on('connection', async (ws, req, url) => {
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
       if (message.startsWith('POS|')) { acceptPosition(ws, room, 'HOST', message); return; }
-      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(room); return; }
+      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(); return; }
       const first = message.indexOf('|');
       if (first < 0) return;
       const type = message.slice(0, first);
