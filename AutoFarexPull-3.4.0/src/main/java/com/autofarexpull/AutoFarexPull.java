@@ -1335,10 +1335,14 @@ remove duplicate retreat        // Finish an AFP-started eating action before re
                 } else {
                     DiscoverEntry e = row.entry;
                     String distance = e.relay ? distanceLabel(e.distance) : "";
-                    button.setMessage(Text.literal("[" + (e.relay ? "INT" : "LAN") + "] "
-                            + (e.online ? "[ONLINE] " : "[OFFLINE] ") + e.name
-                            + (e.room == null ? "" : "  •  " + e.room)
-                            + (distance.isEmpty() ? "" : "  •  " + distance)));
+                    var label = Text.literal(e.relay ? "[ INT ] " : "[ LAN ] ")
+                            .styled(style -> style.withColor(e.relay ? 0x55CCFF : 0x55FF88).withBold(true));
+                    label.append(Text.literal(e.online ? "[ONLINE] " : "[OFFLINE] ")
+                            .styled(style -> style.withColor(e.online ? 0x55FF55 : 0xFF7777)));
+                    label.append(Text.literal(e.name).styled(style -> style.withColor(0xFFFFFF)));
+                    if (e.room != null) label.append(Text.literal("  •  " + e.room).styled(style -> style.withColor(0xAAAAAA)));
+                    if (!distance.isEmpty()) label.append(Text.literal("  •  " + distance).styled(style -> style.withColor(0xFFCC66)));
+                    button.setMessage(label);
                     button.active = true;
                 }
             }
