@@ -2327,9 +2327,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.sprintKey.setPressed(false);
         boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
         mc.options.jumpKey.setPressed(needsJump);
-        if (player.horizontalCollision && tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
-            mc.options.forwardKey.setPressed(false);
-            mc.options.jumpKey.setPressed(false);
+        if (player.horizontalCollision) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
+                mc.options.forwardKey.setPressed(false);
+                mc.options.jumpKey.setPressed(false);
+            } else {
+                nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+                nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+                if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
+            }
         }
     }
 
