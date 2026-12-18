@@ -672,7 +672,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
         if (player != null && mc.world != null) {
-            discoveryPosition = player.getPos();
+            discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
                     : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
             String fingerprintSource = serverKey + "|" + mc.world.getRegistryKey().getValue();
@@ -724,7 +724,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        Vec3d current = player.getPos();
+        Vec3d current = player.getEntityPos();
         RegistryKey<World> dimension = mc.world.getRegistryKey();
         if (!homeRecoveryActive && lastObservedPosition != null && lastObservedDimension != null) {
             boolean died = lastObservedAlive && !player.isAlive();
@@ -827,7 +827,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryNextActionAt = now + 3000L;
             return;
         }
-        Vec3d actual = mc.player.getPos();
+        Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
         boolean exactPosition = Math.abs(actual.x - homeRecoveryTarget.x) <= 0.01
                 && Math.abs(actual.y - homeRecoveryTarget.y) <= 0.01
@@ -859,7 +859,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
         if (autoFoodActive) {
             if (player.isUsingItem()) return;
-            if (autoFoodReturnSlot >= 0) player.getInventory().selectedSlot = autoFoodReturnSlot;
+            if (autoFoodReturnSlot >= 0) player.getInventory().setSelectedSlot(autoFoodReturnSlot);
             autoFoodActive = false;
             autoFoodReturnSlot = -1;
             autoFoodSelectedSlot = -1;
@@ -881,7 +881,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     for (int h = 0; h < 9; h++) {
                         if (player.getInventory().getStack(h).isEmpty()) { hotbarSlot = h; break; }
                     }
-                    if (hotbarSlot < 0) hotbarSlot = player.getInventory().selectedSlot;
+                    if (hotbarSlot < 0) hotbarSlot = player.getInventory().getSelectedSlot();
                     mc.interactionManager.clickSlot(syncId, inventorySlot, hotbarSlot, SlotActionType.SWAP, player);
                 }
                 mc.interactionManager.clickSlot(syncId, 45, hotbarSlot, SlotActionType.SWAP, player);
@@ -928,11 +928,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (score > bestScore) { bestScore = score; bestSlot = slot; }
             }
             if (bestSlot >= 0 && bestScore > 0.0) {
-                int previousSlot = player.getInventory().selectedSlot;
+                int previousSlot = player.getInventory().getSelectedSlot();
                 if (bestSlot >= 9) {
                     mc.interactionManager.clickSlot(syncId, bestSlot, previousSlot, SlotActionType.SWAP, player);
                 } else {
-                    player.getInventory().selectedSlot = bestSlot;
+                    player.getInventory().setSelectedSlot(bestSlot);
                 }
                 autoFoodReturnSlot = previousSlot;
                 autoFoodSelectedSlot = bestSlot < 9 ? bestSlot : previousSlot;
@@ -946,7 +946,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         // Keep the leading hand empty whenever there is a safe inventory slot available.
         if (!player.getMainHandStack().isEmpty()) {
-            int selected = player.getInventory().selectedSlot;
+            int selected = player.getInventory().getSelectedSlot();
             for (int inventorySlot = 9; inventorySlot < 36; inventorySlot++) {
                 if (player.getInventory().getStack(inventorySlot).isEmpty()) {
                     mc.interactionManager.clickSlot(syncId, inventorySlot, selected, SlotActionType.SWAP, player);
@@ -956,7 +956,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
                 if (player.getInventory().getStack(hotbarSlot).isEmpty()) {
-                    player.getInventory().selectedSlot = hotbarSlot;
+                    player.getInventory().setSelectedSlot(hotbarSlot);
                     lastSmartInventoryAction = now;
                     return;
                 }
@@ -966,7 +966,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         int lowestHotbarSlot = -1;
         double lowestHotbarScore = Double.POSITIVE_INFINITY;
         for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
-            if (hotbarSlot == player.getInventory().selectedSlot) continue;
+            if (hotbarSlot == player.getInventory().getSelectedSlot()) continue;
             double score = inventoryItemScore(player.getInventory().getStack(hotbarSlot));
             if (score < lowestHotbarScore) { lowestHotbarScore = score; lowestHotbarSlot = hotbarSlot; }
         }
@@ -2288,7 +2288,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
         aimAt(player, stasisAimPoint(mc.world, target));
-        HitResult hit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
+        HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
         if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
             mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             restoreView = new RestoreView(oldYaw, oldPitch);
@@ -2315,7 +2315,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
         List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
         if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
-        rescueNavigation = new RescueNavigation(request, player.getPos(), player.getBlockPos().toImmutable(),
+        rescueNavigation = new RescueNavigation(request, player.getEntityPos(), player.getBlockPos().toImmutable(),
                 mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
         rescueBreakingBlock = null;
         if (path.isEmpty()) {
@@ -2351,7 +2351,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
-        HitResult targetHit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
+        HitResult targetHit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
         if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
             int visibleAccessPoints = 0;
             for (BlockPos candidate : nav.goals) if (canSeeTargetFrom(mc.world, player, candidate, nav.request.pos)) visibleAccessPoints++;
@@ -2424,7 +2424,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
             return;
         }
-        double distanceSquared = player.getPos().squaredDistanceTo(nav.origin);
+        double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
         if (distanceSquared > 0.04) {
             aimHorizontallyAt(player, nav.origin);
             mc.options.forwardKey.setPressed(true);
@@ -2438,7 +2438,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc.player;
         if (player == null) { rescueNavigation = null; return; }
         if (nav.stayAtAccess) {
-            hostAnchor = player.getPos();
+            hostAnchor = player.getEntityPos();
             hostAnchorDimension = mc.world.getRegistryKey();
             savedHostX = hostAnchor.x; savedHostY = hostAnchor.y; savedHostZ = hostAnchor.z;
             savePersistentSettings();
