@@ -18,6 +18,8 @@ const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
 const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 const rooms = new Map();
+const livePeers = new Map();
+const livePositions = new Map();
 
 function clean(value, max = 32) {
   return String(value || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, max);
@@ -31,31 +33,30 @@ function send(ws, value) {
 function closeQuietly(ws, code, reason) {
   try { if (ws && ws.readyState < WebSocket.CLOSING) ws.close(code, reason); } catch (_) { }
 }
-function publishProximity(room) {
+function publishProximity() {
   const now = Date.now();
-  for (const [id, position] of room.positions) {
-    if (now - position.updatedAt > POSITION_TTL_MS) room.positions.delete(id);
+  for (const [key, position] of livePositions) {
+    if (now - position.updatedAt > POSITION_TTL_MS) livePositions.delete(key);
   }
-  const participants = [{ id: 'HOST', ws: room.host }, ...[...room.clients.entries()].map(([id, ws]) => ({ id, ws }))];
-  for (const participant of participants) {
-    if (!participant.ws || participant.ws.readyState !== WebSocket.OPEN) continue;
-    const origin = room.positions.get(participant.id);
-    send(participant.ws, 'PROX_RESET');
+  for (const [key, ws] of livePeers) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) continue;
+    const origin = livePositions.get(key);
+    send(ws, 'PROX_RESET');
     if (!origin || now - origin.updatedAt > POSITION_TTL_MS) continue;
     const nearby = [];
-    for (const other of participants) {
-      if (other.id === participant.id || !other.ws || other.ws.readyState !== WebSocket.OPEN) continue;
-      const target = room.positions.get(other.id);
+    for (const [otherKey, otherWs] of livePeers) {
+      if (otherKey === key || !otherWs || otherWs.readyState !== WebSocket.OPEN) continue;
+      const target = livePositions.get(otherKey);
       if (!target || now - target.updatedAt > POSITION_TTL_MS) continue;
       const dx = origin.x - target.x;
       const dy = origin.y - target.y;
       const dz = origin.z - target.z;
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
-      nearby.push({ id: other.id, bucket, distance });
+      nearby.push({ id: otherKey, bucket, distance });
     }
     nearby.sort((a, b) => a.distance - b.distance);
-    for (const item of nearby) send(participant.ws, `PROX|${item.id}|${item.bucket}`);
+    for (const item of nearby) send(ws, `PROX|${item.id}|${item.bucket}`);
   }
 }
 function acceptPosition(ws, room, id, message) {
@@ -67,9 +68,11 @@ function acceptPosition(ws, room, id, message) {
   if (![x, y, z].every(Number.isFinite) || Math.abs(x) > MAX_COORDINATE ||
       Math.abs(y) > MAX_COORDINATE || Math.abs(z) > MAX_COORDINATE) return;
   ws._afpLastPositionAt = now;
-  room.positions.set(id, { x, y, z, updatedAt: now });
+  const key = ws._afpPeerKey;
+  if (!key || livePeers.get(key) !== ws) return;
+  livePositions.set(key, { x, y, z, updatedAt: now });
   // Coordinates are transient process memory only. Never log or persist these values.
-  publishProximity(room);
+  publishProximity();
 }
 
 function supabaseHeaders(extra = {}) {
@@ -265,6 +268,8 @@ wss.on('connection', async (ws, req, url) => {
     room.host = ws;
     ws._afpRole = 'host';
     ws._afpRoom = roomCode;
+    ws._afpPeerKey = roomCode + ':HOST';
+    livePeers.set(ws._afpPeerKey, ws);
     send(ws, `READY|${roomCode}`);
     for (const [id, client] of room.clients) {
       if (client.readyState === WebSocket.OPEN) {
@@ -280,7 +285,7 @@ wss.on('connection', async (ws, req, url) => {
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
       if (message.startsWith('POS|')) { acceptPosition(ws, room, 'HOST', message); return; }
-      if (message === 'POS_CLEAR') { room.positions.delete('HOST'); publishProximity(room); return; }
+      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(room); return; }
       const first = message.indexOf('|');
       if (first < 0) return;
       const type = message.slice(0, first);
@@ -310,6 +315,8 @@ wss.on('connection', async (ws, req, url) => {
     ws._afpRole = 'client';
     ws._afpRoom = roomCode;
     ws._afpClientId = clientId;
+    ws._afpPeerKey = roomCode + ':' + clientId;
+    livePeers.set(ws._afpPeerKey, ws);
     send(ws, `READY|${roomCode}`);
     if (room.host && room.host.readyState === WebSocket.OPEN) {
       send(ws, 'STATUS|ONLINE');
@@ -322,7 +329,7 @@ wss.on('connection', async (ws, req, url) => {
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
       if (message.startsWith('POS|')) { acceptPosition(ws, room, clientId, message); return; }
-      if (message === 'POS_CLEAR') { room.positions.delete(clientId); publishProximity(room); return; }
+      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(room); return; }
       if (message.startsWith('DATA|')) {
         const payload = message.slice(5);
         if (room.host && room.host.readyState === WebSocket.OPEN) {
