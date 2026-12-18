@@ -3,7 +3,7 @@ name: AFP 3.7.3 Build
 on:
   push:
     branches:
-      - feature/afp-3.7.3-inventory-pull-overhaul
+      - feature/afp-3.7.3-host-inventory-discover-recovery
 
 concurrency:
   group: afp-3.7.3-build
