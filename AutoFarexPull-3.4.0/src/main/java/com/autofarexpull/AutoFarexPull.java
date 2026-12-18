@@ -1334,9 +1334,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String query = searchField == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
             List<DiscoverEntry> entries = new ArrayList<>();
             for (DiscoverEntry entry : DISCOVER_ENTRIES) {
-                String distance = entry.relay
-                        ? relayProximity.getOrDefault(entry.room + ":HOST", "UNKNOWN")
-                        : entry.distance;
+                String distance = entry.relay ? relayDistanceForRoom(entry.room) : entry.distance;
                 entries.add(new DiscoverEntry(entry.name, entry.room, entry.address,
                         entry.relay, entry.online, distance));
             }
@@ -1388,6 +1386,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                     button.active = true;
                 }
             }
+        }
+
+        private static String relayDistanceForRoom(String room) {
+            if (room == null) return "UNKNOWN";
+            String hostDistance = relayProximity.get(room + ":HOST");
+            if (hostDistance != null) return hostDistance;
+            // PROX identifies individual peers, not only room hosts. In the current room
+            // the other player is usually room:clientId, so use the nearest peer in that room.
+            String prefix = room + ":";
+            return relayProximity.entrySet().stream()
+                    .filter(entry -> entry.getKey().startsWith(prefix))
+                    .map(Map.Entry::getValue)
+                    .min(Comparator.comparingDouble(DiscoverScreen::distanceRank))
+                    .orElse("UNKNOWN");
         }
 
         private static double distanceRank(String value) {
