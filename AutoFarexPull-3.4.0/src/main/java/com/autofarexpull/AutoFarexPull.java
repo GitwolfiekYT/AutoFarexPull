@@ -170,6 +170,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
     private static RegistryKey<World> homeRecoveryDimension;
+    private static Vec3d homeRecoveryCommandStartPosition;
+    private static RegistryKey<World> homeRecoveryCommandStartDimension;
     private static volatile String preferredRecoveryHome;
     private static volatile String lastConnectedHostName, lastConnectedRoom, lastConnectedAddress, lastConnectedRelayUrl;
     private static RescueNavigation rescueNavigation;
@@ -785,6 +787,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryNames = List.of();
         homeRecoveryIndex = 0;
         homeRecoveryCommandIssued = false;
+        homeRecoveryCommandStartPosition = null;
+        homeRecoveryCommandStartDimension = null;
         homeRecoveryTabFallbackRequested = false;
         homeRecoverySuggestionsPending = false;
         homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
@@ -934,6 +938,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!homeRecoveryCommandIssued) {
             String home = homeRecoveryNames.get(homeRecoveryIndex);
             feedback("Пробую /home " + home + " (" + (homeRecoveryIndex + 1) + "/" + homeRecoveryNames.size() + ").", "aqua");
+            homeRecoveryCommandStartPosition = mc.player.getEntityPos();
+            homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
             mc.getNetworkHandler().sendChatCommand("home " + home);
             homeRecoveryCommandIssued = true;
             homeRecoveryNextActionAt = now + 7000L;
@@ -941,17 +947,30 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
-        // Server /home plugins may place the player a little away from the saved center.
-        // An 8-block radius tolerates common server-side home spawn offsets without accepting a distant base.
+        // Once a home was verified against the original position, trust that saved name on
+        // later recoveries. The home plugin may move its spawn point or apply random offsets.
+        // We only require evidence that /home actually moved Farex away from the /spawn point.
+        boolean knownHomeMoved = homeRecoveryIndex == 0
+                && preferredRecoveryHome != null
+                && preferredRecoveryHome.equals(homeRecoveryNames.get(homeRecoveryIndex))
+                && homeRecoveryCommandStartPosition != null
+                && ((homeRecoveryCommandStartDimension != null && mc.world != null
+                    && !homeRecoveryCommandStartDimension.equals(mc.world.getRegistryKey()))
+                    || actual.squaredDistanceTo(homeRecoveryCommandStartPosition) >= 16.0);
+        // First-time discovery still compares against the position Farex had before /spawn.
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
-        if (sameDimension && exactPosition) {
+        if ((sameDimension && exactPosition) || knownHomeMoved) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             savePersistentSettings();
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
             lastObservedPosition = actual;
             lastObservedDimension = mc.world.getRegistryKey();
-            feedback("Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
+            homeRecoveryCommandStartPosition = null;
+            homeRecoveryCommandStartDimension = null;
+            feedback(knownHomeMoved
+                    ? "Проверенный дом /home " + preferredRecoveryHome + " успешно восстановил позицию. Использую его первым."
+                    : "Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
             return;
         }
         feedback("/home " + homeRecoveryNames.get(homeRecoveryIndex) + " не совпал с исходными координатами. Проверяю следующий дом.", "yellow");
@@ -1511,10 +1530,10 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("ПОИСК ХОСТОВ  •  ЛОКАЛЬНАЯ СЕТЬ + ИНТЕРНЕТ"),
-                    width / 2, 72, 0xAAAAAA);
+                    width / 2, 72, 0xFFAAAAAA);
             for (int i = 0; i < rowButtons.size(); i++) {
                 int index = scrollOffset + i;
                 if (index >= rows.size()) continue;
@@ -2211,7 +2230,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFF);
             if ("general".equals(tab)) {
-                context.fill(width / 2 - 153, 70, width / 2 + 153, 93, 0xCC101820);
                 context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFF);
                 String visibleRoom = HOST_RUNNING.get()
                         ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
@@ -2226,15 +2244,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
                         width / 2, 202, 0xFFFFFF);
             } else if ("client".equals(tab)) {
-                context.fill(width / 2 - 153, 116, width / 2 + 153, 140, 0xCC101820);
                 context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
-                context.fill(width / 2 - 153, 206, width / 2 + 153, 230, 0xCC101820);
                 context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0x888888);
             } else {
-                context.fill(width / 2 - 153, 46, width / 2 + 153, 68, 0xCC101820);
                 context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
@@ -2393,8 +2408,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
-                    width / 2, 66, 0x55FFFF);
-            context.fill(24, 82, width - 24, height - 58, 0xEE101820);
+                    width / 2, 66, 0xFF55FFFF);
             List<String> lines = wrappedLines();
             int maxLines = Math.max(1, (height - 142) / 12);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.size() - maxLines)));
