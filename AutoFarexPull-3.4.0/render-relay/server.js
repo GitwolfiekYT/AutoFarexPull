@@ -61,6 +61,7 @@ function publishProximity() {
 }
 function acceptPosition(ws, room, id, message) {
   const now = Date.now();
+  if (ws._afpRole === 'client' && !ws._afpAuthorized) return;
   if (now - (ws._afpLastPositionAt || 0) < POSITION_MIN_INTERVAL_MS) return;
   const fields = message.split('|');
   if (fields.length !== 4) return;
@@ -284,6 +285,11 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
+      if (message.startsWith('AUTH|')) {
+        const authorized = room.clients.get(message.slice(5));
+        if (authorized) { authorized._afpAuthorized = true; publishProximity(); }
+        return;
+      }
       if (message.startsWith('POS|')) { acceptPosition(ws, room, 'HOST', message); return; }
       if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(); return; }
       const first = message.indexOf('|');
@@ -301,7 +307,7 @@ wss.on('connection', async (ws, req, url) => {
       livePeers.delete(ws._afpPeerKey);
       livePositions.delete(ws._afpPeerKey);
       publishProximity();
-      for (const client of room.clients.values()) send(client, 'STATUS|WAITING');
+      for (const client of room.clients.values()) { client._afpAuthorized = false; send(client, 'STATUS|WAITING'); }
     });
     ws.on('error', () => { });
     return;
@@ -313,6 +319,7 @@ wss.on('connection', async (ws, req, url) => {
     if (room.clients.size >= MAX_CLIENTS_PER_ROOM) return closeQuietly(ws, 1013, 'room full');
     const clientId = randomUUID().replace(/-/g, '').slice(0, 20);
     room.clients.set(clientId, ws);
+    ws._afpAuthorized = false;
     ws._afpRole = 'client';
     ws._afpRoom = roomCode;
     ws._afpClientId = clientId;
