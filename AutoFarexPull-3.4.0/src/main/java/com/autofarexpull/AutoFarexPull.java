@@ -2370,7 +2370,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc.player;
         if (player == null) { rescueNavigation = null; return; }
         if (nav.stayAtAccess) {
-            finishRescueNavigation(mc, nav, "До люка удалось добраться только с одной стороны. Остаюсь на безопасной позиции.");
+            hostAnchor = player.getPos();
+            hostAnchorDimension = mc.world.getRegistryKey();
+            savedHostX = hostAnchor.x; savedHostY = hostAnchor.y; savedHostZ = hostAnchor.z;
+            savePersistentSettings();
+            finishRescueNavigation(mc, nav, "До люка удалось добраться только с одной стороны. Остаюсь на этой позиции и обновляю точку возврата.");
             return;
         }
         mc.options.forwardKey.setPressed(false);
