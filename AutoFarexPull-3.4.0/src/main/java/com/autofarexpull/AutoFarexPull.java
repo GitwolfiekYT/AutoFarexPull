@@ -833,7 +833,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
             if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
-            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
                 Thread t = new Thread(() -> {
@@ -880,7 +880,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (msg.startsWith("READY|")) ready.countDown();
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
                 else if (msg.equals("PROX_RESET")) relayProximity.clear();
-                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); }
+                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 3); if (parts.length == 3) relayProximity.put(parts[1], parts[2]); }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 else if (msg.equals("STATUS|WAITING")) {
                     if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
