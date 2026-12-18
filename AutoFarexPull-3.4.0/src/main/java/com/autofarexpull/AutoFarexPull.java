@@ -959,7 +959,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         double lowestScore = Double.POSITIVE_INFINITY;
         for (int slot = 0; slot < 36; slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isEmpty() || stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0) continue;
+            if (stack.isEmpty() || stack.getCustomName() != null || stack.hasEnchantments() || stack.getMaxDamage() > 0
+                    || stack.get(DataComponentTypes.LORE) != null || stack.get(DataComponentTypes.CUSTOM_DATA) != null
+                    || stack.getRarity().ordinal() >= 2) continue;
             if (!stack.isOf(Items.ROTTEN_FLESH) && !stack.isOf(Items.POISONOUS_POTATO)) continue;
             double score = inventoryItemScore(stack);
             if (score < lowestScore) { lowestScore = score; selected = slot; }
