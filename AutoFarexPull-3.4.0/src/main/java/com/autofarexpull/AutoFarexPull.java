@@ -2825,6 +2825,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (player == null) return;
         if (nav.pathIndex < nav.path.size()) {
             BlockPos waypoint = nav.path.get(nav.pathIndex);
+            if (openDoorOnPath(mc, nav, waypoint)) return;
             Vec3d center = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
             double dx = center.x - player.getX(), dz = center.z - player.getZ();
             if (dx * dx + dz * dz < 0.16 && Math.abs(center.y - player.getY()) < 0.75) {
