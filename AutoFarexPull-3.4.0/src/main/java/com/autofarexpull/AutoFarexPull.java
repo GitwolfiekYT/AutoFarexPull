@@ -1984,6 +1984,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "Умный инвентарь выбирает еду по голоду, здоровью и насыщению, сохраняет ценные продукты и сортирует полезные ресурсы в хотбар.",
                 "При заполнении инвентаря AFP удаляет только строго распознанный мусор; неизвестные, названные, зачарованные и прочные предметы защищены.",
                 "После смерти или дальней телепортации AFP получает имена домов через TAB, сравнивает координаты и запоминает найденный дом.",
+                "Навигация к люку обходит препятствия, при безопасной возможности ломает блоки, а после взаимодействия возвращает Farex на исходное место.",
                 "Настройки сохраняются локально в config игрового экземпляра."
         );
         private static final List<String> HELP = List.of(
@@ -2417,7 +2418,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
         Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
         HitResult hit = world.raycast(new RaycastContext(from, Vec3d.ofCenter(target),
-                RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
+                RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
         return hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target);
     }
 
