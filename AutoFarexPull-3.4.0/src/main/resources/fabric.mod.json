@@ -3,8 +3,10 @@
   "id": "autofarexpull",
   "version": "${version}",
   "name": "AutoFarexPull",
-  "description": "AutoFarexPull — клиентский мод-помощник для Minecraft 1.21.11 (Fabric). Работает в режимах Host и Client: подключение по локальной сети или через интернет Relay.\n\nВозможности: автоматическое спасение и восстановление после смерти или телепортации; Home Recovery — поиск и возврат домой; умная навигация с обходом препятствий и взаимодействием с дверями; Smart Inventory с приоритетами предметов и защитой тотема; Discover — поиск игроков и комнат по LAN и Relay; приватное определение близости без раскрытия точных координат; встроенные настройки и справка.\n\nАвтор: wolfiekYT",
-  "authors": [],
+  "description": "AutoFarexPull — клиентский мод-помощник для Minecraft 1.21.11 (Fabric). Работает в режимах Host и Client: подключение по локальной сети или через интернет Relay.\n\nВозможности: автоматическое спасение и восстановление после смерти или телепортации; Home Recovery — поиск и возврат домой; умная навигация с обходом препятствий и взаимодействием с дверями; Smart Inventory с приоритетами предметов и защитой тотема; Discover — поиск игроков и комнат по LAN и Relay; приватное определение близости без раскрытия точных координат; встроенные настройки и справка.",
+  "authors": [
+    "wolfiekYT"
+  ],
   "contact": {
     "sources": "https://github.com/GitwolfiekYT/AutoFarexPull",
     "issues": "https://github.com/GitwolfiekYT/AutoFarexPull/issues"
@@ -30,5 +32,12 @@
   "suggests": {
     "modmenu": ">=17.0.1"
   },
-  "icon": "assets/autofarexpull/icon.png"
+  "icon": "assets/autofarexpull/icon.png",
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.issues": "https://github.com/GitwolfiekYT/AutoFarexPull/issues"
+      }
+    }
+  }
 }
