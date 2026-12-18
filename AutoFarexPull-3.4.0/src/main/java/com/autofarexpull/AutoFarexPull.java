@@ -767,13 +767,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryCommandIssued = false;
         homeRecoveryTabFallbackRequested = false;
         homeRecoveryNextActionAt = System.currentTimeMillis() + 500L;
-        if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
-            homeRecoveryNames = List.of(preferredRecoveryHome);
-            feedback("Проверяю ранее найденный дом /home " + preferredRecoveryHome + "...", "yellow");
-        } else {
-            feedback("Farex потерял исходную позицию. Получаю список /home через TAB и ищу совпадение координат...", "yellow");
-            requestHomeRecoverySuggestions(mc);
-        }
+        feedback("Farex потерял исходную позицию. Получаю список /home через TAB; сначала проверю ранее найденный дом, затем остальные варианты.", "yellow");
+        requestHomeRecoverySuggestions(mc);
     }
 
     private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
@@ -785,17 +780,26 @@ public final class AutoFarexPull implements ClientModInitializer {
             handler.getCommandDispatcher().getCompletionSuggestions(parse).whenComplete((suggestions, error) -> mc.execute(() -> {
                 if (!homeRecoveryActive) return;
                 if (error != null || suggestions == null) {
-                    homeRecoveryActive = false;
-                    feedback("Не удалось получить TAB-подсказки /home. Автоматический перебор отменён.", "red");
+                    if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+                        homeRecoveryNames = List.of(preferredRecoveryHome);
+                        homeRecoveryIndex = 0;
+                        homeRecoveryCommandIssued = false;
+                        homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
+                        feedback("TAB-подсказки недоступны. Проверяю сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
+                    } else {
+                        homeRecoveryActive = false;
+                        feedback("Не удалось получить TAB-подсказки /home; названия домов не буду угадывать.", "red");
+                    }
                     return;
                 }
                 LinkedHashSet<String> names = new LinkedHashSet<>();
+                if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) names.add(preferredRecoveryHome);
                 for (var suggestion : suggestions.getList()) {
                     String name = suggestion.getText().trim();
                     if (name.startsWith("/home ")) name = name.substring(6).trim();
                     else if (name.startsWith("home ")) name = name.substring(5).trim();
                     if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\\n")
-                            && !name.equals(preferredRecoveryHome)) names.add(name);
+                            ) names.add(name);
                 }
                 homeRecoveryNames = List.copyOf(names);
                 homeRecoveryIndex = 0;
@@ -803,9 +807,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
                 if (homeRecoveryNames.isEmpty()) {
                     homeRecoveryActive = false;
-                    feedback("TAB не предложил других домов. Я не буду угадывать названия.", "red");
+                    feedback("TAB не предложил домов. Я не буду угадывать названия.", "red");
                 } else {
-                    feedback("Получено домов через TAB: " + homeRecoveryNames.size() + ". Проверяю их по координатам.", "aqua");
+                    feedback("Получено вариантов /home: " + homeRecoveryNames.size() + ". Проверяю каждый по координатам.", "aqua");
                 }
             }));
         } catch (Exception e) {
@@ -836,6 +840,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!homeRecoveryCommandIssued) {
             String home = homeRecoveryNames.get(homeRecoveryIndex);
+            feedback("Пробую /home " + home + " (" + (homeRecoveryIndex + 1) + "/" + homeRecoveryNames.size() + ").", "aqua");
             mc.getNetworkHandler().sendChatCommand("home " + home);
             homeRecoveryCommandIssued = true;
             homeRecoveryNextActionAt = now + 7000L;
@@ -856,12 +861,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
             return;
         }
+        feedback("/home " + homeRecoveryNames.get(homeRecoveryIndex) + " не совпал с исходными координатами. Проверяю следующий дом.", "yellow");
         homeRecoveryIndex++;
         homeRecoveryCommandIssued = false;
-        if (homeRecoveryIndex >= homeRecoveryNames.size() && preferredRecoveryHome != null && !homeRecoveryTabFallbackRequested) {
-            requestHomeRecoverySuggestions(mc);
-            return;
-        }
         homeRecoveryNextActionAt = now + 1000L;
     }
 
