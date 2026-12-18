@@ -148,6 +148,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int autoFoodReturnSlot = -1;
     private static int autoFoodSelectedSlot = -1;
     private static boolean autoFoodActive;
+    private static int discardRetreatTicks;
+    private static float discardRetreatYaw;
+    private static float discardOriginalYaw;
     private static Vec3d lastObservedPosition;
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
@@ -853,8 +856,23 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc.currentScreen != null || mc.interactionManager == null
-                || player.currentScreenHandler != player.playerScreenHandler) return;
+                || player.currentScreenHandler != player.playerScreenHandler
+                || rescueNavigation != null || returningToAnchor) return;
         long now = System.currentTimeMillis();
+
+        // Move away from the drop point for a short moment so the thrown junk cannot be
+        // immediately collected again. The original view is restored afterwards.
+        if (discardRetreatTicks > 0) {
+            player.setYaw(discardRetreatYaw);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+            if (--discardRetreatTicks == 0) {
+                mc.options.forwardKey.setPressed(false);
+                player.setYaw(discardOriginalYaw);
+            }
+            return;
+        }
 
         // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
         if (autoFoodActive) {
@@ -898,9 +916,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (inventoryFull) {
             int discardSlot = findSafeDiscardSlot(player);
             if (discardSlot >= 0) {
+                discardOriginalYaw = player.getYaw();
+                discardRetreatYaw = discardOriginalYaw + 90.0f;
                 mc.interactionManager.clickSlot(syncId, discardSlot, 1, SlotActionType.THROW, player);
+                discardRetreatTicks = 12;
+                player.setYaw(discardRetreatYaw);
+                mc.options.forwardKey.setPressed(true);
                 lastSmartInventoryAction = now;
-                feedback("Инвентарь заполнен: освобождаю слот от низкоценного мусора.", "yellow");
+                feedback("Инвентарь заполнен: выбрасываю низкоценный мусор в сторону и освобождаю слот.", "yellow");
                 return;
             }
         }
@@ -1195,13 +1218,13 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override protected void init() {
             int center = width / 2;
-            searchField = new TextFieldWidget(textRenderer, center - 150, 48, 300, 20, Text.literal("Поиск"));
+            searchField = new TextFieldWidget(textRenderer, center - 190, 48, 380, 20, Text.literal("Поиск"));
             searchField.setMaxLength(64);
             searchField.setPlaceholder(Text.literal("Никнейм или номер комнаты"));
             searchField.setChangedListener(value -> { scrollOffset = 0; refreshRows(); });
             addDrawableChild(searchField);
             rowButtons.clear();
-            int visible = Math.max(5, Math.min(12, (height - 145) / 25));
+            int visible = Math.max(4, Math.min(12, (height - 150) / 27));
             for (int i = 0; i < visible; i++) {
                 final int rowIndex = i;
                 ButtonWidget button = ButtonWidget.builder(Text.empty(), b -> {
@@ -1211,16 +1234,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (entry == null) return;
                     if (entry.relay) client.setScreen(new ConnectPromptScreen(this, true, entry.room, null));
                     else client.setScreen(new ConnectPromptScreen(this, false, null, entry.address));
-                }).dimensions(center - 150, 82 + i * 25, 300, 22).build();
+                }).dimensions(center - 190, 84 + i * 27, 380, 24).build();
                 rowButtons.add(addDrawableChild(button));
             }
             addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> {
                 scrollOffset = 0; DISCOVER_ENTRIES.clear(); refreshRows();
                 Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-refresh"); lan.setDaemon(true); lan.start();
                 Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-refresh"); relay.setDaemon(true); relay.start();
-            }).dimensions(center - 150, height - 48, 95, 20).build());
+            }).dimensions(center - 190, height - 48, 110, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> { activeDiscoverScreen = null; client.setScreen(parent); })
-                    .dimensions(center + 55, height - 48, 95, 20).build());
+                    .dimensions(center + 80, height - 48, 110, 20).build());
             refreshRows();
         }
 
@@ -1271,9 +1294,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     DiscoverEntry e = row.entry;
                     String status = e.online ? "●" : "○";
                     String distance = e.relay ? distanceLabel(e.distance) : "";
-                    button.setMessage(Text.literal(status + " " + e.name
-                            + (e.room == null ? "" : " • " + e.room) + (distance.isEmpty() ? "" : " • " + distance)
-                            + "   ПОДКЛЮЧИТЬСЯ"));
+                    String transport = e.relay ? "INT" : "LAN";
+                    button.setMessage(Text.literal(status + "  " + e.name
+                            + (e.room == null ? "" : "  •  " + e.room)
+                            + (distance.isEmpty() ? "" : "  •  " + distance)
+                            + "     " + transport));
                     button.active = true;
                 }
             }
@@ -1312,15 +1337,27 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFF);
-            context.drawTextWithShadow(textRenderer, Text.literal("Список обновляется отдельно для LAN и Relay"), width / 2 - 150, 72, 0xAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("ПОИСК ХОСТОВ  •  ЛОКАЛЬНАЯ СЕТЬ + ИНТЕРНЕТ"),
+                    width / 2, 72, 0xAAAAAA);
             for (int i = 0; i < rowButtons.size(); i++) {
                 int index = scrollOffset + i;
-                if (index >= rows.size() || rows.get(index).entry == null) continue;
-                DiscoverEntry entry = rows.get(index).entry;
+                if (index >= rows.size()) continue;
+                DiscoverRow row = rows.get(index);
+                if (row.entry == null) {
+                    context.drawCenteredTextWithShadow(textRenderer, Text.literal(row.heading),
+                            width / 2, 89 + i * 27, 0xFFCC66);
+                    continue;
+                }
+                DiscoverEntry entry = row.entry;
                 String tag = entry.relay ? "INT" : "LAN";
                 int color = entry.relay ? 0x55CCFF : 0x55FF88;
-                context.drawTextWithShadow(textRenderer, Text.literal(tag), width / 2 + 108, 88 + i * 25, color);
+                context.drawTextWithShadow(textRenderer, Text.literal(tag),
+                        width / 2 + 158, 91 + i * 27, color);
+                context.drawTextWithShadow(textRenderer,
+                        Text.literal(entry.online ? "ОНЛАЙН" : "ОФФЛАЙН"),
+                        width / 2 - 182, 91 + i * 27, entry.online ? 0x55FF55 : 0xFF7777);
             }
         }
 
@@ -2091,24 +2128,39 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .dimensions(center - 70, height - 28, 140, 20).build());
         }
 
+        private List<OrderedText> wrappedLines() {
+            List<OrderedText> wrapped = new ArrayList<>();
+            for (String line : (infoSection ? INFO : HELP)) {
+                List<OrderedText> parts = textRenderer.wrapLines(Text.literal(line), Math.max(120, width - 72));
+                if (parts.isEmpty()) wrapped.add(Text.literal("").asOrderedText());
+                else wrapped.addAll(parts);
+            }
+            return wrapped;
+        }
+
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
-            List<String> lines = infoSection ? INFO : HELP;
-            int y = 76;
-            int maxLines = Math.max(1, (height - 120) / 18);
-            for (int i = scroll; i < Math.min(lines.size(), scroll + maxLines); i++) {
-                context.drawTextWithShadow(textRenderer, Text.literal(lines.get(i)), width / 2 - 190, y, 0xDDDDDD);
-                y += 18;
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(infoSection ? "О моде и его возможностях" : "Команды и управление"),
+                    width / 2, 66, 0x55FFFF);
+            List<OrderedText> lines = wrappedLines();
+            int y = 88;
+            int maxLines = Math.max(1, (height - 142) / 12);
+            int end = Math.min(lines.size(), scroll + maxLines);
+            for (int i = scroll; i < end; i++) {
+                context.drawTextWithShadow(textRenderer, lines.get(i), 36, y, 0xDDDDDD);
+                y += 12;
             }
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal((infoSection ? "INFO" : "HELP") + " • " + (scroll + 1) + "/" + lines.size() + " • Колесо мыши — прокрутка"),
+                    Text.literal((infoSection ? "INFO" : "HELP") + " • " + (lines.isEmpty() ? 0 : scroll + 1)
+                            + "/" + lines.size() + " • Колесо мыши — прокрутка"),
                     width / 2, height - 52, 0xAAAAAA);
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            List<String> lines = infoSection ? INFO : HELP;
-            int maxLines = Math.max(1, (height - 120) / 18);
+            List<OrderedText> lines = wrappedLines();
+            int maxLines = Math.max(1, (height - 142) / 12);
             scroll = Math.max(0, Math.min(Math.max(0, lines.size() - maxLines), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
         }
@@ -2393,7 +2445,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         aimHorizontallyAt(player, waypointCenter);
         mc.options.forwardKey.setPressed(true);
         mc.options.sprintKey.setPressed(false);
-        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
+        boolean needsJump = waypoint.getY() > player.getBlockPos().getY()
+                || player.horizontalCollision || player.isTouchingWater();
         mc.options.jumpKey.setPressed(needsJump);
         if (player.horizontalCollision) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
@@ -2421,7 +2474,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             aimHorizontallyAt(player, center);
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
-            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
+            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY()
+                    || player.horizontalCollision || player.isTouchingWater());
             return;
         }
         double distanceSquared = player.getEntityPos().squaredDistanceTo(nav.origin);
@@ -2495,8 +2549,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockState feetState = world.getBlockState(feet);
         BlockState headState = world.getBlockState(feet.up());
         BlockState floorState = world.getBlockState(feet.down());
-        if (feetState.isLiquid() || headState.isLiquid()
-                || feetState.isOf(Blocks.LAVA) || headState.isOf(Blocks.LAVA)
+        if (feetState.isOf(Blocks.LAVA) || headState.isOf(Blocks.LAVA)
                 || feetState.isOf(Blocks.FIRE) || headState.isOf(Blocks.FIRE)
                 || feetState.isOf(Blocks.SOUL_FIRE) || headState.isOf(Blocks.SOUL_FIRE)
                 || feetState.isOf(Blocks.POWDER_SNOW) || headState.isOf(Blocks.POWDER_SNOW)
@@ -2504,6 +2557,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || floorState.isOf(Blocks.SOUL_CAMPFIRE) || floorState.isOf(Blocks.CACTUS)
                 || floorState.isOf(Blocks.SWEET_BERRY_BUSH) || floorState.isOf(Blocks.WITHER_ROSE)
                 || floorState.isOf(Blocks.POWDER_SNOW)) return false;
+
+        // Water is a valid rescue-navigation medium. Allow a swim node when the
+        // player has clear body space; do not require a solid floor below it.
+        if (feetState.isLiquid() || headState.isLiquid()) {
+            return feetState.getCollisionShape(world, feet).isEmpty()
+                    && headState.getCollisionShape(world, feet.up()).isEmpty();
+        }
         return feetState.getCollisionShape(world, feet).isEmpty()
                 && headState.getCollisionShape(world, feet.up()).isEmpty()
                 && !floorState.getCollisionShape(world, feet.down()).isEmpty();
