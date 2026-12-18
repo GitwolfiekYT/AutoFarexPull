@@ -89,7 +89,6 @@ AutoFarexPull (AFP) — клиентский Fabric-мод для Minecraft 1.21
 /afp stop
 /afp enable
 /afp disable
-/afp info
 ```
 
 `/afp disconnect` и `/afp stop` отключают автоматическое восстановление соответствующей последней сессии. Чтобы снова сохранить Host-сессию, запустите `/afp host <пароль>`; для Client — выполните команду подключения.
