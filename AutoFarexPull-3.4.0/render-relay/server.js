@@ -21,6 +21,9 @@ const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 const rooms = new Map();
 const livePeers = new Map();
 const livePositions = new Map();
+const discoverySessions = new Map();
+const DISCOVERY_TIMEOUT_MS = 1800;
+const DISCOVERY_MIN_INTERVAL_MS = 3000;
 
 function clean(value, max = 32) {
   return String(value || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, max);
@@ -66,6 +69,57 @@ function publishProximity() {
     nearby.forEach(item => send(ws, `PROX|${item.id}|${item.bucket}`));
     send(ws, 'PROX_DONE');
   }
+}
+function finishDiscovery(session) {
+  if (!session || session.finished) return;
+  session.finished = true;
+  clearTimeout(session.timer);
+  const ranked = [];
+  for (const host of session.results.values()) {
+    if (host.world !== session.world) continue;
+    const dx = session.x - host.x, dy = session.y - host.y, dz = session.z - host.z;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
+    ranked.push({ room: host.room, name: host.name, bucket, rank: bucket === 'NEAR' ? 0 : bucket === 'MEDIUM' ? 1 : 2 });
+  }
+  ranked.sort((a, b) => a.rank - b.rank || a.room.localeCompare(b.room));
+  for (const item of ranked) send(session.client, `DISCOVER_RESULT|${session.id}|${item.room}|${item.name}|${item.bucket}`);
+  send(session.client, `DISCOVER_DONE|${session.id}`);
+  discoverySessions.delete(session.id);
+}
+function startDiscovery(ws, message) {
+  const fields = message.split('|');
+  if (fields.length !== 6 || !/^[A-Za-z0-9_-]{8,64}$/.test(fields[1]) || !/^[a-f0-9]{64}$/.test(fields[2])) return;
+  const now = Date.now();
+  if (now - (ws._afpLastDiscoverAt || 0) < DISCOVERY_MIN_INTERVAL_MS) return;
+  ws._afpLastDiscoverAt = now;
+  const x = Number(fields[3]), y = Number(fields[4]), z = Number(fields[5]);
+  if (![x, y, z].every(Number.isFinite) || [x, y, z].some(v => Math.abs(v) > MAX_COORDINATE)) return;
+  const session = { id: fields[1], client: ws, world: fields[2], x, y, z, pending: new Set(), results: new Map(), finished: false, timer: null };
+  const old = discoverySessions.get(session.id);
+  if (old) finishDiscovery(old);
+  discoverySessions.set(session.id, session);
+  for (const [roomCode, room] of rooms) {
+    const host = room.host;
+    if (!host || host.readyState !== WebSocket.OPEN) continue;
+    session.pending.add(roomCode);
+    send(host, `DISCOVER|${session.id}`);
+  }
+  session.timer = setTimeout(() => finishDiscovery(session), DISCOVERY_TIMEOUT_MS);
+  if (session.pending.size === 0) finishDiscovery(session);
+}
+function acceptHostDiscoveryResponse(ws, message) {
+  const fields = message.split('|');
+  if (fields.length !== 6 || !/^[A-Za-z0-9_-]{8,64}$/.test(fields[1]) || !/^[a-f0-9]{64}$/.test(fields[2])) return;
+  const session = discoverySessions.get(fields[1]);
+  if (!session || session.finished || !session.pending.has(ws._afpRoom)) return;
+  const x = Number(fields[3]), y = Number(fields[4]), z = Number(fields[5]);
+  if (![x, y, z].every(Number.isFinite) || [x, y, z].some(v => Math.abs(v) > MAX_COORDINATE)) return;
+  const room = rooms.get(ws._afpRoom);
+  if (!room || room.host !== ws) return;
+  session.results.set(ws._afpRoom, { room: ws._afpRoom, name: room.name, world: fields[2], x, y, z });
+  session.pending.delete(ws._afpRoom);
+  if (session.pending.size === 0) finishDiscovery(session);
 }
 function acceptPosition(ws, room, id, message) {
   if (livePeers.size > MAX_PROXIMITY_PEERS) return;
@@ -236,6 +290,21 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', async (ws, req, url) => {
   const role = url.searchParams.get('role');
+  if (role === 'discover') {
+    ws._afpRole = 'discover';
+    send(ws, 'READY|DISCOVER');
+    ws.on('message', raw => {
+      const message = raw.toString();
+      if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
+      if (message === 'PONG') return;
+      if (message.startsWith('DISCOVER_REQ|')) startDiscovery(ws, message);
+    });
+    ws.on('close', () => {
+      for (const session of discoverySessions.values()) if (session.client === ws) finishDiscovery(session);
+    });
+    ws.on('error', () => { });
+    return;
+  }
   const roomCode = clean(url.searchParams.get('room'), 16).toUpperCase();
   if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) return closeQuietly(ws, 1008, 'invalid room');
 
@@ -291,6 +360,7 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
+      if (message.startsWith('DISCOVER_POS|')) { acceptHostDiscoveryResponse(ws, message); return; }
       if (message.startsWith('AUTH|')) {
         const authorized = room.clients.get(message.slice(5));
         if (authorized) { authorized._afpAuthorized = true; publishProximity(); }
