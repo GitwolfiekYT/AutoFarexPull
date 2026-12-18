@@ -2525,6 +2525,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         HitResult hit = player.raycast(reach, 1.0f, false);
         if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) return false;
         BlockPos pos = blockHit.getBlockPos();
+        if (pos.getY() < player.getBlockPos().getY()) return false; // Never mine the floor to reach a target.
         BlockState state = mc.world.getBlockState(pos);
         float hardness = state.getHardness(mc.world, pos);
         if (state.isAir() || hardness < 0.0f || hardness > 2.5f || mc.world.getBlockEntity(pos) != null) return false;
