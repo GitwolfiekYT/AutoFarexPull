@@ -157,6 +157,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static RegistryKey<World> homeRecoveryDimension;
     private static volatile String preferredRecoveryHome;
     private static volatile String lastConnectedHostName, lastConnectedRoom, lastConnectedAddress, lastConnectedRelayUrl;
+    private static volatile Vec3d discoveryPosition;
+    private static volatile String discoveryWorldFingerprint;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -637,6 +639,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         tickHomeRecovery(mc);
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
+        if (player != null && mc.world != null) {
+            discoveryPosition = player.getPos();
+            discoveryWorldFingerprint = worldFingerprint(mc);
+        }
         if (player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
         else checkArmorBreakRescue(player);
@@ -979,7 +985,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     socket.receive(packet);
                     String msg = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8);
                     if ("AFP_DISCOVER".equals(msg)) {
-                        byte[] reply = ("AFP_HOST|" + PORT + "|" + (localLogin == null ? "Farex" : localLogin)).getBytes(StandardCharsets.UTF_8);
+                        Vec3d position = discoveryPosition;
+                        String fingerprint = discoveryWorldFingerprint == null ? "UNKNOWN" : discoveryWorldFingerprint;
+                        String coords = position == null ? "0|0|0" : String.format(Locale.ROOT, "%.4f|%.4f|%.4f", position.x, position.y, position.z);
+                        byte[] reply = ("AFP_HOST|" + PORT + "|" + (localLogin == null ? "Farex" : localLogin)
+                                + "|" + fingerprint + "|" + coords).getBytes(StandardCharsets.UTF_8);
                         socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
                     }
                 }
@@ -1029,6 +1039,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
+        Vec3d localPosition = discoveryPosition;
+        String localFingerprint = discoveryWorldFingerprint;
         Map<String, String> foundHosts = new LinkedHashMap<>();
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.setBroadcast(true); socket.setSoTimeout(350);
@@ -1042,9 +1054,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (value.startsWith("AFP_HOST|")) foundHosts.put(response.getAddress().getHostAddress(), value.substring(9));
             }
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
-                String[] details = host.getValue().split("\\|", 2);
+                String[] details = host.getValue().split("\\|", 6);
                 String hostLogin = details.length > 1 ? details[1] : "<никнейм>";
-                addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, "UNKNOWN"));
+                String distance = "UNKNOWN";
+                if (localPosition != null && localFingerprint != null && details.length >= 6
+                        && localFingerprint.equals(details[2])) {
+                    try {
+                        double dx = localPosition.x - Double.parseDouble(details[3]);
+                        double dy = localPosition.y - Double.parseDouble(details[4]);
+                        double dz = localPosition.z - Double.parseDouble(details[5]);
+                        distance = "LAN:" + Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+                    } catch (NumberFormatException ignored) { }
+                }
+                addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, distance));
             }
             if (foundHosts.isEmpty()) feedback("В локальной сети серверы не найдены.", "yellow");
         } catch (Exception e) { feedback("Не удалось выполнить поиск в локальной сети.", "red"); }
@@ -1173,7 +1195,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             int separator = value.indexOf(':');
             if (separator > 0) try { return Integer.parseInt(value.substring(separator + 1)); } catch (NumberFormatException ignored) { }
             String bucket = separator > 0 ? value.substring(0, separator) : value;
-            return switch (bucket) { case "NEAR" -> 1000; case "MEDIUM" -> 2000; case "FAR" -> 3000; default -> 4000; };
+            return switch (bucket) { case "NEAR" -> 1000; case "MEDIUM" -> 2000; case "FAR" -> 3000; default -> Integer.MAX_VALUE; };
         }
         private static String distanceLabel(String value) {
             String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
