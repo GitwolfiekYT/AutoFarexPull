@@ -138,6 +138,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final String EOF = "\u0000AFP_EOF";
     private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
     private static long lastRelayPositionPublish;
+    private static volatile int reconnectAttempts = 3;
+    private static volatile long reconnectIntervalMillis = 3_600_000L;
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
@@ -401,20 +403,28 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
-                TcpLineConnection connection = null;
-                try {
-                    Socket socket = new Socket();
-                    socket.connect(new InetSocketAddress(host, port), 5000);
-                    connection = new TcpLineConnection(socket);
-                    authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
-                            "Подключено к LAN Host как " + playerName);
-                } catch (Exception e) {
-                    if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
-                    if (connection != null) connection.close();
+            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole) && autoResumeClient) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
+                    TcpLineConnection connection = null;
+                    try {
+                        Socket socket = new Socket();
+                        socket.connect(new InetSocketAddress(host, port), 5000);
+                        connection = new TcpLineConnection(socket);
+                        authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
+                                "Подключено к LAN Host как " + playerName);
+                    } catch (Exception e) {
+                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Попытка (" + attempt + "/" + reconnectAttempts + ") не удалась: " + e.getMessage(), "yellow");
+                    } finally {
+                        if (connection != null) connection.close();
+                    }
+                    if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) return;
+                    if (attempt < reconnectAttempts) {
+                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                    }
                 }
-                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) break;
-                try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient) return;
+                feedback("[LAN] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
         }, "AFP-connect"); t.setDaemon(true); t.start();
     }
@@ -437,20 +447,28 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String relay = relayBaseUrl;
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
-                RelayClientTransport transport = null;
-                try {
-                    relayBaseUrl = relay;
-                    transport = new RelayClientTransport();
-                    transport.connect(relayWebSocketUri("client", room, "Client"));
-                    authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
-                            "[Relay] Подключено к комнате " + room + " как " + playerName);
-                } catch (Exception e) {
-                    if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд.", "yellow");
-                    if (transport != null) transport.close();
+            while (generation == reconnectGeneration && "CLIENT".equals(savedRole) && autoResumeClient) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
+                    RelayClientTransport transport = null;
+                    try {
+                        relayBaseUrl = relay;
+                        transport = new RelayClientTransport();
+                        transport.connect(relayWebSocketUri("client", room, playerName));
+                        authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
+                                "[Relay] Подключено к комнате " + room + " как " + playerName);
+                    } catch (Exception e) {
+                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Попытка (" + attempt + "/" + reconnectAttempts + ") не удалась: " + e.getMessage(), "yellow");
+                    } finally {
+                        if (transport != null) transport.close();
+                    }
+                    if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) return;
+                    if (attempt < reconnectAttempts) {
+                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                    }
                 }
-                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) break;
-                try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient) return;
+                feedback("[Relay] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
         }, "AFP-relay-connect"); t.setDaemon(true); t.start();
     }
