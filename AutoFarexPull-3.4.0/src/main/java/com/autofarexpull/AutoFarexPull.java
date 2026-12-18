@@ -465,20 +465,26 @@ public final class AutoFarexPull implements ClientModInitializer {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     TcpLineConnection connection = null;
                     boolean endedNormally = false;
+                    boolean[] established = {false};
                     try {
                         Socket socket = new Socket();
                         socket.connect(new InetSocketAddress(host, port), 5000);
                         connection = new TcpLineConnection(socket);
                         authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
-                                "Подключено к LAN Host как " + playerName, host, null, host, null);
+                                "Подключено к LAN Host как " + playerName, host, null, host, null, established);
                         endedNormally = true;
                     } catch (Exception e) {
-                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
                     } finally {
                         if (connection != null) connection.close();
                     }
-                    if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole))
-                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
+                    if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                    }
                     if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
                         try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
@@ -517,20 +523,26 @@ public final class AutoFarexPull implements ClientModInitializer {
                 for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
                     RelayClientTransport transport = null;
                     boolean endedNormally = false;
+                    boolean[] established = {false};
                     try {
                         relayBaseUrl = relay;
                         transport = new RelayClientTransport();
                         transport.connect(relayWebSocketUri("client", room, playerName));
                         authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
-                                "[Relay] Подключено к комнате " + room + " как " + playerName, room, room, null, relay);
+                                "[Relay] Подключено к комнате " + room + " как " + playerName, room, room, null, relay, established);
                         endedNormally = true;
                     } catch (Exception e) {
-                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
                     } finally {
                         if (transport != null) transport.close();
                     }
-                    if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole))
-                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + attempt + "/" + reconnectAttempts + ")", "yellow");
+                    if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
+                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
+                        else if (established[0] && manualCycle) attempt = reconnectAttempts;
+                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение. Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")", "yellow");
+                    }
                     if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
                         try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
@@ -555,12 +567,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage,
-                                                  String lastName, String lastRoom, String lastAddress, String lastRelayUrl) throws Exception {
+                                                  String lastName, String lastRoom, String lastAddress, String lastRelayUrl,
+                                                  boolean[] established) throws Exception {
         // Publish the transport before the handshake so /afp disconnect can cancel a client
         // that is waiting for an offline Host to return.
         clientConnection = connection; connectedName = login;
         try {
             performHandshake(connection, login, password);
+            established[0] = true;
             lastConnectedHostName = lastName;
             lastConnectedRoom = lastRoom;
             lastConnectedAddress = lastAddress;
