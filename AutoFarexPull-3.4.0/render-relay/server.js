@@ -10,6 +10,9 @@ const PORT = Number(process.env.PORT || 10000);
 const MAX_CLIENTS_PER_ROOM = Number(process.env.MAX_CLIENTS_PER_ROOM || 20);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 500);
 const MAX_MESSAGE_BYTES = 8192;
+const POSITION_TTL_MS = 15000;
+const POSITION_MIN_INTERVAL_MS = 750;
+const MAX_COORDINATE = 30000000;
 const DATA_FILE = process.env.AFP_DATA_FILE || path.join(__dirname, 'data', 'rooms.json');
 const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
@@ -28,6 +31,47 @@ function send(ws, value) {
 function closeQuietly(ws, code, reason) {
   try { if (ws && ws.readyState < WebSocket.CLOSING) ws.close(code, reason); } catch (_) { }
 }
+function publishProximity(room) {
+  const now = Date.now();
+  for (const [id, position] of room.positions) {
+    if (now - position.updatedAt > POSITION_TTL_MS) room.positions.delete(id);
+  }
+  const participants = [{ id: 'HOST', ws: room.host }, ...[...room.clients.entries()].map(([id, ws]) => ({ id, ws }))];
+  for (const participant of participants) {
+    if (!participant.ws || participant.ws.readyState !== WebSocket.OPEN) continue;
+    const origin = room.positions.get(participant.id);
+    send(participant.ws, 'PROX_RESET');
+    if (!origin || now - origin.updatedAt > POSITION_TTL_MS) continue;
+    const nearby = [];
+    for (const other of participants) {
+      if (other.id === participant.id || !other.ws || other.ws.readyState !== WebSocket.OPEN) continue;
+      const target = room.positions.get(other.id);
+      if (!target || now - target.updatedAt > POSITION_TTL_MS) continue;
+      const dx = origin.x - target.x;
+      const dy = origin.y - target.y;
+      const dz = origin.z - target.z;
+      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
+      nearby.push({ id: other.id, bucket, distance });
+    }
+    nearby.sort((a, b) => a.distance - b.distance);
+    for (const item of nearby) send(participant.ws, `PROX|${item.id}|${item.bucket}`);
+  }
+}
+function acceptPosition(ws, room, id, message) {
+  const now = Date.now();
+  if (now - (ws._afpLastPositionAt || 0) < POSITION_MIN_INTERVAL_MS) return;
+  const fields = message.split('|');
+  if (fields.length !== 4) return;
+  const x = Number(fields[1]), y = Number(fields[2]), z = Number(fields[3]);
+  if (![x, y, z].every(Number.isFinite) || Math.abs(x) > MAX_COORDINATE ||
+      Math.abs(y) > MAX_COORDINATE || Math.abs(z) > MAX_COORDINATE) return;
+  ws._afpLastPositionAt = now;
+  room.positions.set(id, { x, y, z, updatedAt: now });
+  // Coordinates are transient process memory only. Never log or persist these values.
+  publishProximity(room);
+}
+
 function supabaseHeaders(extra = {}) {
   return {
     // Supabase's new sb_secret_* keys are opaque API keys, not JWTs.
@@ -99,7 +143,8 @@ async function loadRooms() {
           name: clean(row.display_name || 'Host', 32),
           ownerHash: row.owner_hash,
           host: null,
-          clients: new Map()
+          clients: new Map(),
+          positions: new Map()
         });
       }
     }
@@ -137,16 +182,25 @@ const server = http.createServer((req, res) => {
       rooms: rooms.size
     }));
   }
-  if (req.method === 'GET' && url.pathname === '/rooms') {
-    const lines = [];
+  if (req.method === 'GET' && (url.pathname === '/rooms' || url.pathname === '/rooms.json')) {
+    const entries = [];
     for (const [code, room] of rooms) {
-      lines.push(`${code}|${room.name}|${room.clients.size}|${room.host?.readyState === WebSocket.OPEN ? 'online' : 'waiting'}`);
+      const online = room.host?.readyState === WebSocket.OPEN;
+      entries.push({
+        room: code,
+        name: room.name,
+        status: online ? 'online' : 'offline',
+        clients: [...room.clients.values()].filter(client => client.readyState === WebSocket.OPEN).length,
+        transport: 'INT'
+      });
     }
     res.writeHead(200, {
-      'content-type': 'text/plain; charset=utf-8',
+      'content-type': url.pathname.endsWith('.json') ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
       'cache-control': 'no-store',
       'access-control-allow-origin': '*'
     });
+    if (url.pathname.endsWith('.json')) return res.end(JSON.stringify({ rooms: entries }));
+    const lines = entries.map(room => `${room.room}|${room.name}|${room.clients}|${room.status === 'online' ? 'online' : 'waiting'}`);
     return res.end(lines.length ? `${lines.join('\n')}\n` : '');
   }
   res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
@@ -156,7 +210,8 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) send(ws, 'PING');
-}, 30000);
+  for (const room of rooms.values()) publishProximity(room);
+}, 5000);
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -222,6 +277,8 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
+      if (message.startsWith('POS|')) { acceptPosition(ws, room, 'HOST', message); return; }
+      if (message === 'POS_CLEAR') { room.positions.delete('HOST'); publishProximity(room); return; }
       const first = message.indexOf('|');
       if (first < 0) return;
       const type = message.slice(0, first);
@@ -234,6 +291,8 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('close', () => {
       if (room.host !== ws) return;
       room.host = null;
+      room.positions.delete('HOST');
+      publishProximity(room);
       for (const client of room.clients.values()) send(client, 'STATUS|WAITING');
     });
     ws.on('error', () => { });
@@ -260,6 +319,8 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') return;
+      if (message.startsWith('POS|')) { acceptPosition(ws, room, clientId, message); return; }
+      if (message === 'POS_CLEAR') { room.positions.delete(clientId); publishProximity(room); return; }
       if (message.startsWith('DATA|')) {
         const payload = message.slice(5);
         if (room.host && room.host.readyState === WebSocket.OPEN) {
@@ -273,6 +334,8 @@ wss.on('connection', async (ws, req, url) => {
     });
     ws.on('close', () => {
       if (room.clients.get(clientId) === ws) room.clients.delete(clientId);
+      room.positions.delete(clientId);
+      publishProximity(room);
       if (room.host) send(room.host, `LEAVE|${clientId}`);
     });
     ws.on('error', () => { });
