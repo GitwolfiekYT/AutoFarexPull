@@ -2696,6 +2696,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         nav.path = nextPath;
         nav.pathIndex = nextPath.size() > 1 ? 1 : 0;
         nav.activeAccessGoal = nextPath.get(nextPath.size() - 1).toImmutable();
+        nav.waitingForAimSync = false;
+        nav.aimSyncTicks = 0;
         nav.lastProgressPosition = player.getEntityPos();
         nav.stuckTicks = 0;
         nav.accessWaitTicks = 0;
@@ -2708,11 +2710,25 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || nav.activeAccessGoal == null || nav.pathIndex < nav.path.size()
                 || !player.getBlockPos().equals(nav.activeAccessGoal)) return false;
 
+        // The server validates reach and hit direction using the last rotation packet.
+        // Set the view first, keep the player stationary, and allow that rotation to be
+        // sent before transmitting the block interaction packet.
+        releaseReturnKeys(mc);
+        mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
         aimAt(player, stasisAimPoint(mc.world, nav.request.pos));
+        if (!nav.waitingForAimSync) {
+            nav.waitingForAimSync = true;
+            nav.aimSyncTicks = 0;
+            return true;
+        }
+        if (++nav.aimSyncTicks < 2) return true;
+
         HitResult hit = player.raycast((float) player.getBlockInteractionRange(), 1.0f, false);
         if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
             var result = mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             if (result.isAccepted()) {
+                nav.waitingForAimSync = false;
                 beginRescueReturn(mc, nav);
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
@@ -2721,8 +2737,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         // A rejected interaction is tied to this exact standing position. Do not
-        // aim/interact again from here on the next tick: mark this side failed and
-        // physically path to another side before issuing another packet.
+        // repeat it here: mark this side failed and physically path to another side.
+        nav.waitingForAimSync = false;
         nav.rejectedAccessGoals.add(nav.activeAccessGoal.toImmutable());
         if (!nav.accessRejectionReported) {
             feedback("Сервер отклонил взаимодействие с этой стороны. Перехожу к другой стороне точки спасения.", "yellow");
@@ -3155,6 +3171,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockPos activeAccessGoal;
         final Set<BlockPos> rejectedAccessGoals = new HashSet<>();
         boolean accessRejectionReported;
+        boolean waitingForAimSync;
+        int aimSyncTicks;
         int doorWaitTicks;
         int doorAttempts;
         BlockPos waitingDoor;
