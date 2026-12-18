@@ -1149,7 +1149,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         double dx = localPosition.x - Double.parseDouble(details[3]);
                         double dy = localPosition.y - Double.parseDouble(details[4]);
                         double dz = localPosition.z - Double.parseDouble(details[5]);
-                        distance = "LAN:" + Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+                        distance = "LAN:" + String.format(Locale.ROOT, "%.2f", Math.sqrt(dx * dx + dy * dy + dz * dz));
                     } catch (NumberFormatException ignored) { }
                 }
                 addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, distance));
@@ -1233,7 +1233,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (DiscoverEntry entry : entries) randomTieBreakers.put(entry, RANDOM.nextLong());
             entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
                     .thenComparing(e -> e.relay)
-                    .thenComparingInt(e -> distanceRank(e.distance))
+                    .thenComparingDouble(e -> distanceRank(e.distance))
                     .thenComparingLong(randomTieBreakers::get));
             List<DiscoverRow> next = new ArrayList<>();
             DiscoverEntry last = null;
@@ -1276,11 +1276,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
-        private static int distanceRank(String value) {
+        private static double distanceRank(String value) {
+            if (value == null) return Double.POSITIVE_INFINITY;
             int separator = value.indexOf(':');
-            if (separator > 0) try { return Integer.parseInt(value.substring(separator + 1)); } catch (NumberFormatException ignored) { }
+            if (separator > 0) try { return Double.parseDouble(value.substring(separator + 1)); } catch (NumberFormatException ignored) { }
             String bucket = separator > 0 ? value.substring(0, separator) : value;
-            return switch (bucket) { case "NEAR" -> 1000; case "MEDIUM" -> 2000; case "FAR" -> 3000; default -> Integer.MAX_VALUE; };
+            return switch (bucket) { case "NEAR" -> 1000.0; case "MEDIUM" -> 2000.0; case "FAR" -> 3000.0; default -> Double.POSITIVE_INFINITY; };
         }
         private static String distanceLabel(String value) {
             String bucket = value.contains(":") ? value.substring(0, value.indexOf(':')) : value;
