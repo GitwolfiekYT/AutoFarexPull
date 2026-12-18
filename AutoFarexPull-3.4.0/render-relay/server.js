@@ -10,8 +10,6 @@ const PORT = Number(process.env.PORT || 10000);
 const MAX_CLIENTS_PER_ROOM = Number(process.env.MAX_CLIENTS_PER_ROOM || 20);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 500);
 const MAX_MESSAGE_BYTES = 8192;
-const POSITION_TTL_MS = 15000;
-const POSITION_MIN_INTERVAL_MS = 750;
 const MAX_COORDINATE = 30000000;
 const MAX_PROXIMITY_PEERS = Math.max(16, Math.min(1024, Number(process.env.MAX_PROXIMITY_PEERS || 256)));
 const DATA_FILE = process.env.AFP_DATA_FILE || path.join(__dirname, 'data', 'rooms.json');
@@ -20,7 +18,6 @@ const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
 const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 const rooms = new Map();
 const livePeers = new Map();
-const livePositions = new Map();
 const discoverySessions = new Map();
 const DISCOVERY_TIMEOUT_MS = 1800;
 const DISCOVERY_MIN_INTERVAL_MS = 3000;
@@ -36,39 +33,6 @@ function send(ws, value) {
 }
 function closeQuietly(ws, code, reason) {
   try { if (ws && ws.readyState < WebSocket.CLOSING) ws.close(code, reason); } catch (_) { }
-}
-function publishProximity() {
-  if (livePeers.size > MAX_PROXIMITY_PEERS) {
-    for (const ws of livePeers.values()) { send(ws, 'PROX_RESET'); send(ws, 'PROX_DONE'); }
-    return;
-  }
-  const now = Date.now();
-  for (const [key, position] of livePositions) {
-    if (now - position.updatedAt > POSITION_TTL_MS) livePositions.delete(key);
-  }
-  for (const [key, ws] of livePeers) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) continue;
-    const origin = livePositions.get(key);
-    send(ws, 'PROX_RESET');
-    if (!origin || now - origin.updatedAt > POSITION_TTL_MS) { send(ws, 'PROX_DONE'); continue; }
-    const nearby = [];
-    for (const [otherKey, otherWs] of livePeers) {
-      if (otherKey === key || !otherWs || otherWs.readyState !== WebSocket.OPEN) continue;
-      const target = livePositions.get(otherKey);
-      if (!target || now - target.updatedAt > POSITION_TTL_MS || target.world !== origin.world) continue;
-      const dx = origin.x - target.x;
-      const dy = origin.y - target.y;
-      const dz = origin.z - target.z;
-      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const bucket = distance < 128 ? 'NEAR' : distance < 1024 ? 'MEDIUM' : 'FAR';
-      nearby.push({ id: otherKey, bucket, distance });
-    }
-    // Never disclose coordinates or exact distances to clients. Only coarse buckets leave the Relay.
-    // Stable ordering by opaque peer id avoids leaking relative distance through list ordering.
-    nearby.sort((a, b) => a.id.localeCompare(b.id));
-    nearby.forEach(item => send(ws, `PROX|${item.id}|${item.bucket}`));
-    send(ws, 'PROX_DONE');
-  }
 }
 function finishDiscovery(session) {
   if (!session || session.finished) return;
@@ -121,24 +85,6 @@ function acceptHostDiscoveryResponse(ws, message) {
   session.pending.delete(ws._afpRoom);
   if (session.pending.size === 0) finishDiscovery(session);
 }
-function acceptPosition(ws, room, id, message) {
-  if (livePeers.size > MAX_PROXIMITY_PEERS) return;
-  const now = Date.now();
-  if (ws._afpRole === 'client' && !ws._afpAuthorized) return;
-  if (now - (ws._afpLastPositionAt || 0) < POSITION_MIN_INTERVAL_MS) return;
-  const fields = message.split('|');
-  if (fields.length !== 5 || !/^[a-f0-9]{64}$/.test(fields[1])) return;
-  const x = Number(fields[2]), y = Number(fields[3]), z = Number(fields[4]);
-  if (![x, y, z].every(Number.isFinite) || Math.abs(x) > MAX_COORDINATE ||
-      Math.abs(y) > MAX_COORDINATE || Math.abs(z) > MAX_COORDINATE) return;
-  ws._afpLastPositionAt = now;
-  const key = ws._afpPeerKey;
-  if (!key || livePeers.get(key) !== ws) return;
-  livePositions.set(key, { world: fields[1], x, y, z, updatedAt: now });
-  // Coordinates are transient process memory only. Never log or persist these values.
-  publishProximity();
-}
-
 function supabaseHeaders(extra = {}) {
   return {
     // Supabase's new sb_secret_* keys are opaque API keys, not JWTs.
@@ -380,10 +326,8 @@ wss.on('connection', async (ws, req, url) => {
       if (room.host !== ws) return;
       room.host = null;
       livePeers.delete(ws._afpPeerKey);
-      livePositions.delete(ws._afpPeerKey);
       for (const client of room.clients.values()) {
         client._afpAuthorized = false;
-        livePositions.delete(client._afpPeerKey);
         send(client, 'STATUS|WAITING');
       }
     });
