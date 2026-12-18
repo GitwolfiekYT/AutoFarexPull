@@ -2433,18 +2433,27 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (nav.pathIndex >= nav.path.size()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
-            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            List<BlockPos> alternateGoals = nav.goals.stream()
+                    .filter(goal -> !goal.equals(player.getBlockPos())).toList();
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals);
             nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-            if (nav.path.isEmpty() || (nav.path.size() == 1 && nav.goals.contains(player.getBlockPos()))) {
-                abortRescueNavigation(mc, "Не удалось открыть безопасный доступ к точке спасения.");
+            if (nav.path.isEmpty()) {
+                // A route may end at a valid access point while the player's actual
+                // position is still settling. Keep aiming briefly, then try another side.
+                if (nav.goals.contains(player.getBlockPos()) && nav.accessWaitTicks++ < 12) {
+                    releaseReturnKeys(mc);
+                    return;
+                }
+                abortRescueNavigation(mc, "Не удалось открыть безопасный доступ к точке спасения после проверки всех сторон.");
                 return;
             }
+            nav.accessWaitTicks = 0;
         }
         BlockPos waypoint = nav.path.get(nav.pathIndex);
         Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
         double dx = waypointCenter.x - player.getX();
         double dz = waypointCenter.z - player.getZ();
-        if (dx * dx + dz * dz < 0.16 && Math.abs(waypointCenter.y - player.getY()) < 0.75) {
+        if (dx * dx + dz * dz < 0.01 && Math.abs(waypointCenter.y - player.getY()) < 0.25) {
             nav.pathIndex++;
             return;
         }
@@ -2686,6 +2695,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         List<BlockPos> path;
         int pathIndex;
         boolean returning;
+        int accessWaitTicks;
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
