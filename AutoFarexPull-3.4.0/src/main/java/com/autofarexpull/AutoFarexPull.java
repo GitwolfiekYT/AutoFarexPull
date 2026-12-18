@@ -152,8 +152,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int discardRetreatTicks;
     private static float discardRetreatYaw;
     private static float discardOriginalYaw;
-    private static int pendingHandTransferSlot = -1;
-    private static long pendingHandTransferDeadline;
     private static Vec3d lastObservedPosition;
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
@@ -888,16 +886,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Preserve the main-hand stack first; the main hand must be empty during normal operation.
         if (!player.isUsingItem() && !autoFoodActive && !player.getMainHandStack().isEmpty()) {
             int selected = player.getInventory().getSelectedSlot();
-            int destination = pendingHandTransferSlot;
-            if (destination < 0 || !player.getInventory().getStack(destination).isEmpty()) {
-                destination = -1;
-                for (int slot = 0; slot < 36; slot++) {
-                    if (slot != selected && player.getInventory().getStack(slot).isEmpty()) { destination = slot; break; }
-                }
+            int destination = -1;
+            for (int slot = 0; slot < 36; slot++) {
+                if (slot != selected && player.getInventory().getStack(slot).isEmpty()) { destination = slot; break; }
             }
             if (destination < 0) {
-                if (pendingHandTransferSlot >= 0 && now < pendingHandTransferDeadline) return;
-                pendingHandTransferSlot = -1;
                 int discardSlot = findLowestValueDiscardSlot(player, selected);
                 if (discardSlot < 0) return;
                 float yaw = player.getYaw();
@@ -912,7 +905,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 discardRetreatYaw = yaw + 90.0f;
                 discardRetreatTicks = 12;
                 if (rescueNavigation != null) rescueNavigation.path = List.of();
-                pendingHandTransferSlot = -1;
                 lastSmartInventoryAction = now;
                 feedback("Ведущая рука освобождена: выброшен целый стак с минимальным баллом, предмет сохранён в его слоте.", "yellow");
                 return;
@@ -920,26 +912,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             int syncId = player.playerScreenHandler.syncId;
             mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
             mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(destination), 0, SlotActionType.PICKUP, player);
-            pendingHandTransferSlot = -1;
             lastSmartInventoryAction = now;
             feedback("Ведущая рука освобождена: предмет сохранён в инвентаре.", "green");
             return;
         }
-        if (pendingHandTransferSlot >= 0 && now >= pendingHandTransferDeadline) pendingHandTransferSlot = -1;
-
-        if (discardRetreatTicks > 0) {
-            player.setYaw(discardRetreatYaw);
-            mc.options.forwardKey.setPressed(true);
-            mc.options.sprintKey.setPressed(false);
-            mc.options.jumpKey.setPressed(false);
-            if (--discardRetreatTicks == 0) {
-                mc.options.forwardKey.setPressed(false);
-                player.setYaw(discardOriginalYaw);
-            }
-            return;
-        }
-
-        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
+remove duplicate retreat        // Finish an AFP-started eating action before restoring the previously selected (empty) hand.
         if (autoFoodActive) {
             if (player.isUsingItem()) return;
             if (autoFoodReturnSlot >= 0) player.getInventory().setSelectedSlot(autoFoodReturnSlot);
