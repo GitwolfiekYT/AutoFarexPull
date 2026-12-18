@@ -757,8 +757,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         lastObservedAlive = player.isAlive();
     }
 
+    private static void markHomeRecoveryPositionHandled(MinecraftClient mc) {
+        if (mc.player != null && mc.player.isAlive() && mc.world != null) {
+            lastObservedPosition = mc.player.getEntityPos();
+            lastObservedDimension = mc.world.getRegistryKey();
+            lastObservedAlive = true;
+        }
+    }
+
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
-        if (homeRecoveryActive || mc.getNetworkHandler() == null) return;
+        if (homeRecoveryActive) return;
+        if (mc.getNetworkHandler() == null) {
+            markHomeRecoveryPositionHandled(mc);
+            feedback("Home Recovery: сетевое соединение недоступно; автоматический перебор не запущен.", "red");
+            return;
+        }
         homeRecoveryActive = true;
         homeRecoveryTarget = target;
         homeRecoveryDimension = dimension;
@@ -788,6 +801,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         feedback("TAB-подсказки недоступны. Проверяю сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
                     } else {
                         homeRecoveryActive = false;
+                        markHomeRecoveryPositionHandled(mc);
                         feedback("Не удалось получить TAB-подсказки /home; названия домов не буду угадывать.", "red");
                     }
                     return;
@@ -806,6 +820,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 homeRecoveryNextActionAt = System.currentTimeMillis() + 1000L;
                 if (homeRecoveryNames.isEmpty()) {
                     homeRecoveryActive = false;
+                    markHomeRecoveryPositionHandled(mc);
                     feedback("TAB не предложил домов. Я не буду угадывать названия.", "red");
                 } else {
                     feedback("Получено вариантов /home: " + homeRecoveryNames.size() + ". Проверяю каждый по координатам.", "aqua");
@@ -825,6 +840,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
+            markHomeRecoveryPositionHandled(mc);
             feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
             return;
         }
