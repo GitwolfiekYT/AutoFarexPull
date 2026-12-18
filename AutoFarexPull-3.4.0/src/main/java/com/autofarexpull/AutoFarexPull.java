@@ -34,11 +34,13 @@ import net.minecraft.text.ClickEvent;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Style;
 import net.minecraft.util.Hand;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.registry.RegistryKey;
 import org.lwjgl.glfw.GLFW;
 
@@ -158,6 +160,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static RegistryKey<World> homeRecoveryDimension;
     private static volatile String preferredRecoveryHome;
     private static volatile String lastConnectedHostName, lastConnectedRoom, lastConnectedAddress, lastConnectedRelayUrl;
+    private static RescueNavigation rescueNavigation;
+    private static BlockPos rescueBreakingBlock;
     private static volatile Vec3d discoveryPosition;
     private static volatile String discoveryWorldFingerprint;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -639,6 +643,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             spySneakForced = false;
         }
         tickReturnToAnchor(mc);
+        tickRescueNavigation(mc);
         tickHomeRecovery(mc);
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
@@ -669,7 +674,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else sendClient("ESCAPE");
             }
         }
-        if (HOST_RUNNING.get() && !RESCUE_QUEUE.isEmpty()) {
+        if (HOST_RUNNING.get() && rescueNavigation == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) aimAndInteract(mc, request);
         }
@@ -2150,7 +2155,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Walks back to the position where Host was started. This is intentionally conservative. */
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
-        if (!HOST_RUNNING.get() || p == null || mc.world == null) {
+        if (!HOST_RUNNING.get() || rescueNavigation != null || p == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -2218,24 +2223,298 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (target == null) { feedback("У клиента " + request.owner + " не задана точка спасения!", "red"); return; }
         BlockState state = mc.world.getBlockState(target);
         if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
-        Vec3d eye = player.getEyePos(); Vec3d center = Vec3d.ofCenter(target);
-        double dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        float yaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        float pitch = (float)-Math.toDegrees(Math.atan2(dy, horizontal));
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
-        player.setYaw(yaw); player.setPitch(pitch);
-        HitResult hit = player.raycast(5.0, 1.0f, false);
-        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)
-                && isValidStasisBlock(mc.world.getBlockState(target))) {
+        aimAt(player, Vec3d.ofCenter(target));
+        HitResult hit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
+        if (hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target)) {
             mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
             restoreView = new RestoreView(oldYaw, oldPitch);
             feedback("Спасение: " + request.owner + " — взаимодействие с " + stasisType(state) + " " + target.toShortString(), "gold");
+            return;
+        }
+        startRescueNavigation(mc, request, oldYaw, oldPitch);
+    }
+
+    private static void startRescueNavigation(MinecraftClient mc, RescueRequest request, float oldYaw, float oldPitch) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null) return;
+        BlockPos target = request.pos;
+        List<BlockPos> goals = new ArrayList<>();
+        List<BlockPos> visibleGoals = new ArrayList<>();
+        for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (int dy : new int[]{0, 1, -1}) {
+                BlockPos candidate = target.offset(direction).add(0, dy, 0);
+                if (!canStandAt(mc.world, candidate)) continue;
+                if (!goals.contains(candidate)) goals.add(candidate);
+                if (canSeeTargetFrom(mc.world, player, candidate, target) && !visibleGoals.contains(candidate)) visibleGoals.add(candidate);
+            }
+        }
+        List<BlockPos> routeGoals = visibleGoals.isEmpty() ? goals : visibleGoals;
+        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+        if (path.isEmpty() && !routeGoals.equals(goals)) path = findRescuePath(mc.world, player, player.getBlockPos(), goals);
+        rescueNavigation = new RescueNavigation(request, player.getPos(), player.getBlockPos().toImmutable(),
+                mc.world.getRegistryKey(), oldYaw, oldPitch, goals, path, visibleGoals.size() == 1);
+        rescueBreakingBlock = null;
+        if (path.isEmpty()) {
+            feedback("Прямого безопасного пути к точке нет. Проверяю видимые препятствия перед блоком.", "yellow");
         } else {
-            player.setYaw(oldYaw); player.setPitch(oldPitch);
-            feedback("Не удалось точно навестись на люк " + request.owner + ". ПКМ НЕ нажимали.", "red");
+            feedback("Люк вне досягаемости или закрыт препятствием. Прокладываю путь к точке спасения...", "yellow");
         }
     }
+
+    private static void tickRescueNavigation(MinecraftClient mc) {
+        RescueNavigation nav = rescueNavigation;
+        ClientPlayerEntity player = mc.player;
+        if (nav == null) return;
+        if (player == null || mc.world == null || mc.interactionManager == null || mc.currentScreen != null
+                || !mc.world.getRegistryKey().equals(nav.dimension) || !player.isAlive()
+                || System.currentTimeMillis() - nav.startedAt > 60000L) {
+            abortRescueNavigation(mc, "Навигация к точке спасения остановлена.");
+            return;
+        }
+        if (nav.returning) {
+            tickRescueReturn(mc, nav);
+            return;
+        }
+        BlockState targetState = mc.world.getBlockState(nav.request.pos);
+        if (!isValidStasisBlock(targetState)) {
+            abortRescueNavigation(mc, "Точка спасения больше не является люком, кнопкой или рычагом.");
+            return;
+        }
+        aimAt(player, Vec3d.ofCenter(nav.request.pos));
+        HitResult targetHit = player.raycast(mc.interactionManager.getReachDistance(), 1.0f, false);
+        if (targetHit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(nav.request.pos)) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            mc.interactionManager.interactBlock(player, Hand.MAIN_HAND, blockHit);
+            beginRescueReturn(mc, nav);
+            feedback("Спасение: " + nav.request.owner + " — взаимодействие с " + stasisType(targetState) + ".", "gold");
+            return;
+        }
+        if (nav.path.isEmpty()) {
+            if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
+            List<BlockPos> routeGoals = nav.goals;
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), routeGoals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            if (nav.path.isEmpty()) {
+                abortRescueNavigation(mc, "Не найден безопасный путь, а препятствие нельзя безопасно сломать.");
+                return;
+            }
+        }
+        if (nav.pathIndex >= nav.path.size()) {
+            nav.path = findRescuePath(mc.world, player, player.getBlockPos(), nav.goals);
+            nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+            if (nav.path.isEmpty()) {
+                if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
+                abortRescueNavigation(mc, "Не удалось подойти к точке спасения.");
+                return;
+            }
+        }
+        BlockPos waypoint = nav.path.get(nav.pathIndex);
+        Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+        double dx = waypointCenter.x - player.getX();
+        double dz = waypointCenter.z - player.getZ();
+        if (dx * dx + dz * dz < 0.16 && Math.abs(waypointCenter.y - player.getY()) < 0.75) {
+            nav.pathIndex++;
+            return;
+        }
+        aimAt(player, waypointCenter);
+        mc.options.forwardKey.setPressed(true);
+        mc.options.sprintKey.setPressed(false);
+        boolean needsJump = waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision;
+        mc.options.jumpKey.setPressed(needsJump);
+        if (player.horizontalCollision && tryBreakRescueObstruction(mc, nav.request.pos, 3.5f)) {
+            mc.options.forwardKey.setPressed(false);
+            mc.options.jumpKey.setPressed(false);
+        }
+    }
+
+    private static void tickRescueReturn(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null) return;
+        if (nav.pathIndex < nav.path.size()) {
+            BlockPos waypoint = nav.path.get(nav.pathIndex);
+            Vec3d center = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+            double dx = center.x - player.getX(), dz = center.z - player.getZ();
+            if (dx * dx + dz * dz < 0.16 && Math.abs(center.y - player.getY()) < 0.75) {
+                nav.pathIndex++;
+                return;
+            }
+            aimAt(player, center);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY() || player.horizontalCollision);
+            return;
+        }
+        double distanceSquared = player.getPos().squaredDistanceTo(nav.origin);
+        if (distanceSquared > 0.04) {
+            aimAt(player, nav.origin);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.jumpKey.setPressed(player.horizontalCollision);
+            return;
+        }
+        finishRescueNavigation(mc, nav, "Farex вернулся на исходную позицию после спасения.");
+    }
+
+    private static void beginRescueReturn(MinecraftClient mc, RescueNavigation nav) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null) { rescueNavigation = null; return; }
+        if (nav.stayAtAccess) {
+            finishRescueNavigation(mc, nav, "До люка удалось добраться только с одной стороны. Остаюсь на безопасной позиции.");
+            return;
+        }
+        mc.options.forwardKey.setPressed(false);
+        mc.options.jumpKey.setPressed(false);
+        mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        nav.returning = true;
+        nav.path = findRescuePath(mc.world, player, player.getBlockPos(), List.of(nav.originBlock));
+        nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
+        if (nav.path.isEmpty()) {
+            finishRescueNavigation(mc, nav, "Спасение выполнено, но безопасный обратный путь не найден.");
+        }
+    }
+
+    private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
+        releaseReturnKeys(mc);
+        if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        if (mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
+        rescueNavigation = null;
+        feedback(message, "green");
+    }
+
+    private static void abortRescueNavigation(MinecraftClient mc, String message) {
+        releaseReturnKeys(mc);
+        if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+        rescueBreakingBlock = null;
+        rescueNavigation = null;
+        feedback(message, "red");
+    }
+
+    private static void aimAt(ClientPlayerEntity player, Vec3d target) {
+        Vec3d eye = player.getEyePos();
+        double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        player.setYaw((float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+        player.setPitch((float)-Math.toDegrees(Math.atan2(dy, horizontal)));
+    }
+
+    private static boolean canStandAt(World world, BlockPos feet) {
+        BlockState feetState = world.getBlockState(feet);
+        BlockState headState = world.getBlockState(feet.up());
+        BlockState floorState = world.getBlockState(feet.down());
+        return feetState.getCollisionShape(world, feet).isEmpty()
+                && headState.getCollisionShape(world, feet.up()).isEmpty()
+                && floorState.isSolidBlock(world, feet.down());
+    }
+
+    private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
+        Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
+        HitResult hit = world.raycast(new RaycastContext(from, Vec3d.ofCenter(target),
+                RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
+        return hit instanceof BlockHitResult blockHit && blockHit.getBlockPos().equals(target);
+    }
+
+    private static List<BlockPos> findRescuePath(World world, ClientPlayerEntity player, BlockPos start, List<BlockPos> goals) {
+        if (goals.isEmpty()) return List.of();
+        Set<BlockPos> goalSet = new HashSet<>(goals);
+        PriorityQueue<PathNode> open = new PriorityQueue<>(Comparator.comparingDouble(node -> node.cost + pathHeuristic(node.pos, goals)));
+        Map<BlockPos, Integer> costs = new HashMap<>();
+        Map<BlockPos, BlockPos> parents = new HashMap<>();
+        costs.put(start, 0);
+        open.add(new PathNode(start, 0));
+        BlockPos found = null;
+        int expanded = 0;
+        while (!open.isEmpty() && expanded++ < 1200) {
+            PathNode node = open.poll();
+            if (node.cost != costs.getOrDefault(node.pos, Integer.MAX_VALUE)) continue;
+            if (goalSet.contains(node.pos)) { found = node.pos; break; }
+            for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                BlockPos base = node.pos.offset(direction);
+                for (int dy : new int[]{0, 1, -1}) {
+                    BlockPos next = base.add(0, dy, 0);
+                    if (Math.abs(next.getX() - start.getX()) > 24 || Math.abs(next.getZ() - start.getZ()) > 24
+                            || Math.abs(next.getY() - start.getY()) > 4 || !canStandAt(world, next)) continue;
+                    int nextCost = node.cost + (dy == 0 ? 10 : 14);
+                    if (nextCost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
+                    costs.put(next, nextCost);
+                    parents.put(next, node.pos);
+                    open.add(new PathNode(next, nextCost));
+                }
+            }
+        }
+        if (found == null) return List.of();
+        List<BlockPos> path = new ArrayList<>();
+        BlockPos current = found;
+        path.add(current);
+        while (!current.equals(start)) {
+            current = parents.get(current);
+            if (current == null) return List.of();
+            path.add(current);
+        }
+        Collections.reverse(path);
+        return path;
+    }
+
+    private static int pathHeuristic(BlockPos pos, List<BlockPos> goals) {
+        int best = Integer.MAX_VALUE;
+        for (BlockPos goal : goals) {
+            int distance = Math.abs(pos.getX() - goal.getX()) + Math.abs(pos.getY() - goal.getY()) + Math.abs(pos.getZ() - goal.getZ());
+            best = Math.min(best, distance * 10);
+        }
+        return best;
+    }
+
+    private static boolean tryBreakRescueObstruction(MinecraftClient mc, BlockPos target, float reach) {
+        ClientPlayerEntity player = mc.player;
+        if (player == null || mc.world == null || mc.interactionManager == null) return false;
+        HitResult hit = player.raycast(reach, 1.0f, false);
+        if (!(hit instanceof BlockHitResult blockHit) || blockHit.getBlockPos().equals(target)) return false;
+        BlockPos pos = blockHit.getBlockPos();
+        BlockState state = mc.world.getBlockState(pos);
+        float hardness = state.getHardness(mc.world, pos);
+        if (state.isAir() || hardness < 0.0f || hardness > 2.5f || mc.world.getBlockEntity(pos) != null) return false;
+        if (rescueBreakingBlock == null || !rescueBreakingBlock.equals(pos)) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = pos.toImmutable();
+            if (!mc.interactionManager.attackBlock(pos, blockHit.getSide())) {
+                rescueBreakingBlock = null;
+                return false;
+            }
+        } else if (mc.world.getBlockState(pos).isAir()) {
+            mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            return true;
+        } else {
+            mc.interactionManager.updateBlockBreakingProgress(pos, blockHit.getSide());
+        }
+        mc.options.forwardKey.setPressed(false);
+        mc.options.jumpKey.setPressed(false);
+        return true;
+    }
+
+    private static final class RescueNavigation {
+        final RescueRequest request;
+        final Vec3d origin;
+        final BlockPos originBlock;
+        final RegistryKey<World> dimension;
+        final float savedYaw, savedPitch;
+        final List<BlockPos> goals;
+        final boolean stayAtAccess;
+        final long startedAt = System.currentTimeMillis();
+        List<BlockPos> path;
+        int pathIndex;
+        boolean returning;
+        RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
+                         float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
+            this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
+            this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = List.copyOf(goals);
+            this.path = path; this.pathIndex = path.size() > 1 ? 1 : 0; this.stayAtAccess = stayAtAccess;
+        }
+    }
+
+    private record PathNode(BlockPos pos, int cost) { }
 
     private static byte[] derive(char[] password, byte[] salt) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(password, salt, 120_000, 256);
