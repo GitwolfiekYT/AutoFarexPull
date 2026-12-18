@@ -659,14 +659,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendClient("ESCAPE");
             }
         }
-        if (mc.player != null && System.currentTimeMillis() - lastRelayPositionPublish >= 2000L) {
-            lastRelayPositionPublish = System.currentTimeMillis();
-            String position = String.format(Locale.ROOT, "%s|%.6f|%.6f|%.6f", worldFingerprint(mc), mc.player.getX(), mc.player.getY(), mc.player.getZ());
-            RelayHostTransport hostRelay = relayHostTransport;
-            if (hostRelay != null) hostRelay.publishPosition(position);
-            LineConnection clientRelay = clientConnection;
-            if (clientRelay != null) clientRelay.publishPosition(position);
-        }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
@@ -1341,12 +1333,29 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String[] fields = line.split("\\|", 4); if (fields.length < 2) continue;
                 String room = fields[0], host = fields[1];
                 boolean online = fields.length <= 3 || !fields[3].equalsIgnoreCase("waiting");
-                addDiscoverEntry(new DiscoverEntry(host, room, null, true, online,
-                        relayProximity.getOrDefault(room + ":HOST", "UNKNOWN")));
+                addDiscoverEntry(new DiscoverEntry(host, room, null, true, online, "UNKNOWN"));
                 count++;
             }
             if (count == 0) feedback("На Relay пока нет зарегистрированных комнат.", "yellow");
-        } catch (Exception e) { feedback("Relay сейчас недоступен. Проверь подключение к интернету.", "red"); }
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc.player == null || mc.world == null) {
+                feedback("Для поиска по расстоянию нужно находиться в мире Minecraft.", "yellow");
+                return;
+            }
+            Vec3d pos = mc.player.getEntityPos();
+            String world = worldFingerprint(mc);
+            String requestId = UUID.randomUUID().toString().replace("-", "");
+            String wsBase = relayBaseUrl.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://");
+            try (RelayDiscoveryTransport discovery = new RelayDiscoveryTransport(requestId)) {
+                discovery.connect(URI.create(wsBase + "/relay?role=discover"));
+                discovery.request(world, pos);
+                if (!discovery.awaitResults(6, TimeUnit.SECONDS))
+                    feedback("Relay не завершил обнаружение за отведённое время. Полученные серверы оставлены в списке.", "yellow");
+            }
+            refreshDiscoverScreen();
+        } catch (Exception e) {
+            feedback("Relay сейчас недоступен или не поддерживает Discover. Проверь обновление server.js.", "red");
+        }
     }
 
     private record DiscoverEntry(String name, String room, String address, boolean relay, boolean online, String distance) { }
@@ -1464,16 +1473,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private static String relayDistanceForRoom(String room) {
             if (room == null) return "UNKNOWN";
-            String hostDistance = relayProximity.get(room + ":HOST");
-            if (hostDistance != null) return hostDistance;
-            // PROX identifies individual peers, not only room hosts. In the current room
-            // the other player is usually room:clientId, so use the nearest peer in that room.
-            String prefix = room + ":";
-            return relayProximity.entrySet().stream()
-                    .filter(entry -> entry.getKey().startsWith(prefix))
-                    .map(Map.Entry::getValue)
-                    .min(Comparator.comparingDouble(DiscoverScreen::distanceRank))
-                    .orElse("UNKNOWN");
+            return relayProximity.getOrDefault(room, "UNKNOWN");
         }
 
         private static double distanceRank(String value) {
@@ -1668,9 +1668,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.startsWith("DISCOVER|")) {
+                String requestId = msg.substring("DISCOVER|".length());
+                Vec3d position = discoveryPosition;
+                String world = discoveryWorldFingerprint;
+                WebSocket socket = ws;
+                if (HOST_RUNNING.get() && position != null && world != null && socket != null && !socket.isOutputClosed()) {
+                    String payload = String.format(Locale.ROOT, "DISCOVER_POS|%s|%s|%.6f|%.6f|%.6f",
+                            requestId, world, position.x, position.y, position.z);
+                    socket.sendText(payload, true);
+                }
+                return;
+            }
             if (msg.equals("PROX_RESET")) { relayProximity.clear(); return; }
             if (msg.equals("PROX_DONE")) { refreshDiscoverScreen(); return; }
-            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) relayProximity.put(parts[1], parts[2] + ":" + parts[3]); return; }
+            if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); return; }
             if (msg.startsWith("JOIN|")) {
                 String id = msg.substring(5); RelayVirtualConnection c = new RelayVirtualConnection(this, id); clients.put(id, c);
                 Thread t = new Thread(() -> {
@@ -1702,6 +1714,61 @@ public final class AutoFarexPull implements ClientModInitializer {
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); ready.countDown(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "host stopped"); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
     }
+    private static final class RelayDiscoveryTransport implements WebSocket.Listener, AutoCloseable {
+        private final String requestId;
+        private final CountDownLatch ready = new CountDownLatch(1);
+        private final CountDownLatch completed = new CountDownLatch(1);
+        private final StringBuilder fragments = new StringBuilder();
+        private volatile WebSocket ws;
+        private volatile String failure;
+        RelayDiscoveryTransport(String requestId) { this.requestId = requestId; }
+        void connect(URI uri) throws Exception {
+            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+                    .newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(uri, this)
+                    .get(12, TimeUnit.SECONDS);
+            if (!ready.await(10, TimeUnit.SECONDS)) throw new IOException("Relay Discover handshake timeout");
+            if (failure != null) throw new IOException(failure);
+        }
+        void request(String world, Vec3d position) throws Exception {
+            WebSocket socket = ws;
+            if (socket == null || socket.isOutputClosed()) throw new IOException("Relay Discover socket is closed");
+            String payload = String.format(Locale.ROOT, "DISCOVER_REQ|%s|%s|%.6f|%.6f|%.6f",
+                    requestId, world, position.x, position.y, position.z);
+            socket.sendText(payload, true).get(5, TimeUnit.SECONDS);
+        }
+        boolean awaitResults(long timeout, TimeUnit unit) throws InterruptedException { return completed.await(timeout, unit); }
+        public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
+        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            fragments.append(data);
+            if (last) {
+                String message = fragments.toString(); fragments.setLength(0);
+                if (message.startsWith("READY|")) ready.countDown();
+                else if (message.equals("PING")) webSocket.sendText("PONG", true);
+                else if (message.startsWith("DISCOVER_RESULT|")) {
+                    String[] fields = message.split("\\\\|", 5);
+                    if (fields.length == 5 && requestId.equals(fields[1])) {
+                        String room = fields[2], host = fields[3], bucket = fields[4];
+                        if (bucket.equals("NEAR") || bucket.equals("MEDIUM") || bucket.equals("FAR")) {
+                            relayProximity.put(room, bucket);
+                            addDiscoverEntry(new DiscoverEntry(host, room, null, true, true, bucket));
+                        }
+                    }
+                } else if (message.equals("DISCOVER_DONE|" + requestId)) completed.countDown();
+            }
+            webSocket.request(1); return null;
+        }
+        public void onError(WebSocket webSocket, Throwable error) {
+            failure = error.getMessage(); ready.countDown(); completed.countDown();
+        }
+        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+            completed.countDown(); return null;
+        }
+        public void close() {
+            WebSocket socket = ws;
+            if (socket != null && !socket.isOutputClosed()) socket.sendClose(WebSocket.NORMAL_CLOSURE, "discover complete");
+        }
+    }
+
     private static final class RelayClientTransport implements LineConnection, WebSocket.Listener {
         private volatile WebSocket ws; private volatile String failure; private volatile boolean authenticated;
         private final BlockingQueue<String> incoming = new LinkedBlockingQueue<>(); private final CountDownLatch ready = new CountDownLatch(1); private final StringBuilder fragments = new StringBuilder();
@@ -1719,7 +1786,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); }
                 else if (msg.equals("PROX_RESET")) relayProximity.clear();
                 else if (msg.equals("PROX_DONE")) refreshDiscoverScreen();
-                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length == 4) relayProximity.put(parts[1], parts[2] + ":" + parts[3]); }
+                else if (msg.startsWith("PROX|")) { String[] parts = msg.split("\\|", 4); if (parts.length >= 3) relayProximity.put(parts[1], parts[2]); }
                 else if (msg.startsWith("DATA|")) try { incoming.offer(new String(Base64.getDecoder().decode(msg.substring(5)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 else if (msg.equals("STATUS|WAITING")) {
                     if (authenticated) { authenticated = false; incoming.offer("REAUTH"); }
