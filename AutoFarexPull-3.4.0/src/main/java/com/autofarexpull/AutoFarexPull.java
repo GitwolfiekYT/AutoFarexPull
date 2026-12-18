@@ -27,6 +27,7 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import net.minecraft.text.ClickEvent;
 import net.minecraft.text.OrderedText;
@@ -138,6 +139,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final String EOF = "\u0000AFP_EOF";
     private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
     private static long lastRelayPositionPublish;
+    private static long lastSmartInventoryAction;
     private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
@@ -602,6 +604,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         tickReturnToAnchor(mc);
         ClientPlayerEntity player = mc.player;
+        if (player != null && player.isAlive()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
         else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
@@ -630,6 +633,52 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+
+    private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc.currentScreen != null || mc.interactionManager == null
+                || player.currentScreenHandler != player.playerScreenHandler) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSmartInventoryAction < 750L) return;
+        int syncId = player.playerScreenHandler.syncId;
+        // Equip a Totem from inventory into the offhand without dropping or overwriting items.
+        if (!player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) {
+            for (int inventorySlot = 0; inventorySlot < 36; inventorySlot++) {
+                if (!player.getInventory().getStack(inventorySlot).isOf(Items.TOTEM_OF_UNDYING)) continue;
+                int hotbarSlot;
+                if (inventorySlot < 9) {
+                    hotbarSlot = inventorySlot;
+                } else {
+                    hotbarSlot = -1;
+                    for (int h = 0; h < 9; h++) {
+                        if (player.getInventory().getStack(h).isEmpty()) { hotbarSlot = h; break; }
+                    }
+                    if (hotbarSlot < 0) hotbarSlot = player.getInventory().selectedSlot;
+                    mc.interactionManager.clickSlot(syncId, inventorySlot, hotbarSlot, SlotActionType.SWAP, player);
+                }
+                mc.interactionManager.clickSlot(syncId, 45, hotbarSlot, SlotActionType.SWAP, player);
+                lastSmartInventoryAction = now;
+                return;
+            }
+        }
+        // Keep the leading hand empty whenever there is a safe inventory slot available.
+        if (!player.getMainHandStack().isEmpty()) {
+            int selected = player.getInventory().selectedSlot;
+            for (int inventorySlot = 9; inventorySlot < 36; inventorySlot++) {
+                if (player.getInventory().getStack(inventorySlot).isEmpty()) {
+                    mc.interactionManager.clickSlot(syncId, inventorySlot, selected, SlotActionType.SWAP, player);
+                    lastSmartInventoryAction = now;
+                    return;
+                }
+            }
+            for (int hotbarSlot = 0; hotbarSlot < 9; hotbarSlot++) {
+                if (player.getInventory().getStack(hotbarSlot).isEmpty()) {
+                    player.getInventory().selectedSlot = hotbarSlot;
+                    lastSmartInventoryAction = now;
+                    return;
+                }
+            }
+        }
+    }
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
         boolean armorBroke = false;
