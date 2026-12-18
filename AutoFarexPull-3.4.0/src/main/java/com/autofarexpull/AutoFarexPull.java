@@ -1180,12 +1180,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     button.active = false;
                 } else {
                     DiscoverEntry e = row.entry;
-                    String type = e.relay ? "INT" : "LAN";
                     String status = e.online ? "●" : "○";
                     String distance = e.relay ? distanceLabel(e.distance) : "";
-                    button.setMessage(Text.literal(status + " [" + type + "] " + e.name
+                    button.setMessage(Text.literal(status + " " + e.name
                             + (e.room == null ? "" : " • " + e.room) + (distance.isEmpty() ? "" : " • " + distance)
-                            + "   — ПОДКЛЮЧИТЬСЯ"));
+                            + "   ПОДКЛЮЧИТЬСЯ"));
                     button.active = true;
                 }
             }
@@ -1216,6 +1215,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFF);
             context.drawTextWithShadow(textRenderer, Text.literal("Список обновляется отдельно для LAN и Relay"), width / 2 - 150, 72, 0xAAAAAA);
+            for (int i = 0; i < rowButtons.size(); i++) {
+                int index = scrollOffset + i;
+                if (index >= rows.size() || rows.get(index).entry == null) continue;
+                DiscoverEntry entry = rows.get(index).entry;
+                String tag = entry.relay ? "INT" : "LAN";
+                int color = entry.relay ? 0x55CCFF : 0x55FF88;
+                context.drawTextWithShadow(textRenderer, Text.literal(tag), width / 2 + 108, 88 + i * 25, color);
+            }
         }
 
         @Override public void close() {
