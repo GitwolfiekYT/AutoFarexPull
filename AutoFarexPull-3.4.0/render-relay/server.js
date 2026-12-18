@@ -276,7 +276,6 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) send(ws, 'PING');
-  publishProximity();
 }, 5000);
 
 server.on('upgrade', (req, socket, head) => {
@@ -363,11 +362,11 @@ wss.on('connection', async (ws, req, url) => {
       if (message.startsWith('DISCOVER_POS|')) { acceptHostDiscoveryResponse(ws, message); return; }
       if (message.startsWith('AUTH|')) {
         const authorized = room.clients.get(message.slice(5));
-        if (authorized) { authorized._afpAuthorized = true; publishProximity(); }
+        if (authorized) { authorized._afpAuthorized = true; }
         return;
       }
-      if (message.startsWith('POS|')) { acceptPosition(ws, room, 'HOST', message); return; }
-      if (message === 'POS_CLEAR') { livePositions.delete(ws._afpPeerKey); publishProximity(); return; }
+      if (message.startsWith('POS|')) return;
+      if (message === 'POS_CLEAR') return;
       const first = message.indexOf('|');
       if (first < 0) return;
       const type = message.slice(0, first);
@@ -387,7 +386,6 @@ wss.on('connection', async (ws, req, url) => {
         livePositions.delete(client._afpPeerKey);
         send(client, 'STATUS|WAITING');
       }
-      publishProximity();
     });
     ws.on('error', () => { });
     return;
