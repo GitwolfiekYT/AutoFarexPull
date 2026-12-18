@@ -5,6 +5,10 @@ on:
     branches:
       - feature/afp-3.7.2-inventory-pull-overhaul
 
+concurrency:
+  group: afp-3.7.2-build
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,4 +26,14 @@ jobs:
           gradle-version: '9.2.1'
       - name: Build Fabric mod
         working-directory: AutoFarexPull-3.4.0
-        run: gradle build --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            if gradle build --no-daemon; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle failed; retrying after a short delay ($attempt/3)..."
+              sleep 25
+            fi
+          done
+          exit 1
