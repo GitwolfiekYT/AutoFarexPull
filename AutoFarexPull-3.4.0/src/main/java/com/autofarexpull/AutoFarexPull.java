@@ -2431,7 +2431,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static List<BlockPos> findRescuePath(World world, ClientPlayerEntity player, BlockPos start, List<BlockPos> goals) {
         if (goals.isEmpty()) return List.of();
         Set<BlockPos> goalSet = new HashSet<>(goals);
-        PriorityQueue<PathNode> open = new PriorityQueue<>(Comparator.comparingDouble(node -> node.cost + pathHeuristic(node.pos, goals)));
+        PriorityQueue<PathNode> open = new PriorityQueue<>(Comparator.comparingDouble((PathNode node) -> node.cost + pathHeuristic(node.pos, goals)));
         Map<BlockPos, Integer> costs = new HashMap<>();
         Map<BlockPos, BlockPos> parents = new HashMap<>();
         costs.put(start, 0);
