@@ -12,6 +12,9 @@
     "issues": "https://github.com/GitwolfiekYT/AutoFarexPull/issues"
   },
   "environment": "client",
+  "mixins": [
+    "autofarexpull.mixins.json"
+  ],
   "entrypoints": {
     "client": [
       "com.autofarexpull.AutoFarexPull"
