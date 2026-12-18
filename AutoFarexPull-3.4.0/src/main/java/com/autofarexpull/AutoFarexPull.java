@@ -973,27 +973,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
         }
-        // When every slot is occupied, discard only explicitly recognized low-value junk.
-        // Named, enchanted, durable, and unknown items are never auto-dropped.
-        boolean inventoryFull = true;
-        for (int slot = 0; slot < 36; slot++) {
-            if (player.getInventory().getStack(slot).isEmpty()) { inventoryFull = false; break; }
-        }
-        if (inventoryFull) {
-            int discardSlot = findSafeDiscardSlot(player);
-            if (discardSlot >= 0) {
-                discardOriginalYaw = player.getYaw();
-                discardRetreatYaw = discardOriginalYaw + 90.0f;
-                mc.interactionManager.clickSlot(syncId, discardSlot, 1, SlotActionType.THROW, player);
-                discardRetreatTicks = 12;
-                player.setYaw(discardRetreatYaw);
-                mc.options.forwardKey.setPressed(true);
-                lastSmartInventoryAction = now;
-                feedback("Инвентарь заполнен: выбрасываю низкоценный мусор в сторону и освобождаю слот.", "yellow");
-                return;
-            }
-        }
-
         // Eat only when hunger or missing health makes food useful. Cheap staple food wins;
         // apples and premium foods are deliberately conserved for emergencies.
         int hunger = player.getHungerManager().getFoodLevel();
