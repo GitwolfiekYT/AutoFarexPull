@@ -138,6 +138,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final String EOF = "\u0000AFP_EOF";
     private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
     private static long lastRelayPositionPublish;
+    private static final List<DiscoverEntry> DISCOVER_ENTRIES = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
     private static volatile long reconnectIntervalMillis = 3_600_000L;
 
@@ -240,7 +242,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
                         .then(ClientCommandManager.literal("discover").executes(ctx -> {
                             discoverHosts();
-                            feedback("Ищем серверы в локальной сети и через Relay...", "aqua"); return 1;
+                            return 1;
                         }))
                         .then(ClientCommandManager.literal("relay")
                                 .then(ClientCommandManager.literal("set")
@@ -663,8 +665,23 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void discoverHosts() {
+        DISCOVER_ENTRIES.clear();
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            DiscoverScreen screen = new DiscoverScreen(mc.currentScreen);
+            activeDiscoverScreen = screen;
+            mc.setScreen(screen);
+        });
         Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-search"); lan.setDaemon(true); lan.start();
         Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-search"); relay.setDaemon(true); relay.start();
+    }
+
+    private static void addDiscoverEntry(DiscoverEntry entry) {
+        DISCOVER_ENTRIES.removeIf(old -> old.relay == entry.relay && Objects.equals(old.room, entry.room)
+                && Objects.equals(old.address, entry.address));
+        DISCOVER_ENTRIES.add(entry);
+        DiscoverScreen screen = activeDiscoverScreen;
+        if (screen != null) MinecraftClient.getInstance().execute(screen::refreshRows);
     }
 
     private static void discoverLanHosts() {
@@ -696,40 +713,152 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
                 String[] details = host.getValue().split("\\|", 2);
                 String hostLogin = details.length > 1 ? details[1] : "<никнейм>";
-                sendDiscoveryCard("LAN • Локальная сеть", "Host: " + hostLogin + "   Адрес: " + host.getKey() + ":" + PORT,
-                        "/afp joinlan " + host.getKey() + " " + hostLogin);
+                addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, "UNKNOWN"));
             }
             if (foundHosts.isEmpty()) feedback("В локальной сети серверы не найдены.", "yellow");
         } catch (Exception e) { feedback("Не удалось выполнить поиск в локальной сети.", "red"); }
-    }
-
-    private static void sendDiscoveryCard(String heading, String description, String command) {
-        Text card = Text.literal(heading + "\n").styled(style -> style.withColor(0x55FFFF).withBold(true))
-                .append(Text.literal("   " + description + "\n").styled(style -> style.withColor(0xCCCCCC)))
-                .append(Text.literal("   [ ПОДКЛЮЧИТЬСЯ ]").styled(style -> style.withColor(0x55FF55)
-                        .withBold(true).withUnderline(true).withClickEvent(new ClickEvent.RunCommand(command))));
-        feedback(card);
     }
 
     private static void discoverRelayRooms() {
         if (relayBaseUrl.isBlank()) { feedback("Relay-сервер не настроен.", "yellow"); return; }
         try {
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(90)).GET().build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(15)).GET().build();
             String body = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body();
             int count = 0;
             for (String line : body.split("\\R")) {
                 if (line.isBlank()) continue;
                 String[] fields = line.split("\\|", 4); if (fields.length < 2) continue;
-                String room = fields[0], host = fields[1], clients = fields.length > 2 ? fields[2] : "0";
+                String room = fields[0], host = fields[1];
                 boolean online = fields.length <= 3 || !fields[3].equalsIgnoreCase("waiting");
-                String state = online ? "Host в сети" : "Host ожидается";
-                sendDiscoveryCard("Relay • Интернет", "Комната: " + room + "   Host: " + host + "   " + state + "   Игроков: " + clients,
-                        "/afp joinrelay " + room + " " + host);
+                addDiscoverEntry(new DiscoverEntry(host, room, null, true, online,
+                        relayProximity.getOrDefault(room + ":HOST", "UNKNOWN")));
                 count++;
             }
-            if (count == 0) feedback("На Relay сейчас нет доступных комнат.", "yellow");
+            if (count == 0) feedback("На Relay пока нет зарегистрированных комнат.", "yellow");
         } catch (Exception e) { feedback("Relay сейчас недоступен. Проверь подключение к интернету.", "red"); }
+    }
+
+    private record DiscoverEntry(String name, String room, String address, boolean relay, boolean online, String distance) { }
+    private record DiscoverRow(String heading, DiscoverEntry entry) { }
+
+    private static final class DiscoverScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget searchField;
+        private final List<ButtonWidget> rowButtons = new ArrayList<>();
+        private List<DiscoverRow> rows = new ArrayList<>();
+        private int scrollOffset;
+
+        DiscoverScreen(Screen parent) {
+            super(Text.literal("AutoFarexPull — Discover"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            searchField = new TextFieldWidget(textRenderer, center - 150, 48, 300, 20, Text.literal("Поиск"));
+            searchField.setMaxLength(64);
+            searchField.setPlaceholder(Text.literal("Никнейм или номер комнаты"));
+            searchField.setChangedListener(value -> { scrollOffset = 0; refreshRows(); });
+            addDrawableChild(searchField);
+            rowButtons.clear();
+            int visible = Math.max(5, Math.min(12, (height - 145) / 25));
+            for (int i = 0; i < visible; i++) {
+                final int rowIndex = i;
+                ButtonWidget button = ButtonWidget.builder(Text.empty(), b -> {
+                    int index = scrollOffset + rowIndex;
+                    if (index < 0 || index >= rows.size()) return;
+                    DiscoverEntry entry = rows.get(index).entry;
+                    if (entry == null) return;
+                    if (entry.relay) client.setScreen(new ConnectPromptScreen(this, true, entry.room, null));
+                    else client.setScreen(new ConnectPromptScreen(this, false, null, entry.address));
+                }).dimensions(center - 150, 82 + i * 25, 300, 22).build();
+                rowButtons.add(addDrawableChild(button));
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> {
+                scrollOffset = 0; DISCOVER_ENTRIES.clear(); refreshRows();
+                Thread lan = new Thread(AutoFarexPull::discoverLanHosts, "AFP-LAN-refresh"); lan.setDaemon(true); lan.start();
+                Thread relay = new Thread(AutoFarexPull::discoverRelayRooms, "AFP-Relay-refresh"); relay.setDaemon(true); relay.start();
+            }).dimensions(center - 150, height - 48, 95, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(center + 55, height - 48, 95, 20).build());
+            refreshRows();
+        }
+
+        void refreshRows() {
+            String query = searchField == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
+            List<DiscoverEntry> entries = new ArrayList<>(DISCOVER_ENTRIES);
+            entries.removeIf(e -> !query.isEmpty() && !(e.name.toLowerCase(Locale.ROOT).contains(query)
+                    || (e.room != null && e.room.toLowerCase(Locale.ROOT).contains(query))));
+            entries.sort(Comparator.comparing((DiscoverEntry e) -> !e.online)
+                    .thenComparing(e -> !e.relay)
+                    .thenComparingInt(e -> distanceRank(e.distance))
+                    .thenComparing(e -> e.name.toLowerCase(Locale.ROOT)));
+            List<DiscoverRow> next = new ArrayList<>();
+            DiscoverEntry last = null;
+            if ("CLIENT".equals(savedRole) && savedClientRoom != null) {
+                for (DiscoverEntry e : entries) if (e.relay && savedClientRoom.equals(e.room)) { last = e; break; }
+            } else if ("LAN_CLIENT".equals(savedRole) && savedClientAddress != null) {
+                for (DiscoverEntry e : entries) if (!e.relay && savedClientAddress.equals(e.address)) { last = e; break; }
+            }
+            if (last != null) {
+                next.add(new DiscoverRow("ПОСЛЕДНИЙ ПОДКЛЮЧЕННЫЙ ХОСТ", null));
+                next.add(new DiscoverRow(null, last));
+            }
+            next.add(new DiscoverRow("ОНЛАЙН ХОСТЫ", null));
+            for (DiscoverEntry e : entries) if (e.online && e != last) next.add(new DiscoverRow(null, e));
+            next.add(new DiscoverRow("ОФФЛАЙН ХОСТЫ", null));
+            for (DiscoverEntry e : entries) if (!e.online && e != last) next.add(new DiscoverRow(null, e));
+            rows = next;
+            scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, rows.size() - rowButtons.size())));
+            for (int i = 0; i < rowButtons.size(); i++) {
+                int index = scrollOffset + i;
+                ButtonWidget button = rowButtons.get(i);
+                if (index >= rows.size()) { button.setMessage(Text.empty()); button.active = false; continue; }
+                DiscoverRow row = rows.get(index);
+                if (row.heading != null) {
+                    button.setMessage(Text.literal("— " + row.heading + " —"));
+                    button.active = false;
+                } else {
+                    DiscoverEntry e = row.entry;
+                    String type = e.relay ? "INT" : "LAN";
+                    String status = e.online ? "●" : "○";
+                    String distance = e.relay ? distanceLabel(e.distance) : "";
+                    button.setMessage(Text.literal(status + " [" + type + "] " + e.name
+                            + (e.room == null ? "" : " • " + e.room) + (distance.isEmpty() ? "" : " • " + distance)
+                            + "   — ПОДКЛЮЧИТЬСЯ"));
+                    button.active = true;
+                }
+            }
+        }
+
+        private static int distanceRank(String bucket) {
+            return switch (bucket) { case "NEAR" -> 0; case "MEDIUM" -> 1; case "FAR" -> 2; default -> 3; };
+        }
+        private static String distanceLabel(String bucket) {
+            return switch (bucket) { case "NEAR" -> "БЛИЗКО"; case "MEDIUM" -> "СРЕДНЕ"; case "FAR" -> "ДАЛЕКО"; default -> "ДИСТАНЦИЯ НЕИЗВЕСТНА"; };
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            if (verticalAmount != 0 && !rows.isEmpty()) {
+                scrollOffset = Math.max(0, Math.min(Math.max(0, rows.size() - rowButtons.size()),
+                        scrollOffset + (verticalAmount < 0 ? 1 : -1)));
+                refreshRows();
+                return true;
+            }
+            return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Список обновляется отдельно для LAN и Relay"), width / 2 - 150, 72, 0xAAAAAA);
+        }
+
+        @Override public void close() {
+            activeDiscoverScreen = null;
+            client.setScreen(parent);
+        }
     }
 
     private static void loadRelayConfig() {
