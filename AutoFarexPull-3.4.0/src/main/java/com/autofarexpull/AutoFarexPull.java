@@ -372,6 +372,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             byte[] expected = hmac(derive(localPassword.toCharArray(), salt), nonce);
             if (proof == null || !MessageDigest.isEqual(expected, Base64.getDecoder().decode(proof))) { connection.writeLine("DENIED"); return; }
             connection.writeLine("WELCOME");
+            if (connection instanceof EncryptedLineConnection encrypted && encrypted.delegate instanceof RelayVirtualConnection relayPeer) relayPeer.authorize();
             connection.setReadTimeout(0);
             String displayName = name;
             String peerId = displayName + "-" + Long.toUnsignedString(RANDOM.nextLong(), 36);
@@ -845,6 +846,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         void offer(String line) { incoming.offer(line); }
         public String readLine() throws Exception { String value = incoming.take(); return EOF.equals(value) ? null : value; }
         public void writeLine(String line) { owner.sendTo(clientId, line); }
+        void authorize() { owner.authorize(clientId); }
         public void close() { incoming.offer(EOF); owner.remove(clientId); }
     }
     private static final class RelayHostTransport implements WebSocket.Listener, AutoCloseable {
@@ -886,6 +888,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             WebSocket socket = ws;
             if (socket != null && !socket.isOutputClosed()) socket.sendText("POS|" + coordinates, true);
         }
+        void authorize(String id) { WebSocket socket = ws; if (socket != null && !socket.isOutputClosed()) socket.sendText("AUTH|" + id, true); }
         void sendTo(String id, String line) {
             WebSocket socket = ws; if (socket != null && socket.isOutputClosed() == false)
                 socket.sendText("H|" + id + "|" + Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8)), true);
