@@ -2328,28 +2328,28 @@ public final class AutoFarexPull implements ClientModInitializer {
                 locationWatchdogEnabled = !locationWatchdogEnabled; button.setMessage(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!locationWatchdogEnabled) abortReturn(client);
                 savePersistentSettings();
-            }).dimensions(center - 145, 58, 290, 20).build());
+            }).dimensions(center - 145, 50, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 86, 290, 20).build());
+            }).dimensions(center - 145, 74, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 142, 290, 20).build());
+            }).dimensions(center - 145, 122, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 114, 290, 20).build());
+            }).dimensions(center - 145, 98, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
                 savePersistentSettings();
-            }).dimensions(center - 145, 170, 290, 20).build());
+            }).dimensions(center - 145, 146, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
                 spyMode = !spyMode; button.setMessage(spyModeLabel());
                 savePersistentSettings();
-            }).dimensions(center - 145, 198, 290, 20).build());
+            }).dimensions(center - 145, 170, 290, 20).build());
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
