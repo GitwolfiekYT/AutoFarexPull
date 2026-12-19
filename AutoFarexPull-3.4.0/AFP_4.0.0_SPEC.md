@@ -117,3 +117,13 @@ Status: implementation in progress. This document is the acceptance checklist fo
 
 ## Settings acceptance
 Every feature above receives its own setting(s), grouped into General, Client, Host, HUD, Recovery, Stasis, Squad, Alerts and Privacy where appropriate. Settings must persist across restart and not silently overwrite existing 3.8.x values. Provide explicit defaults, validation bounds and a reset-to-default option.
+
+## Engineering progress (not release acceptance)
+
+The following code has been added to the 4.0.0 branch but is **not yet compiled or verified in-game**:
+
+- Tactical HUD prototype: encrypted per-peer PING/PONG heartbeat, measured round-trip latency, READY/BUSY status, five-bar signal rendering, OFFLINE timeout, visibility setting and persisted config. Still outstanding: vanilla server-list icon texture, position/refresh controls and transition sounds.
+- Post-pull healing prototype: pauses the Host's return navigation after an accepted remote rescue, finds the requesting player, checks fresh reported max HP with entity fallback, locates splash Regeneration II potions in the main inventory, swaps them into a hotbar slot, aims at the player and throws within a bounded time/attempt limit. Restores the selected hotbar slot and view afterward. Still outstanding: creative permission probing/refill, configurable limits, robust distance/path approach and in-game validation.
+- Existing Relay v2 transport remains deployed and unchanged by these Java changes. Host-to-host application-level authenticated event consumers are still outstanding.
+
+Do not mark any of these items complete until a manual Gradle build succeeds and the maintainer verifies the behavior in-game.
