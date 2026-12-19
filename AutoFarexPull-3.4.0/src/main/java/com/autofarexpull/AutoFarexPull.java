@@ -2427,7 +2427,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean mentionsHome = lower.contains("/home") || lower.matches(".*\\bhome\\b.*") || lower.contains("дом");
         boolean mentionsCooldown = lower.contains("wait") || lower.contains("cooldown") || lower.contains("подожд")
                 || lower.contains("повтор") || lower.contains("через") || lower.contains("again")
-                || lower.contains("нельзя") || lower.contains("доступна") || lower.contains("доступен");
+                || lower.contains("нельзя") || lower.contains("доступна") || lower.contains("доступен")
+                || lower.contains("cannot") || lower.contains("can't") || lower.contains("available");
         if (!mentionsCooldown || (!mentionsHome && !recentRecoveryCommand)) return;
         Matcher matcher = HOME_COOLDOWN_DURATION.matcher(rawMessage);
         if (!matcher.find()) return;
