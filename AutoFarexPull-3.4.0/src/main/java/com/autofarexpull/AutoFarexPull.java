@@ -585,6 +585,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     peer.shareTelemetry = line.equals("SHARE|1");
                     if (!peer.shareTelemetry) {
                         peer.health = -1.0f; peer.maxHealth = -1.0f; peer.totems = 0; peer.armorStatus = "UNKNOWN"; peer.lastTelemetryAt = 0L;
+                        peer.pearlStatus = "UNKNOWN"; peer.pearlPos = null; peer.lastPearlAt = 0L;
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
@@ -1156,7 +1157,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lastPearlScanAt = pearlNow;
                 localPearlStatus = scanLocalPearlStatus(mc, player);
             }
-            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled
                     && pearlNow - lastPearlPublishAt >= 1000L) {
                 lastPearlPublishAt = pearlNow;
                 publishLocalPearlStatus(mc, player);
