@@ -146,3 +146,5 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Tactical HUD now renders the vanilla server-list ping/unreachable GUI sprites rather than approximated bars. The Host advertises its heartbeat interval in each ping frame, so the Client's OFFLINE timeout scales with the selected 1/2/5/10-second refresh instead of incorrectly dropping to OFFLINE during a 10-second refresh cycle.
 - Squad Status uses the online player's actual cached Minecraft skin texture where available.
 - Squad telemetry sharing is independently controlled by each client and defaults to enabled for feature compatibility; disabling it immediately clears that player's cached squad telemetry on Host.
+
+- Squad privacy control also governs stasis status/coordinate telemetry. When sharing is disabled, Host clears both squad metrics and cached pearl data; when re-enabled, the client resumes publishing.
