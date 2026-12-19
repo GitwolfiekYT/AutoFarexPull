@@ -3893,6 +3893,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (host == null || mc.world == null || mc.interactionManager == null || !host.isAlive()) {
             finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
         }
+        if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) return false;
         if (now - task.startedAt > 25000L || task.throwsUsed >= 8) {
             finishPostRescueHealing(mc, "Лечение " + task.targetName + " остановлено по лимиту времени/зелий."); return true;
         }
@@ -3926,8 +3927,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.nextActionAt = now + 500L;
             return false;
         }
-        int hotbarSlot = potionSlot < 9 ? potionSlot : task.originalSlot;
-        if (potionSlot >= 9) mc.interactionManager.clickSlot(host.playerScreenHandler.syncId, potionSlot, hotbarSlot, SlotActionType.SWAP, host);
+        int hotbarSlot = potionSlot;
+        if (potionSlot >= 9) {
+            if (task.swappedHotbarSlot < 0) {
+                int emptySlot = -1;
+                for (int slot = 0; slot < 9; slot++) if (host.getInventory().getStack(slot).isEmpty()) { emptySlot = slot; break; }
+                task.swappedHotbarSlot = emptySlot >= 0 ? emptySlot : task.originalSlot;
+                task.displacedHotbarStack = host.getInventory().getStack(task.swappedHotbarSlot).copy();
+            }
+            hotbarSlot = task.swappedHotbarSlot;
+            mc.interactionManager.clickSlot(host.playerScreenHandler.syncId, potionSlot, hotbarSlot, SlotActionType.SWAP, host);
+            task.lastSwappedInventorySlot = potionSlot;
+        }
         host.getInventory().setSelectedSlot(hotbarSlot);
         aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
         var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
@@ -3960,6 +3971,23 @@ public final class AutoFarexPull implements ClientModInitializer {
         HealingTask task = healingTask;
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
+            if (mc.currentScreen == null && mc.player.currentScreenHandler == mc.player.playerScreenHandler
+                    && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
+                ItemStack remainingPotion = mc.player.getInventory().getStack(task.swappedHotbarSlot);
+                if (!remainingPotion.isEmpty()) mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
+                        task.lastSwappedInventorySlot, task.swappedHotbarSlot, SlotActionType.SWAP, mc.player);
+                if (!task.displacedHotbarStack.isEmpty()) {
+                    for (int slot = 9; slot < 36; slot++) {
+                        ItemStack candidate = mc.player.getInventory().getStack(slot);
+                        if (ItemStack.areItemsAndComponentsEqual(candidate, task.displacedHotbarStack)
+                                && candidate.getCount() == task.displacedHotbarStack.getCount()) {
+                            mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId, slot,
+                                    task.swappedHotbarSlot, SlotActionType.SWAP, mc.player);
+                            break;
+                        }
+                    }
+                }
+            }
             mc.player.getInventory().setSelectedSlot(Math.max(0, Math.min(8, task.originalSlot)));
             mc.player.setYaw(task.originalYaw);
             mc.player.setPitch(task.originalPitch);
@@ -4272,6 +4300,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String targetName;
         final long startedAt = System.currentTimeMillis();
         final int originalSlot;
+        int swappedHotbarSlot = -1, lastSwappedInventorySlot = -1;
+        ItemStack displacedHotbarStack = ItemStack.EMPTY;
         final float originalYaw, originalPitch;
         long nextActionAt;
         int throwsUsed;
