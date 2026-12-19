@@ -172,7 +172,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 ### Vanilla sound system progress (uncompiled)
 
-- Added a dedicated **Звуки** settings tab with a master switch, individual toggles for pull, success, failure, connection, Panic Lockdown, stasis warning, UI and Home Recovery, plus a global volume cycle (25/50/75/100%).
+- Added a dedicated **Звуки** settings tab with a master switch, individual toggles for pull, success, failure, connection, Panic Lockdown, stasis warning, UI and Home Recovery, plus global volume (25/50/75/100%) and pitch (75/100/125/150%) cycles.
 - Sound preferences are persisted in the existing AFP settings file and load with backward-compatible defaults.
 - Added vanilla-only sound cues to rescue start/success/failure, connection/re-authentication, Panic Lockdown (including clients receiving panic notices), stasis warning and Home Recovery. Settings tab navigation and its controls use the UI cue.
 - Sound playback is scheduled onto the Minecraft client thread. The existing Tactical HUD sound toggle remains separate and unchanged.
