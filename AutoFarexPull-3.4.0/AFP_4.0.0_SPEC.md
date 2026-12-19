@@ -163,3 +163,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added a separate Host setting for Creative-based potion refill; it defaults OFF. The stock target is configurable (4/8/16).
 - If enabled and no Regeneration II splash potions remain, AFP probes `/gamemode creative`, verifies the actual player mode changed, issues a bounded `/give` for `strong_regeneration`, verifies inventory count increased, then requests Survival and waits for the mode change before throwing. If permission or item delivery is denied, it skips refill; it does not assume a command succeeded from sending it.
 - If the task ends after a successful Creative probe, it makes a final Survival restoration attempt when the original mode was Survival. In-game verification is still required, especially on servers with custom command aliases or command restrictions.
+
+### Rescue History GUI progress (uncompiled)
+
+- `/afp history` now opens a searchable, scrollable card view with timestamp, player, trigger reason, observed rescued-player position (or `unknown` when the player was not visible), Host position, stasis target block, dimension, and outcome/diagnostic text.
+- Added in-screen Export, Clear, and Close controls. Storage remains local and bounded to 200 rows.
+- New rows distinguish the rescued player's observed position from the Host position and stasis target. The reader remains compatible with both the original six-field log format and the intermediate seven-field format, so existing local history files are not discarded.
