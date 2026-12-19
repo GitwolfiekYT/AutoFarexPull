@@ -736,7 +736,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
                         if (!established[0] || !manualCycle) {
-                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
+                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
                         }
                     } finally {
                         if (transport != null) transport.close();
@@ -747,11 +747,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                     if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
                         if (established[0] && autoResumeClient) attempt = 0;
-                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
+                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
                     }
                     if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
-                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                        try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                     }
                 }
                 if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
