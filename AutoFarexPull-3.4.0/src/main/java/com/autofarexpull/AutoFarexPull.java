@@ -536,6 +536,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 startDiscoveryResponder();
                 startRelayHost();
                 feedback("Host готов. LAN порт " + PORT + ". Relay запускается параллельно.", "green");
+                playAfpSound("CONNECTION");
                 while (HOST_RUNNING.get()) {
                     Socket socket = server.accept();
                     Thread peerThread = new Thread(() -> {
@@ -2882,8 +2883,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 b.setMessage(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"));
                 savePersistentSettings(); playAfpSound("UI");
             }).dimensions(center - 145, 292, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
-                    .dimensions(center - 55, 322, 110, 20).build());
         }
 
         private void initGeneral(int center) {
@@ -2981,6 +2980,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 reconnectIntervalSlider.setMillis(10000L);
                 savePersistentSettings();
             }).dimensions(center + 45, 282, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
+                    .dimensions(center - 55, 306, 110, 20).build());
         }
 
         private void initClient(int center) {
