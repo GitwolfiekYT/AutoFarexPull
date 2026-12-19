@@ -15,6 +15,7 @@ import net.minecraft.block.DoorBlock;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ServerInfo;
 import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
@@ -463,10 +464,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             int y = (tacticalHudPosition >= 2) ? screenH - 46 : 8;
             drawContext.fill(x - 7, y - 4, x + 104, y + 34, 0x88000000);
             int bars = state.equals("OFFLINE") ? 0 : tacticalHostPing < 0 ? 1 : tacticalHostPing < 80 ? 5 : tacticalHostPing < 150 ? 4 : tacticalHostPing < 250 ? 3 : tacticalHostPing < 400 ? 2 : 1;
-            for (int i = 0; i < 5; i++) {
-                int h = 4 + i * 3;
-                drawContext.fill(x + i * 5, y + 15 - h, x + i * 5 + 3, y + 15, i < bars ? color : 0xFF555555);
-            }
+            String pingSprite = bars == 0 ? "server_list/unreachable" : "server_list/ping_" + bars;
+            drawContext.drawGuiTexture(RenderPipelines.GUI_TEXTURED,
+                    net.minecraft.util.Identifier.of("minecraft", pingSprite), x, y + 3, 10, 8);
             drawContext.drawTextWithShadow(mc.textRenderer, Text.literal(state), x + 31, y + 1, color);
             String ping = state.equals("OFFLINE") ? "-- ms" : tacticalHostPing < 0 ? "... ms" : tacticalHostPing + " ms";
             drawContext.drawTextWithShadow(mc.textRenderer, Text.literal(ping), x + 31, y + 14, 0xFFFFFFFF);
