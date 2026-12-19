@@ -3685,7 +3685,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
             return true;
         }
-        int hotbarSlot = task.originalSlot;
+        int hotbarSlot = potionSlot < 9 ? potionSlot : task.originalSlot;
         if (potionSlot >= 9) mc.interactionManager.clickSlot(host.currentScreenHandler.syncId, potionSlot + 1, hotbarSlot, SlotActionType.SWAP, host);
         host.getInventory().setSelectedSlot(hotbarSlot);
         aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
@@ -3703,7 +3703,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static int findRegenerationTwoSplashPotion(ClientPlayerEntity player) {
-        for (int slot = 0; slot < player.getInventory().size(); slot++) {
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
             if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) continue;
             PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
