@@ -148,7 +148,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String tacticalHostState = "OFFLINE";
     private static volatile long tacticalHostPing = -1L;
     private static volatile long tacticalLastStatusAt;
-    private static volatile boolean tacticalHudSoundsEnabled = true;
     private static volatile String lastTacticalStateSound = "OFFLINE";
     private static long lastPearlPublishAt;
     private static long lastPearlScanAt;
@@ -552,7 +551,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
                 } else if (line.startsWith("PONG|")) {
-                    String[] pong = line.split("\\\\|", 2);
+                    String[] pong = line.split("\\|", 2);
                     if (pong.length == 2) try {
                         long sentAt = Long.parseLong(pong[1]);
                         long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
@@ -2332,7 +2331,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
             rescueHistoryEnabled = Boolean.parseBoolean(p.getProperty("history.enabled", "true"));
             tacticalHudEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.enabled", "true"));
-            tacticalHudSoundsEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.sounds", "true"));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
@@ -2384,7 +2382,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
             p.setProperty("history.enabled", Boolean.toString(rescueHistoryEnabled));
             p.setProperty("hud.tactical.enabled", Boolean.toString(tacticalHudEnabled));
-            p.setProperty("hud.tactical.sounds", Boolean.toString(tacticalHudSoundsEnabled));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
@@ -2663,11 +2660,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 364, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
-                tacticalHudSoundsEnabled = !tacticalHudSoundsEnabled;
-                button.setMessage(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")));
-                savePersistentSettings();
-            }).dimensions(center - 145, 388, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 stasisWarningEnabled = !stasisWarningEnabled;
                 if (!stasisWarningEnabled) stasisWarningVisibleUntil = 0L;
