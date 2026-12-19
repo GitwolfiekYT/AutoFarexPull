@@ -843,7 +843,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             lastTacticalStateSound = nextState;
                             MinecraftClient mc = MinecraftClient.getInstance();
                             if (tacticalHudSoundsEnabled && mc != null) mc.execute(() -> {
-                                if (mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 0.45f,
+                                if (mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), 0.45f,
                                         "READY".equals(nextState) ? 1.35f : "BUSY".equals(nextState) ? 0.85f : 0.55f);
                             });
                         }
@@ -1085,13 +1085,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (!afpSoundsEnabled || mc.player == null) return;
             float volume = afpSoundVolume;
             switch (event) {
-                case "PULL" -> { if (soundPullEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, volume, 0.95f); }
+                case "PULL" -> { if (soundPullEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.95f); }
                 case "SUCCESS" -> { if (soundSuccessEnabled) mc.player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, volume, 1.15f); }
-                case "FAILURE" -> { if (soundFailureEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, volume, 0.65f); }
+                case "FAILURE" -> { if (soundFailureEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.65f); }
                 case "CONNECTION" -> { if (soundConnectionEnabled) mc.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, volume, 1.0f); }
-                case "PANIC" -> { if (soundPanicEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, volume, 0.55f); }
-                case "STASIS" -> { if (soundStasisEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, volume, 0.7f); }
-                case "UI" -> { if (soundUiEnabled) mc.player.playSound(SoundEvents.UI_BUTTON_CLICK, volume, 1.0f); }
+                case "PANIC" -> { if (soundPanicEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.55f); }
+                case "STASIS" -> { if (soundStasisEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.7f); }
+                case "UI" -> { if (soundUiEnabled) mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), volume, 1.0f); }
                 case "RECOVERY" -> { if (soundRecoveryEnabled) mc.player.playSound(SoundEvents.ENTITY_ENDERMAN_TELEPORT, volume, 1.0f); }
                 default -> { }
             }
@@ -1202,7 +1202,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
             if (tacticalLastStatusAt > 0L && System.currentTimeMillis() - tacticalLastStatusAt > tacticalHudOfflineTimeoutMillis() && !"OFFLINE".equals(tacticalHostState)) {
                 tacticalHostState = "OFFLINE"; tacticalHostPing = -1L;
-                if (tacticalHudSoundsEnabled && mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 0.45f, 0.55f);
+                if (tacticalHudSoundsEnabled && mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), 0.45f, 0.55f);
                 lastTacticalStateSound = "OFFLINE";
             }
         }
