@@ -331,6 +331,7 @@ wss.on('connection', async (ws, req, url) => {
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
       if (message.startsWith('SCOPE|')) {
+        if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION) return;
         const scope = message.slice(6);
         if (!/^[a-f0-9]{64}$/.test(scope)) return;
         const previous = ws._afpScope;
@@ -344,7 +345,7 @@ wss.on('connection', async (ws, req, url) => {
         return;
       }
       if (message.startsWith('BUS|')) {
-        if (!ws._afpScope) return;
+        if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION || !ws._afpScope) return;
         const parts = message.split('|', 3);
         if (parts.length !== 3 || !/^[A-Za-z0-9_-]{8,64}$/.test(parts[1])) return;
         const encoded = parts[2];
