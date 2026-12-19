@@ -3162,8 +3162,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostAnchorDimension = mc.world.getRegistryKey();
             feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
         }
-        if (!mc.world.getRegistryKey().equals(hostAnchorDimension) || p.hasVehicle()
-                || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
+        if (!mc.world.getRegistryKey().equals(hostAnchorDimension)) {
+            if (returningToAnchor) abortReturn(mc);
+            registerLocationWatchdogFailure("измерение изменилось: ожидалось " + hostAnchorDimension.getValue()
+                    + ", текущее " + mc.world.getRegistryKey().getValue());
+            if (!homeRecoveryActive) startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+            return;
+        }
+        if (p.hasVehicle() || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
