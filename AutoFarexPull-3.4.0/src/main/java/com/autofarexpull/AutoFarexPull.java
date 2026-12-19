@@ -167,6 +167,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long tacticalHudLastOfflineCheckAt;
     private static volatile String tacticalHostState = "OFFLINE";
     private static volatile long tacticalHostPing = -1L;
+    private static volatile long tacticalHostRefreshMillis = 2000L;
     private static volatile long tacticalLastStatusAt;
     private static volatile String lastTacticalStateSound = "OFFLINE";
     private static long lastPearlPublishAt;
@@ -459,7 +460,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             MinecraftClient mc = MinecraftClient.getInstance();
             if (mc == null || mc.player == null || !tacticalHudEnabled || !clientSessionAuthenticated) return;
             long age = System.currentTimeMillis() - tacticalLastStatusAt;
-            String state = age > 6500L ? "OFFLINE" : tacticalHostState;
+            String state = age > tacticalHudOfflineTimeoutMillis() ? "OFFLINE" : tacticalHostState;
             int color = "READY".equals(state) ? 0xFF55FF55 : "BUSY".equals(state) ? 0xFFFFAA00 : 0xFFFF5555;
             int screenW = mc.getWindow().getScaledWidth(), screenH = mc.getWindow().getScaledHeight();
             int x = (tacticalHudPosition == 1 || tacticalHudPosition == 3) ? 8 : screenW - 112;
@@ -571,13 +572,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
                 } else if (line.startsWith("PONG|")) {
-                    String[] pong = line.split("\\|", 2);
-                    if (pong.length == 2) try {
+                    String[] pong = line.split("\\|", 3);
+                    if (pong.length == 3) try {
                         long sentAt = Long.parseLong(pong[1]);
+                        long refresh = Math.max(1000L, Math.min(10000L, Long.parseLong(pong[2])));
                         long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
                         peer.pingMillis = measured;
                         peer.lastPingAt = System.currentTimeMillis();
-                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() ? "BUSY" : "READY") + "|" + measured);
+                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
                     } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("SHARE|")) {
                     peer.shareTelemetry = line.equals("SHARE|1");
@@ -798,13 +800,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
                 } else if (line.startsWith("PING|")) {
-                    String stamp = line.substring(5);
-                    if (stamp.matches("\\d{1,17}")) connection.writeLine("PONG|" + stamp);
+                    String[] ping = line.split("\\\\|", 3);
+                    if (ping.length == 3 && ping[1].matches("\\d{1,17}") && ping[2].matches("\\d{1,5}"))
+                        connection.writeLine("PONG|" + ping[1] + "|" + ping[2]);
                 } else if (line.startsWith("HUD|")) {
-                    String[] hud = line.split("\\|", 3);
-                    if (hud.length == 3) {
+                    String[] hud = line.split("\\|", 4);
+                    if (hud.length == 4) {
                         String nextState = switch (hud[1]) { case "READY", "BUSY", "OFFLINE" -> hud[1]; default -> "OFFLINE"; };
                         try { tacticalHostPing = Math.max(0L, Math.min(60000L, Long.parseLong(hud[2]))); } catch (NumberFormatException ignored) { tacticalHostPing = -1L; }
+                        try { tacticalHostRefreshMillis = Math.max(1000L, Math.min(10000L, Long.parseLong(hud[3]))); } catch (NumberFormatException ignored) { tacticalHostRefreshMillis = 2000L; }
                         String previousState = lastTacticalStateSound;
                         tacticalHostState = nextState;
                         tacticalLastStatusAt = System.currentTimeMillis();
@@ -1049,6 +1053,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null; if (relay != null) relay.close();
     }
 
+    private static long tacticalHudOfflineTimeoutMillis() { return Math.max(6500L, tacticalHostRefreshMillis * 3L + 1000L); }
+
     private static void tickAntiAfkReminder(MinecraftClient mc, ClientPlayerEntity player) {
         if (!antiAfkReminderEnabled) { afkActivityBaselineReady = false; lastAfkReminderAt = 0L; return; }
         long now = System.currentTimeMillis();
@@ -1079,7 +1085,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         maybeRestoreSession(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
             tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
-            if (tacticalLastStatusAt > 0L && System.currentTimeMillis() - tacticalLastStatusAt > 6500L && !"OFFLINE".equals(tacticalHostState)) {
+            if (tacticalLastStatusAt > 0L && System.currentTimeMillis() - tacticalLastStatusAt > tacticalHudOfflineTimeoutMillis() && !"OFFLINE".equals(tacticalHostState)) {
                 tacticalHostState = "OFFLINE"; tacticalHostPing = -1L;
                 if (tacticalHudSoundsEnabled && mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 0.45f, 0.55f);
                 lastTacticalStateSound = "OFFLINE";
@@ -1106,7 +1112,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
             lastTacticalHeartbeatAt = System.currentTimeMillis();
             long stamp = System.currentTimeMillis();
-            for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp);
+            for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp + "|" + tacticalHudRefreshMillis);
         }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
