@@ -548,7 +548,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     } catch (Exception e) {
                         if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
                         if (!established[0] || !manualCycle) {
-                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
+                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
                         }
                     } finally {
                         if (connection != null) connection.close();
@@ -563,7 +563,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                     if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
                     if (attempt < reconnectAttempts) {
-                        try { Thread.sleep(5000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                        try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                     }
                 }
                 if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
@@ -2033,7 +2033,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
             autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
             reconnectAttempts = Math.max(1, Math.min(100, Integer.parseInt(p.getProperty("reconnect.attempts", "3"))));
-            reconnectIntervalMillis = Math.max(1000L, Math.min(315576000000L, Long.parseLong(p.getProperty("reconnect.intervalMillis", "3600000"))));
+            reconnectIntervalMillis = Math.max(1000L, Math.min(315576000000L, Long.parseLong(p.getProperty("reconnect.intervalMillis", "10000"))));
             autoEnabled = Boolean.parseBoolean(p.getProperty("autoRescue", "false"));
             autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
@@ -2348,11 +2348,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             });
             addDrawableChild(reconnectIntervalSlider);
             addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
-                reconnectAttempts = 3; reconnectIntervalMillis = 3600000L;
+                reconnectAttempts = 3; reconnectIntervalMillis = 10000L;
                 reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
-                reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("1");
-                reconnectUnitButton.setMessage(Text.literal("ч"));
-                reconnectIntervalSlider.setMillis(3600000L);
+                reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("10");
+                reconnectUnitButton.setMessage(Text.literal("сек"));
+                reconnectIntervalSlider.setMillis(10000L);
                 savePersistentSettings();
             }).dimensions(center + 45, 282, 100, 20).build());
         }
