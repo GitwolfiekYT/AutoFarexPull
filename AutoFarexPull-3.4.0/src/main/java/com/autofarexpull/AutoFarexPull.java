@@ -755,7 +755,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             sendClient("PEARL|UNKNOWN|0|0|0|unknown"); return;
         }
         String dimension = mc.world.getRegistryKey().getValue().toString();
-        if (!mc.world.isChunkLoaded(localStasis)) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
+        if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
         List<EnderPearlEntity> pearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
@@ -771,10 +771,19 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String verifyPeerPearl(MinecraftClient mc, ClientPeer peer) {
         if (mc == null || mc.world == null || peer == null || peer.pearlStatus == null) return "UNKNOWN";
         if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
-        if (!"READY".equals(peer.pearlStatus)) return peer.pearlStatus;
-        if (peer.pearlPos == null || !mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
+        if (!mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
+        if ("EMPTY".equals(peer.pearlStatus)) {
+            if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)) return "UNKNOWN";
+            Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
+            List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> {
+                net.minecraft.entity.Entity owner = pearl.getOwner();
+                return owner != null && owner.getName().getString().equals(peer.name);
+            });
+            return chamberPearls.isEmpty() ? "EMPTY" : "READY";
+        }
+        if (!"READY".equals(peer.pearlStatus) || peer.pearlPos == null) return "UNKNOWN";
         BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
-        if (!mc.world.isChunkLoaded(candidate)) return "UNKNOWN";
+        if (!mc.world.isChunkLoaded(candidate.getX() >> 4, candidate.getZ() >> 4)) return "UNKNOWN";
         Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
