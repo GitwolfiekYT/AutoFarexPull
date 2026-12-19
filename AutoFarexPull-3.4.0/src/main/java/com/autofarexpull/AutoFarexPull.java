@@ -589,7 +589,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
                         peer.pingMillis = measured;
                         peer.lastPingAt = System.currentTimeMillis();
-                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
+                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || returningToAnchor ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
                     } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("SHARE|")) {
                     peer.shareTelemetry = line.equals("SHARE|1");
