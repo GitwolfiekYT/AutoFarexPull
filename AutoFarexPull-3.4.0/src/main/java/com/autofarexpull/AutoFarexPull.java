@@ -2660,6 +2660,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-session.properties");
     }
 
+    private static int boundedIntSetting(Properties properties, String key, int fallback, int min, int max) {
+        try { return Math.max(min, Math.min(max, Integer.parseInt(properties.getProperty(key, Integer.toString(fallback))))); }
+        catch (RuntimeException ignored) { return fallback; }
+    }
+
+    private static float boundedFloatSetting(Properties properties, String key, float fallback, float min, float max) {
+        try {
+            float value = Float.parseFloat(properties.getProperty(key, Float.toString(fallback)));
+            return Float.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+        } catch (RuntimeException ignored) { return fallback; }
+    }
+
     private static synchronized void loadPersistentSettings() {
         Properties p = new Properties();
         Path file = persistentSettingsFile();
@@ -2686,8 +2698,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             soundStasisEnabled = Boolean.parseBoolean(p.getProperty("sounds.stasis", "true"));
             soundUiEnabled = Boolean.parseBoolean(p.getProperty("sounds.ui", "true"));
             soundRecoveryEnabled = Boolean.parseBoolean(p.getProperty("sounds.recovery", "true"));
-            afpSoundVolume = Math.max(0.1f, Math.min(1.0f, Float.parseFloat(p.getProperty("sounds.volume", "0.65"))));
-            afpSoundPitchMultiplier = Math.max(0.5f, Math.min(1.5f, Float.parseFloat(p.getProperty("sounds.pitch", "1.0"))));
+            afpSoundVolume = boundedFloatSetting(p, "sounds.volume", 0.65f, 0.1f, 1.0f);
+            afpSoundPitchMultiplier = boundedFloatSetting(p, "sounds.pitch", 1.0f, 0.5f, 1.5f);
             tacticalHudRefreshMillis = Math.max(1000L, Math.min(10000L, Long.parseLong(p.getProperty("hud.tactical.refreshMillis", "2000"))));
             tacticalHudPosition = Math.max(0, Math.min(3, Integer.parseInt(p.getProperty("hud.tactical.position", "0"))));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
@@ -2731,9 +2743,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
             lastTrustedDimension = p.getProperty("minecraft.lastTrustedDimension");
-            lastTrustedX = Math.max(-30_000_000, Math.min(30_000_000, Integer.parseInt(p.getProperty("minecraft.lastTrustedX", "0"))));
-            lastTrustedY = Math.max(-2048, Math.min(2048, Integer.parseInt(p.getProperty("minecraft.lastTrustedY", "0"))));
-            lastTrustedZ = Math.max(-30_000_000, Math.min(30_000_000, Integer.parseInt(p.getProperty("minecraft.lastTrustedZ", "0"))));
+            lastTrustedX = boundedIntSetting(p, "minecraft.lastTrustedX", 0, -30_000_000, 30_000_000);
+            lastTrustedY = boundedIntSetting(p, "minecraft.lastTrustedY", 0, -2048, 2048);
+            lastTrustedZ = boundedIntSetting(p, "minecraft.lastTrustedZ", 0, -30_000_000, 30_000_000);
+            if (lastTrustedServerAddress != null && !ServerAddress.isValid(lastTrustedServerAddress)) lastTrustedServerAddress = null;
+            if (lastTrustedDimension != null && Identifier.tryParse(lastTrustedDimension) == null) lastTrustedDimension = null;
             if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
             if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
         } catch (Exception e) {
