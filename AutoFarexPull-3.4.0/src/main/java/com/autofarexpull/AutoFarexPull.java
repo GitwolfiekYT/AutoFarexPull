@@ -175,6 +175,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean soundConnectionEnabled = true, soundPanicEnabled = true, soundStasisEnabled = true;
     private static volatile boolean soundUiEnabled = true, soundRecoveryEnabled = true;
     private static volatile float afpSoundVolume = 0.65f;
+    private static volatile float afpSoundPitchMultiplier = 1.0f;
     private static volatile boolean tacticalHudSoundsEnabled = true;
     private static volatile long tacticalHudRefreshMillis = 2000L;
     private static volatile int tacticalHudPosition = 0;
@@ -1089,15 +1090,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.execute(() -> {
             if (!afpSoundsEnabled || mc.player == null) return;
             float volume = afpSoundVolume;
+            float pitchScale = afpSoundPitchMultiplier;
             switch (event) {
-                case "PULL" -> { if (soundPullEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.95f); }
-                case "SUCCESS" -> { if (soundSuccessEnabled) mc.player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, volume, 1.15f); }
-                case "FAILURE" -> { if (soundFailureEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.65f); }
-                case "CONNECTION" -> { if (soundConnectionEnabled) mc.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, volume, 1.0f); }
-                case "PANIC" -> { if (soundPanicEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.55f); }
-                case "STASIS" -> { if (soundStasisEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.7f); }
-                case "UI" -> { if (soundUiEnabled) mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), volume, 1.0f); }
-                case "RECOVERY" -> { if (soundRecoveryEnabled) mc.player.playSound(SoundEvents.ENTITY_ENDERMAN_TELEPORT, volume, 1.0f); }
+                case "PULL" -> { if (soundPullEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.95f * pitchScale); }
+                case "SUCCESS" -> { if (soundSuccessEnabled) mc.player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, volume, 1.15f * pitchScale); }
+                case "FAILURE" -> { if (soundFailureEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.65f * pitchScale); }
+                case "CONNECTION" -> { if (soundConnectionEnabled) mc.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, volume, 1.0f * pitchScale); }
+                case "PANIC" -> { if (soundPanicEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), volume, 0.55f * pitchScale); }
+                case "STASIS" -> { if (soundStasisEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), volume, 0.7f * pitchScale); }
+                case "UI" -> { if (soundUiEnabled) mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), volume, 1.0f * pitchScale); }
+                case "RECOVERY" -> { if (soundRecoveryEnabled) mc.player.playSound(SoundEvents.ENTITY_ENDERMAN_TELEPORT, volume, 1.0f * pitchScale); }
                 default -> { }
             }
         });
@@ -2685,6 +2687,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             soundUiEnabled = Boolean.parseBoolean(p.getProperty("sounds.ui", "true"));
             soundRecoveryEnabled = Boolean.parseBoolean(p.getProperty("sounds.recovery", "true"));
             afpSoundVolume = Math.max(0.1f, Math.min(1.0f, Float.parseFloat(p.getProperty("sounds.volume", "0.65"))));
+            afpSoundPitchMultiplier = Math.max(0.5f, Math.min(1.5f, Float.parseFloat(p.getProperty("sounds.pitch", "1.0"))));
             tacticalHudRefreshMillis = Math.max(1000L, Math.min(10000L, Long.parseLong(p.getProperty("hud.tactical.refreshMillis", "2000"))));
             tacticalHudPosition = Math.max(0, Math.min(3, Integer.parseInt(p.getProperty("hud.tactical.position", "0"))));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
@@ -2763,6 +2766,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("sounds.ui", Boolean.toString(soundUiEnabled));
             p.setProperty("sounds.recovery", Boolean.toString(soundRecoveryEnabled));
             p.setProperty("sounds.volume", Float.toString(afpSoundVolume));
+            p.setProperty("sounds.pitch", Float.toString(afpSoundPitchMultiplier));
             p.setProperty("hud.tactical.refreshMillis", Long.toString(tacticalHudRefreshMillis));
             p.setProperty("hud.tactical.position", Integer.toString(tacticalHudPosition));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
@@ -2958,7 +2962,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void initSounds(int center) {
             addDrawableChild(ButtonWidget.builder(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), b -> {
                 afpSoundsEnabled = !afpSoundsEnabled; b.setMessage(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ"))); savePersistentSettings(); playAfpSound("UI");
-            }).dimensions(center - 145, 66, 290, 20).build());
+            }).dimensions(center - 145, 62, 290, 20).build());
             String[] labels = {"Запрос спасения", "Успешное спасение", "Ошибка спасения", "Подключение", "Panic Lockdown", "Предупреждение стазиса", "Интерфейс", "Home Recovery"};
             boolean[] values = {soundPullEnabled, soundSuccessEnabled, soundFailureEnabled, soundConnectionEnabled, soundPanicEnabled, soundStasisEnabled, soundUiEnabled, soundRecoveryEnabled};
             String[] keys = {"pull", "success", "failure", "connection", "panic", "stasis", "ui", "recovery"};
@@ -2983,13 +2987,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                     b.setMessage(Text.literal(labels[index] + ": " + (enabled ? "ВКЛ" : "ВЫКЛ")));
                     savePersistentSettings();
                     playAfpSound("UI");
-                }).dimensions(center - 145, 92 + i * 24, 290, 20).build());
+                }).dimensions(center - 145, 86 + i * 22, 290, 20).build());
             }
             addDrawableChild(ButtonWidget.builder(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"), b -> {
                 afpSoundVolume = afpSoundVolume >= 0.95f ? 0.25f : afpSoundVolume >= 0.70f ? 1.0f : afpSoundVolume >= 0.45f ? 0.75f : 0.5f;
                 b.setMessage(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"));
                 savePersistentSettings(); playAfpSound("UI");
-            }).dimensions(center - 145, 292, 290, 20).build());
+            }).dimensions(center - 145, 262, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Высота AFP: " + Math.round(afpSoundPitchMultiplier * 100) + "%"), b -> {
+                afpSoundPitchMultiplier = afpSoundPitchMultiplier >= 1.45f ? 0.75f : afpSoundPitchMultiplier >= 1.20f ? 1.5f : afpSoundPitchMultiplier >= 0.95f ? 1.25f : 1.0f;
+                b.setMessage(Text.literal("Высота AFP: " + Math.round(afpSoundPitchMultiplier * 100) + "%"));
+                savePersistentSettings(); playAfpSound("UI");
+            }).dimensions(center - 145, 286, 290, 20).build());
         }
 
         private void initGeneral(int center) {
