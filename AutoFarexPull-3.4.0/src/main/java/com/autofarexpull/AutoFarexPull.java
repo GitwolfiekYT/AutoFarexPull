@@ -3149,6 +3149,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     /** Walks back to the position where Host was started. This is intentionally conservative. */
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity p = mc.player;
+        if (!locationWatchdogEnabled) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
         if (discardRetreatTicks > 0) {
             if (returningToAnchor) abortReturn(mc);
             return;
