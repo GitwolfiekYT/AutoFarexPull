@@ -29,6 +29,7 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -44,6 +45,7 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraft.world.RaycastContext;
@@ -138,6 +140,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
     private static long lastTelemetryPublishAt;
+    private static long lastPearlPublishAt;
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
@@ -496,6 +499,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                             peer.lastTelemetryAt = System.currentTimeMillis();
                         } catch (NumberFormatException ignored) { }
                     }
+                } else if (line.startsWith("PEARL|")) {
+                    String[] pearl = line.split("\\|", 6);
+                    if (pearl.length == 6) {
+                        peer.pearlStatus = switch (pearl[1]) { case "READY", "EMPTY", "UNKNOWN" -> pearl[1]; default -> "UNKNOWN"; };
+                        peer.pearlDimension = pearl[5];
+                        peer.pearlPos = null;
+                        if ("READY".equals(peer.pearlStatus)) {
+                            try { peer.pearlPos = new Vec3d(Double.parseDouble(pearl[2]), Double.parseDouble(pearl[3]), Double.parseDouble(pearl[4])); }
+                            catch (NumberFormatException ignored) { peer.pearlStatus = "UNKNOWN"; }
+                        }
+                        peer.lastPearlAt = System.currentTimeMillis();
+                    }
                 } else if (line.equals("PLAYERSINFO")) {
                     sendPlayersInfo(connection);
                 } else if (line.equals("ESCAPE")) {
@@ -735,6 +750,39 @@ public final class AutoFarexPull implements ClientModInitializer {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
         catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
     }
+    private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc == null || mc.world == null || player == null || localStasis == null) {
+            sendClient("PEARL|UNKNOWN|0|0|0|unknown"); return;
+        }
+        String dimension = mc.world.getRegistryKey().getValue().toString();
+        if (!mc.world.isChunkLoaded(localStasis)) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
+        Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
+        List<EnderPearlEntity> pearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> {
+            net.minecraft.entity.Entity owner = pearl.getOwner();
+            return owner != null && owner.getUuid().equals(player.getUuid());
+        });
+        if (pearls.isEmpty()) { sendClient("PEARL|EMPTY|0|0|0|" + dimension); return; }
+        EnderPearlEntity pearl = pearls.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
+        if (pearl == null) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
+        Vec3d pos = pearl.getPos();
+        sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s", pos.x, pos.y, pos.z, dimension));
+    }
+
+    private static String verifyPeerPearl(MinecraftClient mc, ClientPeer peer) {
+        if (mc == null || mc.world == null || peer == null || peer.pearlStatus == null) return "UNKNOWN";
+        if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
+        if (!"READY".equals(peer.pearlStatus)) return peer.pearlStatus;
+        if (peer.pearlPos == null || !mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
+        BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
+        if (!mc.world.isChunkLoaded(candidate)) return "UNKNOWN";
+        Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
+        List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
+            net.minecraft.entity.Entity owner = pearl.getOwner();
+            return owner != null && owner.getName().getString().equals(peer.name) && pearl.getPos().squaredDistanceTo(peer.pearlPos) <= 0.75;
+        });
+        return matches.isEmpty() ? "UNKNOWN" : "READY";
+    }
+
     private static void sendPlayersInfo(LineConnection connection) {
         if (connection == null) return;
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -752,7 +800,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
             String hp = fresh ? String.format(Locale.ROOT, "%.1f/%.1f HP", peer.health, peer.maxHealth) : "HP: UNKNOWN (нет свежих данных)";
             connection.writeLine("NOTICE| • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "UNKNOWN")
-                    + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | жемчуг: UNKNOWN");
+                    + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | жемчуг: " + verifyPeerPearl(mc, peer));
         }
     }
 
@@ -853,6 +901,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (stack.isOf(Items.TOTEM_OF_UNDYING)) totems += stack.getCount();
                 }
                 sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
+            }
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && System.currentTimeMillis() - lastPearlPublishAt >= 1000L) {
+                lastPearlPublishAt = System.currentTimeMillis();
+                publishLocalPearlStatus(mc, player);
             }
             discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
@@ -3508,6 +3560,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile int totems;
         volatile String armorStatus = "UNKNOWN";
         volatile long lastTelemetryAt;
+        volatile String pearlStatus = "UNKNOWN", pearlDimension = "unknown";
+        volatile Vec3d pearlPos;
+        volatile long lastPearlAt;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
