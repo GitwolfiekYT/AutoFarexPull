@@ -4006,6 +4006,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + postPullCreativeRefillCount);
                     task.creativePhase = 2;
                 } else {
+                    task.creativeCommandAttempted = true;
                     mc.getNetworkHandler().sendChatCommand("gamemode creative");
                     task.creativePhase = 1;
                 }
@@ -4072,7 +4073,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         HealingTask task = healingTask;
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
-            if (task.creativeModeChanged && !task.originalCreativeMode && mc.getNetworkHandler() != null && mc.player.isCreative())
+            if (task.creativeCommandAttempted && !task.originalCreativeMode && mc.getNetworkHandler() != null && mc.player.isCreative())
                 mc.getNetworkHandler().sendChatCommand("gamemode survival");
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
@@ -4410,7 +4411,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final boolean originalCreativeMode;
         long nextActionAt, creativePhaseStartedAt;
         int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
-        boolean creativeProbeAttempted, creativeModeChanged;
+        boolean creativeProbeAttempted, creativeModeChanged, creativeCommandAttempted;
 
         int throwsUsed;
         boolean threwPotion;
