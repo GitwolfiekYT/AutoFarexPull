@@ -6,6 +6,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
@@ -141,6 +142,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastPanicAlertAt;
     private static long lastTelemetryPublishAt;
     private static long lastPearlPublishAt;
+    private static long lastPearlScanAt;
+    private static long lastStasisWarningShownAt;
+    private static long stasisWarningVisibleUntil;
+    private static volatile String localPearlStatus = "UNKNOWN";
+    private static volatile boolean stasisWarningEnabled = true;
+    private static volatile long stasisWarningRepeatMillis = 60_000L;
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
@@ -401,6 +408,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
         ));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
+        HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "stasis_warning"), (drawContext, deltaTracker) -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            long now = System.currentTimeMillis();
+            if (mc == null || mc.player == null || mc.world == null || !stasisWarningEnabled || now > stasisWarningVisibleUntil) return;
+            Text warning = Text.literal("Ваш эндер жемчуг не находится в стазис камере!")
+                    .styled(style -> style.withBold(true).withColor(0xFFFF5555));
+            drawContext.drawCenteredTextWithShadow(mc.textRenderer, warning,
+                    mc.getWindow().getScaledWidth() / 2, mc.getWindow().getScaledHeight() / 2 - 18, 0xFFFF5555);
+        });
         System.out.println(TAG + "All-In-One initialized");
     }
 
@@ -750,19 +766,31 @@ public final class AutoFarexPull implements ClientModInitializer {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
         catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
     }
-    private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
-        if (mc == null || mc.world == null || player == null || localStasis == null) {
-            sendClient("PEARL|UNKNOWN|0|0|0|unknown"); return;
-        }
+    private static String scanLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc == null || mc.world == null || player == null || localStasis == null) return "UNKNOWN";
         String dimension = mc.world.getRegistryKey().getValue().toString();
-        if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
+        if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) return "UNKNOWN";
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
-        List<EnderPearlEntity> pearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> {
+        List<EnderPearlEntity> allPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> true);
+        boolean unresolvedOwner = false;
+        List<EnderPearlEntity> owned = new ArrayList<>();
+        for (EnderPearlEntity pearl : allPearls) {
             net.minecraft.entity.Entity owner = pearl.getOwner();
-            return owner != null && owner.getUuid().equals(player.getUuid());
-        });
-        if (pearls.isEmpty()) { sendClient("PEARL|EMPTY|0|0|0|" + dimension); return; }
-        EnderPearlEntity pearl = pearls.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
+            if (owner == null) unresolvedOwner = true;
+            else if (owner.getUuid().equals(player.getUuid())) owned.add(pearl);
+        }
+        if (owned.isEmpty()) return unresolvedOwner ? "UNKNOWN" : "EMPTY";
+        return "READY";
+    }
+
+    private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
+        String status = scanLocalPearlStatus(mc, player);
+        String dimension = mc == null || mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
+        if (!"READY".equals(status)) { sendClient("PEARL|" + status + "|0|0|0|" + dimension); return; }
+        Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
+        EnderPearlEntity pearl = mc.world.getEntitiesByClass(EnderPearlEntity.class, search,
+                e -> e.getOwner() != null && e.getOwner().getUuid().equals(player.getUuid()))
+                .stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
         Vec3d pos = pearl.getPos();
         sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s", pos.x, pos.y, pos.z, dimension));
@@ -911,9 +939,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
             }
-            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && System.currentTimeMillis() - lastPearlPublishAt >= 1000L) {
-                lastPearlPublishAt = System.currentTimeMillis();
-                publishLocalPearlStatus(mc, player);
+            long pearlNow = System.currentTimeMillis();
+            if (pearlNow - lastPearlScanAt >= 1000L) {
+                lastPearlScanAt = pearlNow;
+                localPearlStatus = scanLocalPearlStatus(mc, player);
+                if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null) {
+                    publishLocalPearlStatus(mc, player);
+                }
+                if (stasisWarningEnabled && localStasis != null && "EMPTY".equals(localPearlStatus)) {
+                    if (lastStasisWarningShownAt == 0L || pearlNow - lastStasisWarningShownAt >= stasisWarningRepeatMillis) {
+                        lastStasisWarningShownAt = pearlNow;
+                        stasisWarningVisibleUntil = pearlNow + 4500L;
+                    }
+                } else if ("READY".equals(localPearlStatus)) {
+                    stasisWarningVisibleUntil = 0L;
+                }
             }
             discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
@@ -2110,6 +2150,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
             rescueHistoryEnabled = Boolean.parseBoolean(p.getProperty("history.enabled", "true"));
+            stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
+            stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
@@ -2158,6 +2200,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
             p.setProperty("history.enabled", Boolean.toString(rescueHistoryEnabled));
+            p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
+            p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
@@ -2429,6 +2473,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void initClient(int center) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                stasisWarningEnabled = !stasisWarningEnabled;
+                if (!stasisWarningEnabled) stasisWarningVisibleUntil = 0L;
+                button.setMessage(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 316, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
                 autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
                 if (autoResumeClient) sessionRestoreChecked = false;
