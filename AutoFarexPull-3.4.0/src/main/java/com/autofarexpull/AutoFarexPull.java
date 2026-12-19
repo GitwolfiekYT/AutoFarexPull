@@ -768,7 +768,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static String scanLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc == null || mc.world == null || player == null || localStasis == null) return "UNKNOWN";
-        String dimension = mc.world.getRegistryKey().getValue().toString();
         if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) return "UNKNOWN";
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
         List<EnderPearlEntity> allPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> true);
@@ -803,11 +802,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         if ("EMPTY".equals(peer.pearlStatus)) {
             if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)) return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
-            List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> {
+            List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
+            boolean unresolvedOwner = false;
+            for (EnderPearlEntity pearl : chamberPearls) {
                 net.minecraft.entity.Entity owner = pearl.getOwner();
-                return owner != null && owner.getName().getString().equals(peer.name);
-            });
-            return chamberPearls.isEmpty() ? "EMPTY" : "READY";
+                if (owner == null) unresolvedOwner = true;
+                else if (owner.getName().getString().equals(peer.name)) return "READY";
+            }
+            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
         if (!"READY".equals(peer.pearlStatus) || peer.pearlPos == null) return "UNKNOWN";
         BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
@@ -832,7 +834,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         connection.writeLine("NOTICE|СОСТАВ AFP — Host: " + currentPlayerName()
                 + (host == null ? " | HP: —" : String.format(Locale.ROOT, " | HP: %.1f/%.1f", host.getHealth(), host.getMaxHealth()))
                 + " | тотемы: " + (host == null ? "UNKNOWN" : hostTotems)
-                + " | броня: " + (host == null ? "UNKNOWN" : localArmorStatus(host)) + " | жемчуг: UNKNOWN");
+                + " | броня: " + (host == null ? "UNKNOWN" : localArmorStatus(host)) + " | жемчуг: " + (host == null ? "UNKNOWN" : localPearlStatus));
         for (ClientPeer peer : PEERS.values()) {
             boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
             String hp = fresh ? String.format(Locale.ROOT, "%.1f/%.1f HP", peer.health, peer.maxHealth) : "HP: UNKNOWN (нет свежих данных)";
