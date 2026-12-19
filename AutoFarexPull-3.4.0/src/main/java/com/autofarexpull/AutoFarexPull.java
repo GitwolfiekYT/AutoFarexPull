@@ -3223,6 +3223,93 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void close() { client.setScreen(parent); }
     }
 
+    private static final class RescueHistoryScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget search;
+        private final List<RescueHistoryEntry> entries = new ArrayList<>();
+        private int scroll;
+
+        RescueHistoryScreen(Screen parent) {
+            super(Text.literal("AFP — История спасений"));
+            this.parent = parent;
+            reloadEntries();
+        }
+
+        private void reloadEntries() {
+            entries.clear();
+            Path file = rescueHistoryFile();
+            if (!Files.exists(file)) return;
+            try {
+                for (String row : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                    try { entries.add(RescueHistoryEntry.parse(row)); }
+                    catch (RuntimeException ignored) { }
+                }
+                entries.sort(Comparator.comparingLong(RescueHistoryEntry::timestamp).reversed());
+            } catch (Exception e) { feedback("Не удалось прочитать историю: " + e.getMessage(), "red"); }
+        }
+
+        @Override protected void init() {
+            search = new TextFieldWidget(textRenderer, 18, 36, Math.max(100, width - 36), 20, Text.literal("Поиск по игроку, причине или результату"));
+            search.setMaxLength(80);
+            addDrawableChild(search);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Экспорт"), b -> exportRescueHistory())
+                    .dimensions(width / 2 - 154, height - 28, 96, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Очистить"), b -> {
+                clearRescueHistory(); reloadEntries(); scroll = 0;
+            }).dimensions(width / 2 - 50, height - 28, 96, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(width / 2 + 54, height - 28, 100, 20).build());
+        }
+
+        private List<RescueHistoryEntry> filteredEntries() {
+            String query = search == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
+            if (query.isEmpty()) return entries;
+            return entries.stream().filter(entry -> (entry.owner() + " " + entry.trigger() + " " + entry.outcome()
+                    + " " + entry.dimension() + " " + entry.targetPosition()).toLowerCase(Locale.ROOT).contains(query)).toList();
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            List<RescueHistoryEntry> filtered = filteredEntries();
+            int maxCards = Math.max(1, (height - 142) / 66);
+            scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - maxCards)));
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("Всего записей: " + entries.size() + "  •  Показано: " + filtered.size() + "  •  Новые сверху"),
+                    width / 2, 62, 0xFF55FFFF);
+            int y = 78;
+            int end = Math.min(filtered.size(), scroll + maxCards);
+            for (int i = scroll; i < end; i++) {
+                RescueHistoryEntry entry = filtered.get(i);
+                int left = 18, right = width - 18;
+                context.fill(left, y, right, y + 60, 0xAA202C32);
+                String date = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss").format(new java.util.Date(entry.timestamp()));
+                context.drawTextWithShadow(textRenderer, Text.literal(date + "  •  " + entry.owner()), left + 8, y + 5, 0xFFFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Причина: " + entry.trigger()), left + 8, y + 18, 0xFF55FFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Host: " + entry.hostPosition() + "  •  Цель: " + entry.targetPosition()), left + 8, y + 31, 0xFFDDDDDD);
+                String outcome = entry.outcome();
+                int outcomeColor = outcome.startsWith("SUCCESS") ? 0xFF55FF55 : outcome.startsWith("FAILED") ? 0xFFFF5555 : 0xFFFFDD55;
+                context.drawTextWithShadow(textRenderer, Text.literal("Измерение: " + entry.dimension() + "  •  " + outcome), left + 8, y + 44, outcomeColor);
+                y += 66;
+            }
+            if (filtered.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(entries.isEmpty() ? "История пока пуста." : "По запросу ничего не найдено."),
+                    width / 2, 120, 0xFFAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(filtered.isEmpty() ? "0 записей" : (scroll + 1) + "–" + end + " / " + filtered.size()),
+                    width / 2, height - 52, 0xFFAAAAAA);
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            int maxCards = Math.max(1, (height - 142) / 66);
+            int count = filteredEntries().size();
+            scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
+            return true;
+        }
+
+        @Override public void close() { client.setScreen(parent); }
+    }
+
     private static final class HelpInfoScreen extends Screen {
         private final Screen parent;
         private boolean infoSection;
