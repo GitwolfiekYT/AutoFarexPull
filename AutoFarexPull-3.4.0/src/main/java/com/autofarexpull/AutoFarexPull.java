@@ -521,10 +521,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                         } catch (NumberFormatException ignored) { }
                     }
                 } else if (line.startsWith("PEARL|")) {
-                    String[] pearl = line.split("\\|", 6);
-                    if (pearl.length == 6) {
+                    String[] pearl = line.split("\\|", 7);
+                    if (pearl.length == 7) {
                         peer.pearlStatus = switch (pearl[1]) { case "READY", "EMPTY", "UNKNOWN" -> pearl[1]; default -> "UNKNOWN"; };
                         peer.pearlDimension = pearl[5];
+                        peer.pearlServerHash = pearl[6];
                         peer.pearlPos = null;
                         if ("READY".equals(peer.pearlStatus)) {
                             try { peer.pearlPos = new Vec3d(Double.parseDouble(pearl[2]), Double.parseDouble(pearl[3]), Double.parseDouble(pearl[4])); }
@@ -771,6 +772,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
         catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
     }
+    private static String pearlServerFingerprint(MinecraftClient mc) {
+        try {
+            String server = mc == null || mc.getCurrentServerEntry() == null ? "singleplayer"
+                    : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(("AFP-PEARL-SERVER-v1|" + server).getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) { return "0".repeat(64); }
+    }
+
     private static String scanLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc == null || mc.world == null || player == null || localStasis == null) return "UNKNOWN";
         if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) return "UNKNOWN";
@@ -812,17 +822,19 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
         String status = localPearlStatus;
         String dimension = mc == null || mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
+        String serverHash = pearlServerFingerprint(mc);
         if (!"READY".equals(status) || localPearlCandidatePos == null) {
-            sendClient("PEARL|" + status + "|0|0|0|" + dimension); return;
+            sendClient("PEARL|" + status + "|0|0|0|" + dimension + "|" + serverHash); return;
         }
         Vec3d pos = localPearlCandidatePos;
-        sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s", pos.x, pos.y, pos.z, dimension));
+        sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s|%s", pos.x, pos.y, pos.z, dimension, serverHash));
     }
 
     private static String verifyPeerPearl(MinecraftClient mc, ClientPeer peer) {
         if (mc == null || mc.world == null || peer == null || peer.pearlStatus == null) return "UNKNOWN";
         if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
         if (!mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
+        if (!pearlServerFingerprint(mc).equals(peer.pearlServerHash)) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
             if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)) return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
@@ -3655,7 +3667,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile int totems;
         volatile String armorStatus = "UNKNOWN";
         volatile long lastTelemetryAt;
-        volatile String pearlStatus = "UNKNOWN", pearlDimension = "unknown";
+        volatile String pearlStatus = "UNKNOWN", pearlDimension = "unknown", pearlServerHash = "";
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
