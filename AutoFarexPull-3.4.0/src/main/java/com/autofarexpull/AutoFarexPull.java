@@ -684,6 +684,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
     private static void registerLocationWatchdogFailure(String reason) {
+        if (!locationWatchdogEnabled || !HOST_RUNNING.get()) return;
         locationWatchdogFailures++;
         if (locationWatchdogFailures >= 3) {
             broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Location Watchdog зафиксировал три последовательных сбоя восстановления. Последняя причина: " + reason + ".");
@@ -741,7 +742,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = player.getEquippedStack(slot);
             if (stack == null || stack.isEmpty()) continue;
             present++;
-            if (stack.isDamageable() && stack.getMaxDamage() > 0) worst = Math.min(worst, 1.0 - (double) stack.getDamage() / stack.getMaxDamage());
+            if (stack.getMaxDamage() > 0) worst = Math.min(worst, 1.0 - (double) stack.getDamage() / stack.getMaxDamage());
         }
         if (present == 0) return "Нету";
         if (present < ARMOR_SLOTS.length) return "Плохо";
