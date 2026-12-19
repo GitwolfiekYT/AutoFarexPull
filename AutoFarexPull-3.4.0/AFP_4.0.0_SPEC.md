@@ -157,3 +157,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Host-observed cooldowns are also shared with authenticated clients in the same AFP room using the encrypted peer channel. Each receiving client verifies the server fingerprint before caching; clients cannot submit cooldown values that the Host blindly trusts.
 - Host broadcasts its observed cooldown to authenticated clients in the same room over their encrypted session. Receivers accept the cache update only when its server fingerprint matches their current Minecraft server. Cross-room/cross-Host quorum remains pending.
 - Post-pull healing now explicitly requests fresh max-HP telemetry from the rescued client when the last report is older than five seconds; requests are rate-limited and respect the client's telemetry-sharing preference.
+
+### Creative refill progress (opt-in, uncompiled)
+
+- Added a separate Host setting for Creative-based potion refill; it defaults OFF. The stock target is configurable (4/8/16).
+- If enabled and no Regeneration II splash potions remain, AFP probes `/gamemode creative`, verifies the actual player mode changed, issues a bounded `/give` for `strong_regeneration`, verifies inventory count increased, then requests Survival and waits for the mode change before throwing. If permission or item delivery is denied, it skips refill; it does not assume a command succeeded from sending it.
+- If the task ends after a successful Creative probe, it makes a final Survival restoration attempt when the original mode was Survival. In-game verification is still required, especially on servers with custom command aliases or command restrictions.
