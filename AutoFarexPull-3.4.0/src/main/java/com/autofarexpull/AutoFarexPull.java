@@ -15,6 +15,7 @@ import net.minecraft.block.DoorBlock;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ServerInfo;
@@ -3025,7 +3026,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 SquadStatusEntry entry = entries.get(i);
                 int left = 20, right = width - 20;
                 context.fill(left, y, right, y + 46, entry.online() ? 0xAA202C32 : 0xAA292929);
-                context.drawItem(new ItemStack(Items.PLAYER_HEAD), left + 8, y + 12);
+                var network = client == null ? null : client.getNetworkHandler();
+                var playerEntry = entry.online() && network != null ? network.getPlayerListEntry(entry.name()) : null;
+                if (playerEntry != null) PlayerSkinDrawer.draw(context, playerEntry.getSkinTextures(), left + 8, y + 7, 24);
+                else context.drawItem(new ItemStack(Items.PLAYER_HEAD), left + 8, y + 12);
                 context.drawTextWithShadow(textRenderer, Text.literal(entry.name()), left + 34, y + 5, 0xFFFFFFFF);
                 String state = entry.online() ? "ONLINE" : "OFFLINE • последние данные";
                 context.drawTextWithShadow(textRenderer, Text.literal(state), right - textRenderer.getWidth(state) - 8, y + 5,
