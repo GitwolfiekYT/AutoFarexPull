@@ -1181,6 +1181,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
                 boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
+                if (!sameTrustedServer) trustedRejoinCheckPending = false;
                 if (sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive) {
                     Identifier trustedDimensionId = Identifier.tryParse(lastTrustedDimension);
                     if (trustedDimensionId != null) {
