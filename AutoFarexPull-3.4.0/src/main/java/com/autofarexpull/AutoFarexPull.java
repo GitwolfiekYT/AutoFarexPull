@@ -29,6 +29,9 @@ import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.PotionContentsComponent;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.projectile.thrown.EnderPearlEntity;
 import net.minecraft.entity.player.PlayerEntity;
@@ -137,6 +140,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicDamageAlertsEnabled = true;
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
+    private static volatile boolean postPullHealingEnabled = true;
+    private static HealingTask healingTask;
     private static int locationWatchdogFailures;
     private static double anchorLastDistance = -1.0;
     private static long anchorNoProgressSince;
@@ -2333,6 +2338,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             tacticalHudEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.enabled", "true"));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
+            postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
@@ -2384,6 +2390,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("hud.tactical.enabled", Boolean.toString(tacticalHudEnabled));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
+            p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
@@ -2745,6 +2752,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 74, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                postPullHealingEnabled = !postPullHealingEnabled;
+                button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 194, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
@@ -3419,6 +3431,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 beginRescueReturn(mc, nav);
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
+                if (postPullHealingEnabled && !"HOST".equalsIgnoreCase(nav.request.owner)) {
+                    nav.waitingForHealing = true;
+                    startPostRescueHealing(nav.request.owner);
+                } else beginRescueReturn(mc, nav);
                 return true;
             }
         }
@@ -3443,6 +3459,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
+        if (nav.waitingForHealing) {
+            if (tickPostRescueHealing(mc)) {
+                nav.waitingForHealing = false;
+                beginRescueReturn(mc, nav);
+            }
+            return;
+        }
         if (discardRetreatTicks > 0) {
             // A rescue request takes priority over the short inventory discard retreat.
             discardRetreatTicks = 0;
@@ -3615,6 +3638,92 @@ public final class AutoFarexPull implements ClientModInitializer {
         rescueNavigation = null;
         if (nav != null) recordRescueHistory(mc, nav.request, "FAILED: " + message);
         feedback(message, "red");
+    }
+
+    private static void startPostRescueHealing(String targetName) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
+        if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
+        healingTask = new HealingTask(targetName, mc.player);
+        feedback("Проверяю здоровье " + targetName + " и наличие зелий Регенерации II...", "aqua");
+    }
+
+    private static boolean tickPostRescueHealing(MinecraftClient mc) {
+        HealingTask task = healingTask;
+        ClientPlayerEntity host = mc == null ? null : mc.player;
+        if (task == null) return true;
+        long now = System.currentTimeMillis();
+        if (host == null || mc.world == null || mc.interactionManager == null || !host.isAlive()) {
+            finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
+        }
+        if (now - task.startedAt > 25000L || task.throwsUsed >= 8) {
+            finishPostRescueHealing(mc, "Лечение " + task.targetName + " остановлено по лимиту времени/зелий."); return true;
+        }
+        PlayerEntity target = mc.world.getPlayers().stream()
+                .filter(p -> p.getGameProfile().getName().equalsIgnoreCase(task.targetName))
+                .findFirst().orElse(null);
+        if (target == null) {
+            if (now - task.startedAt > 5000L) finishPostRescueHealing(mc, "Не удалось найти спасённого игрока для лечения: " + task.targetName + ".");
+            return healingTask == null;
+        }
+        float reportedMax = -1.0f;
+        for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)
+                && peer.lastTelemetryAt > 0L && now - peer.lastTelemetryAt <= 5000L) { reportedMax = peer.maxHealth; break; }
+        float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
+        if (target.getHealth() >= maxHealth - 0.1f) {
+            finishPostRescueHealing(mc, "Здоровье " + task.targetName + " восстановлено (" + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/" + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP).");
+            return true;
+        }
+        if (now < task.nextActionAt) return false;
+        double distance = host.getEntityPos().distanceTo(target.getEntityPos());
+        if (distance > 6.5) {
+            if (now - task.startedAt > 8000L) finishPostRescueHealing(mc, "Игрок " + task.targetName + " слишком далеко для безопасного броска зелья.");
+            return healingTask == null;
+        }
+        int potionSlot = findRegenerationTwoSplashPotion(host);
+        if (potionSlot < 0) {
+            finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
+            return true;
+        }
+        int hotbarSlot = task.originalSlot;
+        if (potionSlot >= 9) mc.interactionManager.clickSlot(host.currentScreenHandler.syncId, potionSlot + 1, hotbarSlot, SlotActionType.SWAP, host);
+        host.getInventory().setSelectedSlot(hotbarSlot);
+        aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
+        var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
+        if (result.isAccepted()) {
+            task.throwsUsed++;
+            task.threwPotion = true;
+            task.nextActionAt = now + 2200L;
+        } else {
+            task.nextActionAt = now + 900L;
+            if (task.throwsUsed == 0 && now - task.startedAt > 7000L)
+                finishPostRescueHealing(mc, "Сервер отклонил бросок лечебного зелья для " + task.targetName + ".");
+        }
+        return healingTask == null;
+    }
+
+    private static int findRegenerationTwoSplashPotion(ClientPlayerEntity player) {
+        for (int slot = 0; slot < player.getInventory().size(); slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) continue;
+            PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+            if (contents == null) continue;
+            for (StatusEffectInstance effect : contents.getEffects()) {
+                if (effect.getEffectType().equals(StatusEffects.REGENERATION) && effect.getAmplifier() >= 1) return slot;
+            }
+        }
+        return -1;
+    }
+
+    private static void finishPostRescueHealing(MinecraftClient mc, String message) {
+        HealingTask task = healingTask;
+        healingTask = null;
+        if (task != null && mc != null && mc.player != null) {
+            mc.player.getInventory().setSelectedSlot(Math.max(0, Math.min(8, task.originalSlot)));
+            mc.player.setYaw(task.originalYaw);
+            mc.player.setPitch(task.originalPitch);
+        }
+        if (message != null && !message.isBlank()) feedback(message, "aqua");
     }
 
     private static void aimHorizontallyAt(ClientPlayerEntity player, Vec3d target) {
@@ -3876,6 +3985,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final Set<BlockPos> rejectedAccessGoals = new HashSet<>();
         boolean accessRejectionReported;
         boolean waitingForAimSync;
+        boolean waitingForHealing;
         int aimSyncTicks;
         int doorWaitTicks;
         int doorAttempts;
@@ -3916,6 +4026,22 @@ public final class AutoFarexPull implements ClientModInitializer {
             case "green" -> 0x55FF55; case "red" -> 0xFF5555; case "aqua" -> 0x55FFFF; case "gold" -> 0xFFAA00;
             case "light_purple" -> 0xFF55FF; case "yellow" -> 0xFFFF55; default -> 0xAAAAAA;
         })), false); });
+    }
+    private static final class HealingTask {
+        final String targetName;
+        final long startedAt = System.currentTimeMillis();
+        final int originalSlot;
+        final float originalYaw, originalPitch;
+        long nextActionAt;
+        int throwsUsed;
+        boolean threwPotion;
+        HealingTask(String targetName, ClientPlayerEntity player) {
+            this.targetName = targetName;
+            this.originalSlot = player.getInventory().getSelectedSlot();
+            this.originalYaw = player.getYaw();
+            this.originalPitch = player.getPitch();
+            this.nextActionAt = System.currentTimeMillis() + 700L;
+        }
     }
     private record SquadStatusEntry(String name, float health, float maxHealth, int totems, String armor, String pearl, boolean online, long updatedAt) {
         SquadStatusEntry withOnline(boolean value) { return new SquadStatusEntry(name, health, maxHealth, totems, armor, pearl, value, updatedAt); }
