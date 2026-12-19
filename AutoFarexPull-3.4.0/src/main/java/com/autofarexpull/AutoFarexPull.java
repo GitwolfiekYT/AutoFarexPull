@@ -667,6 +667,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if ("REAUTH".equals(line)) {
+                    clientSessionAuthenticated = false;
                     performHandshake(connection, login, password);
                     clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
