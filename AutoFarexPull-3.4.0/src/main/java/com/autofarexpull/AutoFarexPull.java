@@ -755,7 +755,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void broadcastHostAlert(String message) {
         if (!HOST_RUNNING.get()) return;
-        String safe = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ').substring(0, Math.min(240, safe.length()));
+        String raw = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ');
+        String safe = raw.substring(0, Math.min(240, raw.length()));
         for (ClientPeer peer : PEERS.values()) {
             try { peer.connection.writeLine("NOTICE|[AFP PANIC] " + safe); } catch (Exception ignored) { }
         }
