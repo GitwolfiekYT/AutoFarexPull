@@ -614,8 +614,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                             SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, peer.health, peer.maxHealth, peer.totems, peer.armorStatus, "UNKNOWN", true, peer.lastTelemetryAt));
                         } catch (NumberFormatException ignored) { }
                     }
-                } else if (line.startsWith("COOLDOWN|")) {
-                    applySharedHomeCooldown(line);
                 } else if (line.startsWith("PEARL|")) {
                     String[] pearl = line.split("\\|", 7);
                     if (pearl.length == 7) {
