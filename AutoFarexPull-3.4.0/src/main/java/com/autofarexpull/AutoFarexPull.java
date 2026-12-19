@@ -2749,9 +2749,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void initClient(int center) {
-            addDrawableChild(ButtonWidget.builder(Text.literal("Передавать данные отряду: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Делиться данными отряда и стазиса: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 squadTelemetrySharingEnabled = !squadTelemetrySharingEnabled;
-                button.setMessage(Text.literal("Передавать данные отряду: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")));
+                button.setMessage(Text.literal("Делиться данными отряда и стазиса: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (clientSessionAuthenticated) sendClient("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
                 savePersistentSettings();
             }).dimensions(center - 145, 460, 290, 20).build());
