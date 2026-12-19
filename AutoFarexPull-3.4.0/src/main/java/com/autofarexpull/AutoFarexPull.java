@@ -881,11 +881,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             Path file = rescueHistoryFile();
             List<String> rows = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
             String hostPosition = mc != null && mc.player != null ? String.format(Locale.ROOT, "%.2f,%.2f,%.2f", mc.player.getX(), mc.player.getY(), mc.player.getZ()) : "unknown";
+            String rescuedPosition = "unknown";
+            if (mc != null && mc.world != null) for (var candidate : mc.world.getPlayers()) {
+                if (candidate.getName().getString().equalsIgnoreCase(request.owner)) {
+                    rescuedPosition = String.format(Locale.ROOT, "%.2f,%.2f,%.2f", candidate.getX(), candidate.getY(), candidate.getZ());
+                    break;
+                }
+            }
             String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
             String trigger = request.trigger == null ? "unknown" : request.trigger.replace('|', '/').replace('\n', ' ');
             String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\\n', ' ');
             String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\\n', ' ');
-            rows.add(System.currentTimeMillis() + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|target=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            rows.add(System.currentTimeMillis() + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|rescued=" + rescuedPosition + "|stasis=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
             if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
             Files.createDirectories(file.getParent());
             Files.write(file, rows, StandardCharsets.UTF_8);
@@ -4534,12 +4541,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record RescueRequest(String owner, BlockPos pos, String trigger) {
         RescueRequest(String owner, BlockPos pos) { this(owner, pos, "Запрос от клиента"); }
     }
-    private record RescueHistoryEntry(long timestamp, String owner, String trigger, String hostPosition, String targetPosition, String dimension, String outcome) {
+    private record RescueHistoryEntry(long timestamp, String owner, String trigger, String hostPosition, String rescuedPosition, String targetPosition, String dimension, String outcome) {
         static RescueHistoryEntry parse(String row) {
-            String[] parts = row.split("\\|", 7);
-            if (parts.length == 6) return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], "Причина не записана", parts[2], parts[3], parts[4], parts[5]);
-            if (parts.length != 7) throw new IllegalArgumentException("Invalid history row");
-            return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], parts[4], parts[5], parts[6]);
+            String[] parts = row.split("\\|", 8);
+            if (parts.length == 6) return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], "Причина не записана", parts[2], "unknown", parts[3], parts[4], parts[5]);
+            if (parts.length == 7) return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], "unknown", parts[4], parts[5], parts[6]);
+            if (parts.length != 8) throw new IllegalArgumentException("Invalid history row");
+            return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], parts[4].startsWith("rescued=") ? parts[4].substring(8) : parts[4], parts[5].startsWith("stasis=") ? parts[5].substring(7) : parts[5], parts[6], parts[7]);
         }
     }
     private record RestoreView(float yaw, float pitch) { }
