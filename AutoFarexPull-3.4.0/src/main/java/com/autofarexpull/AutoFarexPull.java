@@ -61,6 +61,8 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraft.world.RaycastContext;
 import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 import javax.crypto.Cipher;
@@ -208,7 +210,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autoResumeClient = true;
     private static volatile boolean autoReconnectMinecraftEnabled = true;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
-    private static long lastMinecraftReconnectAttemptAt;
+    private static volatile String lastTrustedServerAddress, lastTrustedDimension;
+    private static volatile int lastTrustedX, lastTrustedY, lastTrustedZ;
+    private static long lastTrustedSaveAt, lastMinecraftReconnectAttemptAt;
+    private static boolean trustedRejoinCheckPending;
     private static volatile boolean sessionRestoreChecked;
     private static volatile String savedRole = "";
     private static volatile String savedHostLogin, savedHostPassword;
@@ -1168,12 +1173,44 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc == null) return;
         if (mc.player != null && mc.world != null && !mc.isInSingleplayer()) {
             ServerInfo current = mc.getCurrentServerEntry();
-            if (current != null && current.address != null && !current.address.isBlank()
-                    && ServerAddress.isValid(current.address)
-                    && (!current.address.equals(lastMinecraftServerAddress) || !Objects.equals(current.name, lastMinecraftServerName))) {
-                lastMinecraftServerAddress = current.address;
-                lastMinecraftServerName = current.name == null || current.name.isBlank() ? current.address : current.name;
-                savePersistentSettings();
+            if (current != null && current.address != null && !current.address.isBlank() && ServerAddress.isValid(current.address)) {
+                if (!current.address.equals(lastMinecraftServerAddress) || !Objects.equals(current.name, lastMinecraftServerName)) {
+                    lastMinecraftServerAddress = current.address;
+                    lastMinecraftServerName = current.name == null || current.name.isBlank() ? current.address : current.name;
+                    savePersistentSettings();
+                }
+                String currentDimension = mc.world.getRegistryKey().getValue().toString();
+                boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
+                if (sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive && lastObservedPosition == null) {
+                    Identifier trustedDimensionId = Identifier.tryParse(lastTrustedDimension);
+                    if (trustedDimensionId != null) {
+                        lastObservedPosition = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+                        lastObservedDimension = RegistryKey.of(RegistryKeys.WORLD, trustedDimensionId);
+                        lastObservedAlive = true;
+                        trustedRejoinCheckPending = true;
+                    }
+                }
+                if (trustedRejoinCheckPending && lastObservedPosition != null) {
+                    boolean displaced = !Objects.equals(lastTrustedDimension, currentDimension)
+                            || mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition) >= 256.0;
+                    if (!displaced && !homeRecoveryActive) trustedRejoinCheckPending = false;
+                }
+                if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
+                    BlockPos trustedBlock = mc.player.getBlockPos();
+                    boolean locationChanged = !Objects.equals(lastTrustedServerAddress, current.address)
+                            || !Objects.equals(lastTrustedDimension, currentDimension)
+                            || trustedBlock.getX() != lastTrustedX || trustedBlock.getY() != lastTrustedY || trustedBlock.getZ() != lastTrustedZ;
+                    if (locationChanged) {
+                        lastTrustedServerAddress = current.address;
+                        lastTrustedDimension = currentDimension;
+                        lastTrustedX = trustedBlock.getX(); lastTrustedY = trustedBlock.getY(); lastTrustedZ = trustedBlock.getZ();
+                        long now = System.currentTimeMillis();
+                        if (now - lastTrustedSaveAt >= 3000L) {
+                            lastTrustedSaveAt = now;
+                            savePersistentSettings();
+                        }
+                    }
+                }
             }
             return;
         }
@@ -2673,6 +2710,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
+            lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
+            lastTrustedDimension = p.getProperty("minecraft.lastTrustedDimension");
+            lastTrustedX = Math.max(-30_000_000, Math.min(30_000_000, Integer.parseInt(p.getProperty("minecraft.lastTrustedX", "0"))));
+            lastTrustedY = Math.max(-2048, Math.min(2048, Integer.parseInt(p.getProperty("minecraft.lastTrustedY", "0"))));
+            lastTrustedZ = Math.max(-30_000_000, Math.min(30_000_000, Integer.parseInt(p.getProperty("minecraft.lastTrustedZ", "0"))));
             if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
             if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
         } catch (Exception e) {
@@ -2733,6 +2775,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
+            put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
+            put(p, "minecraft.lastTrustedDimension", lastTrustedDimension);
+            p.setProperty("minecraft.lastTrustedX", Integer.toString(lastTrustedX));
+            p.setProperty("minecraft.lastTrustedY", Integer.toString(lastTrustedY));
+            p.setProperty("minecraft.lastTrustedZ", Integer.toString(lastTrustedZ));
             p.setProperty("role", savedRole == null ? "" : savedRole);
             put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
             put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
