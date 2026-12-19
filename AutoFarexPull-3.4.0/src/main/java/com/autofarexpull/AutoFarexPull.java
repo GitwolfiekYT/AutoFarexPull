@@ -882,7 +882,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<String> rows = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
             String hostPosition = mc != null && mc.player != null ? String.format(Locale.ROOT, "%.2f,%.2f,%.2f", mc.player.getX(), mc.player.getY(), mc.player.getZ()) : "unknown";
             String rescuedPosition = "unknown";
-            if (mc != null && mc.world != null) for (var candidate : mc.world.getPlayers()) {
+            if ("HOST".equalsIgnoreCase(request.owner) && mc != null && mc.player != null) rescuedPosition = hostPosition;
+            if ("HOST".equalsIgnoreCase(request.owner) == false && mc != null && mc.world != null) for (var candidate : mc.world.getPlayers()) {
                 if (candidate.getName().getString().equalsIgnoreCase(request.owner)) {
                     rescuedPosition = String.format(Locale.ROOT, "%.2f,%.2f,%.2f", candidate.getX(), candidate.getY(), candidate.getZ());
                     break;
