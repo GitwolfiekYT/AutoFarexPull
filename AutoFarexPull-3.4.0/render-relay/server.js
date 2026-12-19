@@ -6,6 +6,9 @@ const { randomUUID, createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const RELAY_VERSION = '2.0.0';
+const LEGACY_PROTOCOL_VERSION = 1;
+const CURRENT_PROTOCOL_VERSION = 2;
 const PORT = Number(process.env.PORT || 10000);
 const MAX_CLIENTS_PER_ROOM = Number(process.env.MAX_CLIENTS_PER_ROOM || 20);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 500);
@@ -181,6 +184,10 @@ async function loadRooms() {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (req.method === 'GET' && url.pathname === '/protocol') {
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    return res.end(JSON.stringify({ relayVersion: RELAY_VERSION, currentProtocol: CURRENT_PROTOCOL_VERSION, legacyProtocols: [LEGACY_PROTOCOL_VERSION], websocketPath: '/relay', compatibility: { legacyHost: true, legacyClient: true, legacyDiscover: true }, capabilities: ['room-relay', 'lan-independent-discover', 'coarse-proximity', 'heartbeat-timeout'] }));
+  }
   if (req.method === 'GET' && url.pathname === '/health') {
     res.writeHead(200, {
       'content-type': 'application/json; charset=utf-8',
@@ -188,6 +195,9 @@ const server = http.createServer((req, res) => {
     });
     return res.end(JSON.stringify({
       ok: true,
+      relayVersion: RELAY_VERSION,
+      protocol: CURRENT_PROTOCOL_VERSION,
+      legacyProtocols: [LEGACY_PROTOCOL_VERSION],
       persistence: USE_SUPABASE ? 'supabase' : 'local-json',
       rooms: rooms.size
     }));
@@ -218,9 +228,19 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+const HEARTBEAT_INTERVAL_MS = 5000;
+const HEARTBEAT_TIMEOUT_MS = 20000;
 const heartbeat = setInterval(() => {
-  for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) send(ws, 'PING');
-}, 5000);
+  const now = Date.now();
+  for (const ws of wss.clients) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    if (ws._afpLastPongAt && now - ws._afpLastPongAt > HEARTBEAT_TIMEOUT_MS) {
+      closeQuietly(ws, 4000, 'heartbeat timeout');
+      continue;
+    }
+    send(ws, 'PING');
+  }
+}, HEARTBEAT_INTERVAL_MS);
 
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -233,13 +253,17 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', async (ws, req, url) => {
   const role = url.searchParams.get('role');
+  ws._afpConnectedAt = Date.now();
+  ws._afpLastPongAt = Date.now();
+  ws._afpProtocol = Number(url.searchParams.get('protocol') || LEGACY_PROTOCOL_VERSION);
+  if (![LEGACY_PROTOCOL_VERSION, CURRENT_PROTOCOL_VERSION].includes(ws._afpProtocol)) return closeQuietly(ws, 1002, 'unsupported protocol version');
   if (role === 'discover') {
     ws._afpRole = 'discover';
     send(ws, 'READY|DISCOVER');
     ws.on('message', raw => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
-      if (message === 'PONG') return;
+      if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
       if (message.startsWith('DISCOVER_REQ|')) startDiscovery(ws, message);
     });
     ws.on('close', () => {
@@ -301,7 +325,7 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('message', raw => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
-      if (message === 'PONG') return;
+      if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
       if (message.startsWith('DISCOVER_POS|')) { acceptHostDiscoveryResponse(ws, message); return; }
       if (message.startsWith('AUTH|')) {
         const authorized = room.clients.get(message.slice(5));
@@ -352,7 +376,7 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('message', raw => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
-      if (message === 'PONG') return;
+      if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
       if (message.startsWith('POS|')) return;
       if (message === 'POS_CLEAR') return;
       if (message.startsWith('DATA|')) {
@@ -387,7 +411,7 @@ wss.on('close', () => clearInterval(heartbeat));
       await loadRooms();
     }
     server.listen(PORT, '0.0.0.0', () => {
-      console.log(`AutoFarexPull Relay listening on ${PORT}; persistence=${USE_SUPABASE ? 'supabase' : 'local-json'}`);
+      console.log(`AutoFarexPull Relay ${RELAY_VERSION} listening on ${PORT}; protocols=${LEGACY_PROTOCOL_VERSION},${CURRENT_PROTOCOL_VERSION}; persistence=${USE_SUPABASE ? 'supabase' : 'local-json'}`);
     });
   } catch (error) {
     console.error('[AFP Relay] Startup failed; refusing to run without loading persistent room registry:', error);
