@@ -20,6 +20,10 @@ const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
 const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
 const rooms = new Map();
 const discoverySessions = new Map();
+const hostScopes = new Map();
+const BUS_MAX_PAYLOAD = 4096;
+const BUS_RATE_WINDOW_MS = 60000;
+const BUS_RATE_LIMIT = 30;
 const DISCOVERY_TIMEOUT_MS = 1800;
 const DISCOVERY_MIN_INTERVAL_MS = 3000;
 
@@ -186,7 +190,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (req.method === 'GET' && url.pathname === '/protocol') {
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
-    return res.end(JSON.stringify({ relayVersion: RELAY_VERSION, currentProtocol: CURRENT_PROTOCOL_VERSION, legacyProtocols: [LEGACY_PROTOCOL_VERSION], websocketPath: '/relay', compatibility: { legacyHost: true, legacyClient: true, legacyDiscover: true }, capabilities: ['room-relay', 'lan-independent-discover', 'coarse-proximity', 'heartbeat-timeout'] }));
+    return res.end(JSON.stringify({ relayVersion: RELAY_VERSION, currentProtocol: CURRENT_PROTOCOL_VERSION, legacyProtocols: [LEGACY_PROTOCOL_VERSION], websocketPath: '/relay', compatibility: { legacyHost: true, legacyClient: true, legacyDiscover: true }, capabilities: ['room-relay', 'lan-independent-discover', 'coarse-proximity', 'heartbeat-timeout', 'host-bus-v2'] }));
   }
   if (req.method === 'GET' && url.pathname === '/health') {
     res.writeHead(200, {
@@ -326,6 +330,39 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
+      if (message.startsWith('SCOPE|')) {
+        const scope = message.slice(6);
+        if (!/^[a-f0-9]{64}$/.test(scope)) return;
+        const previous = ws._afpScope;
+        if (previous && hostScopes.has(previous)) {
+          hostScopes.get(previous).delete(ws);
+          if (hostScopes.get(previous).size === 0) hostScopes.delete(previous);
+        }
+        ws._afpScope = scope;
+        if (!hostScopes.has(scope)) hostScopes.set(scope, new Set());
+        hostScopes.get(scope).add(ws);
+        return;
+      }
+      if (message.startsWith('BUS|')) {
+        if (!ws._afpScope) return;
+        const parts = message.split('|', 3);
+        if (parts.length !== 3 || !/^[A-Za-z0-9_-]{8,64}$/.test(parts[1])) return;
+        const encoded = parts[2];
+        if (encoded.length > Math.ceil(BUS_MAX_PAYLOAD * 4 / 3) + 8) return;
+        const now = Date.now();
+        const rate = ws._afpBusRate || (ws._afpBusRate = []);
+        while (rate.length && now - rate[0] > BUS_RATE_WINDOW_MS) rate.shift();
+        if (rate.length >= BUS_RATE_LIMIT) return;
+        rate.push(now);
+        let decoded;
+        try { decoded = Buffer.from(encoded, 'base64'); } catch (_) { return; }
+        if (!decoded.length || decoded.length > BUS_MAX_PAYLOAD || decoded.toString('base64') !== encoded) return;
+        const recipients = hostScopes.get(ws._afpScope);
+        if (recipients) for (const peer of recipients) {
+          if (peer !== ws && peer.readyState === WebSocket.OPEN) send(peer, `BUS_IN|${roomCode}|${parts[1]}|${encoded}`);
+        }
+        return;
+      }
       if (message.startsWith('DISCOVER_POS|')) { acceptHostDiscoveryResponse(ws, message); return; }
       if (message.startsWith('AUTH|')) {
         const authorized = room.clients.get(message.slice(5));
@@ -345,6 +382,10 @@ wss.on('connection', async (ws, req, url) => {
     });
     ws.on('close', () => {
       if (room.host !== ws) return;
+      if (ws._afpScope && hostScopes.has(ws._afpScope)) {
+        hostScopes.get(ws._afpScope).delete(ws);
+        if (hostScopes.get(ws._afpScope).size === 0) hostScopes.delete(ws._afpScope);
+      }
       room.host = null;
       for (const client of room.clients.values()) {
         client._afpAuthorized = false;
