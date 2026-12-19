@@ -3193,6 +3193,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (locationWatchdogFailures >= 3) {
                 broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Farex трижды подряд не смог вернуться к ожидаемой XYZ-позиции. Причина: препятствие, принудительное смещение или вмешательство игрока.");
                 locationWatchdogFailures = 0;
+                abortReturn(mc);
+                startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+                return;
             }
         }
         float targetYaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
