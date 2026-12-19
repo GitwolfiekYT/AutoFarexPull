@@ -127,6 +127,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile int autoRescueNoTotemHp = 12;
     private static volatile int autoRescueWithTotemHp = 9;
     private static volatile boolean armorBreakRescueEnabled;
+    private static volatile boolean locationWatchdogEnabled = true;
+    private static volatile boolean panicDamageAlertsEnabled = true;
+    private static volatile boolean panicLockdownEnabled = true;
+    private static float lastHostHealth = -1.0f;
+    private static long lastPanicAlertAt;
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
@@ -329,6 +334,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .then(ClientCommandManager.literal("clients").executes(ctx -> {
                             feedback("Подключено клиентов: " + PEERS.size(), "aqua");
                             PEERS.values().forEach(peer -> feedback(" • " + peer.name, "gray")); return 1;
+                        }))
+                        .then(ClientCommandManager.literal("panic").executes(ctx -> {
+                            if (!HOST_RUNNING.get()) { feedback("Panic Lockdown доступен только на Host.", "red"); return 0; }
+                            broadcastHostAlert("РУЧНАЯ ТАКТИЧЕСКАЯ ТРЕВОГА — Host запросил немедленное внимание команды.");
+                            feedback("Panic Lockdown отправлен всем подключённым клиентам этой комнаты.", "red");
+                            return 1;
+                        }))
+                        .then(ClientCommandManager.literal("playersinfo").executes(ctx -> {
+                            feedback("Состав AFP: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
+                            if (HOST_RUNNING.get()) {
+                                feedback("Host: " + currentPlayerName() + " | HP: " + (MinecraftClient.getInstance().player == null ? "—" : String.format(Locale.ROOT, "%.1f", MinecraftClient.getInstance().player.getHealth())), "aqua");
+                                for (ClientPeer peer : PEERS.values()) feedback(" • " + peer.name + " — ONLINE (данные экипировки/HP ещё не получены)", "gray");
+                            } else if (clientConnection != null) feedback("Подключён к Host: " + (connectedName == null ? "unknown" : connectedName), "aqua");
+                            else feedback("Нет активной AFP-сессии.", "yellow");
+                            return 1;
                         }))
                         .then(ClientCommandManager.literal("disconnect").executes(ctx -> {
                             savedRole = ""; savePersistentSettings(); disconnect();
@@ -631,6 +651,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+    private static void broadcastHostAlert(String message) {
+        if (!HOST_RUNNING.get()) return;
+        String safe = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ').substring(0, Math.min(240, message.length()));
+        for (ClientPeer peer : PEERS.values()) {
+            try { peer.connection.writeLine("NOTICE|[AFP PANIC] " + safe); } catch (Exception ignored) { }
+        }
+        feedback("[PANIC] " + safe, "red");
+    }
     private static void disconnect() {
         reconnectGeneration++;
         LineConnection connection = clientConnection; clientConnection = null; connectedName = null;
@@ -676,11 +704,22 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.options.sneakKey.setPressed(false);
             spySneakForced = false;
         }
-        tickReturnToAnchor(mc);
+        if (locationWatchdogEnabled) tickReturnToAnchor(mc);
+        else if (returningToAnchor) abortReturn(mc);
         tickRescueNavigation(mc);
         tickHomeRecovery(mc);
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
+        if (HOST_RUNNING.get() && player != null && player.isAlive()) {
+            float health = player.getHealth();
+            if (lastHostHealth >= 0.0f && panicLockdownEnabled && panicDamageAlertsEnabled
+                    && health < lastHostHealth - 0.1f && System.currentTimeMillis() - lastPanicAlertAt > 2500L) {
+                lastPanicAlertAt = System.currentTimeMillis();
+                broadcastHostAlert("ВОЗМОЖНАЯ АТАКА: Host получил урон (" + String.format(Locale.ROOT, "%.1f", lastHostHealth)
+                        + " → " + String.format(Locale.ROOT, "%.1f", health) + " HP). Проверьте базу.");
+            }
+            lastHostHealth = health;
+        } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
             discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
@@ -1872,6 +1911,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
+            locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
+            panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
+            panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
             spyMode = Boolean.parseBoolean(p.getProperty("spyMode", "false"));
             if (Boolean.parseBoolean(p.getProperty("stasis.set", "false"))) {
                 localStasis = new BlockPos(Integer.parseInt(p.getProperty("stasis.x", "0")),
@@ -1916,6 +1958,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.noTotemHp", Integer.toString(autoRescueNoTotemHp));
             p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
+            p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
+            p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
+            p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
             p.setProperty("spyMode", Boolean.toString(spyMode));
             p.setProperty("stasis.set", Boolean.toString(localStasis != null));
             if (localStasis != null) {
@@ -2244,6 +2289,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
 
         private void initHost(int center) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                locationWatchdogEnabled = !locationWatchdogEnabled; button.setMessage(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")));
+                if (!locationWatchdogEnabled) abortReturn(client);
+                savePersistentSettings();
+            }).dimensions(center - 145, 48, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 76, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 104, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
@@ -2279,7 +2337,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
             } else {
-                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host."), width / 2 - 145, 52, 0xFFFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host"), width / 2 - 145, 36, 0xFFFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
