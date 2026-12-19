@@ -103,6 +103,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final AtomicBoolean HOST_RUNNING = new AtomicBoolean(false);
     private static final Map<String, ClientPeer> PEERS = new ConcurrentHashMap<>();
+    private static final Map<String, SquadStatusEntry> SQUAD_LAST_KNOWN = new ConcurrentHashMap<>();
+    private static final Map<String, SquadStatusEntry> SQUAD_VIEW = new ConcurrentHashMap<>();
     private static final Queue<RescueRequest> RESCUE_QUEUE = new ConcurrentLinkedQueue<>();
     // Opaque authenticated AFP 4.x host-to-host events delivered by Relay v2.
     private static final Queue<String> RELAY_GLOBAL_EVENTS = new ConcurrentLinkedQueue<>();
@@ -497,6 +499,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             String displayName = name;
             String peerId = displayName + "-" + Long.toUnsignedString(RANDOM.nextLong(), 36);
             ClientPeer peer = new ClientPeer(peerId, displayName, connection); PEERS.put(peerId, peer);
+            SquadStatusEntry previous = SQUAD_LAST_KNOWN.get(displayName);
+            SQUAD_LAST_KNOWN.put(displayName, previous == null
+                    ? new SquadStatusEntry(displayName, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis())
+                    : previous.withOnline(true));
             feedback("Подключился клиент: " + displayName, "aqua");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
@@ -518,6 +524,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 default -> "UNKNOWN";
                             };
                             peer.lastTelemetryAt = System.currentTimeMillis();
+                            SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, peer.health, peer.maxHealth, peer.totems, peer.armorStatus, "UNKNOWN", true, peer.lastTelemetryAt));
                         } catch (NumberFormatException ignored) { }
                     }
                 } else if (line.startsWith("PEARL|")) {
@@ -548,6 +555,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (Map.Entry<String, ClientPeer> entry : PEERS.entrySet()) {
                 if (entry.getValue().name.equals(name) && entry.getValue().connection == connection) PEERS.remove(entry.getKey());
             }
+            SquadStatusEntry cached = SQUAD_LAST_KNOWN.get(name);
+            if (cached != null) SQUAD_LAST_KNOWN.put(name, cached.withOnline(false));
             feedback("Отключился клиент: " + name, "gray");
         }
     }
@@ -710,6 +719,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                } else if (line.startsWith("SQUAD|")) {
+                    String[] fields = line.split("\\|", 8);
+                    if (fields.length == 8) {
+                        try {
+                            SquadStatusEntry entry = new SquadStatusEntry(fields[1], Float.parseFloat(fields[2]), Float.parseFloat(fields[3]),
+                                    Integer.parseInt(fields[4]), fields[5], fields[6], Boolean.parseBoolean(fields[7]), System.currentTimeMillis());
+                            SQUAD_VIEW.put(entry.name(), entry);
+                        } catch (NumberFormatException ignored) { }
+                    }
                 } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
@@ -858,6 +876,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         return matches.isEmpty() ? "UNKNOWN" : "READY";
     }
 
+    private static void sendSquadEntry(LineConnection connection, SquadStatusEntry entry) {
+        if (connection == null || entry == null) return;
+        connection.writeLine("SQUAD|" + entry.name() + "|" + entry.health() + "|" + entry.maxHealth() + "|" + entry.totems()
+                + "|" + entry.armor() + "|" + entry.pearl() + "|" + entry.online());
+    }
+
     private static void sendPlayersInfo(LineConnection connection) {
         if (connection == null) return;
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -867,15 +891,20 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = host.getInventory().getStack(i);
             if (stack.isOf(Items.TOTEM_OF_UNDYING)) hostTotems += stack.getCount();
         }
-        connection.writeLine("NOTICE|СОСТАВ AFP — Host: " + currentPlayerName()
-                + (host == null ? " | HP: —" : String.format(Locale.ROOT, " | HP: %.1f/%.1f", host.getHealth(), host.getMaxHealth()))
-                + " | тотемы: " + (host == null ? "UNKNOWN" : hostTotems)
-                + " | броня: " + (host == null ? "UNKNOWN" : localArmorStatus(host)) + " | жемчуг: " + (host == null ? "UNKNOWN" : localPearlStatus));
+        sendSquadEntry(connection, new SquadStatusEntry(currentPlayerName(), host == null ? -1.0f : host.getHealth(),
+                host == null ? -1.0f : host.getMaxHealth(), host == null ? 0 : hostTotems,
+                host == null ? "UNKNOWN" : localArmorStatus(host), host == null ? "UNKNOWN" : localPearlStatus, true, System.currentTimeMillis()));
         for (ClientPeer peer : PEERS.values()) {
             boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
-            String hp = fresh ? String.format(Locale.ROOT, "%.1f/%.1f HP", peer.health, peer.maxHealth) : "HP: UNKNOWN (нет свежих данных)";
-            connection.writeLine("NOTICE| • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "UNKNOWN")
-                    + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | жемчуг: " + verifyPeerPearl(mc, peer));
+            String armor = fresh ? peer.armorStatus : "UNKNOWN";
+            String pearl = verifyPeerPearl(mc, peer);
+            SquadStatusEntry entry = new SquadStatusEntry(peer.name, fresh ? peer.health : -1.0f, fresh ? peer.maxHealth : -1.0f,
+                    fresh ? peer.totems : 0, armor, pearl, true, peer.lastTelemetryAt);
+            SQUAD_LAST_KNOWN.put(peer.name, entry);
+            sendSquadEntry(connection, entry);
+        }
+        for (SquadStatusEntry entry : SQUAD_LAST_KNOWN.values()) {
+            if (!entry.online()) sendSquadEntry(connection, entry);
         }
     }
 
@@ -3660,6 +3689,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             case "green" -> 0x55FF55; case "red" -> 0xFF5555; case "aqua" -> 0x55FFFF; case "gold" -> 0xFFAA00;
             case "light_purple" -> 0xFF55FF; case "yellow" -> 0xFFFF55; default -> 0xAAAAAA;
         })), false); });
+    }
+    private record SquadStatusEntry(String name, float health, float maxHealth, int totems, String armor, String pearl, boolean online, long updatedAt) {
+        SquadStatusEntry withOnline(boolean value) { return new SquadStatusEntry(name, health, maxHealth, totems, armor, pearl, value, updatedAt); }
     }
     private record RescueRequest(String owner, BlockPos pos) { }
     private record RestoreView(float yaw, float pitch) { }
