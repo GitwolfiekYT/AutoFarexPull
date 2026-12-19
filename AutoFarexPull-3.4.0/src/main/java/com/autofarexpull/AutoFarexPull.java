@@ -833,7 +833,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }
                     }
                 } else if (line.startsWith("COOLDOWN|")) {
-                    applySharedHomeCooldown(line);
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> applySharedHomeCooldown(line));
                 } else if (line.startsWith("SQUAD|")) {
                     String[] fields = line.split("\\|", 8);
                     if (fields.length == 8) {
