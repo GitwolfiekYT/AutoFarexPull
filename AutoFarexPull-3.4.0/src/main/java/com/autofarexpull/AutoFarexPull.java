@@ -343,7 +343,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
                         .then(ClientCommandManager.literal("history")
                                 .executes(ctx -> { showRescueHistory(); return 1; })
-                                .then(ClientCommandManager.literal("clear").executes(ctx -> { clearRescueHistory(); return 1; })))
+                                .then(ClientCommandManager.literal("clear").executes(ctx -> { clearRescueHistory(); return 1; }))
+                                .then(ClientCommandManager.literal("export").executes(ctx -> { exportRescueHistory(); return 1; })))
                         .then(ClientCommandManager.literal("panic").executes(ctx -> {
                             if (!HOST_RUNNING.get()) { feedback("Panic Lockdown доступен только на Host.", "red"); return 0; }
                             broadcastHostAlert("РУЧНАЯ ТАКТИЧЕСКАЯ ТРЕВОГА — Host запросил немедленное внимание команды.");
@@ -720,6 +721,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Последние записи истории AFP (всего " + rows.size() + "): ", "gold");
             for (int i = Math.max(0, rows.size() - 8); i < rows.size(); i++) feedback(rows.get(i), "gray");
         } catch (Exception e) { feedback("Не удалось прочитать историю: " + e.getMessage(), "red"); }
+    }
+    private static void exportRescueHistory() {
+        try {
+            Path source = rescueHistoryFile();
+            if (!Files.exists(source)) { feedback("История пока пуста — экспортировать нечего.", "yellow"); return; }
+            Path target = FabricLoader.getInstance().getGameDir().resolve("autofarexpull-history-export.txt");
+            Files.copy(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            feedback("История экспортирована: " + target.toAbsolutePath(), "green");
+        } catch (Exception e) { feedback("Не удалось экспортировать историю: " + e.getMessage(), "red"); }
     }
     private static void clearRescueHistory() {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
@@ -2578,7 +2588,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "/afp settings — открыть настройки.",
                 "/afp clients — показать подключённых клиентов Host.",
                 "/afp playersinfo — запросить состояние команды (HP, тотемы, броня).",
-                "/afp history — показать последние записи истории спасений; /afp history clear — очистить её.",
+                "/afp history — показать последние записи; /afp history export — экспортировать файл; /afp history clear — очистить.",
                 "/afp panic — вручную отправить Panic Lockdown всем клиентам комнаты Host.",
                 "/afp disconnect — отключить Client и забыть его сессию.",
                 "/afp stop — остановить Host.",
