@@ -358,7 +358,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
                                 return 0;
                             }
-                            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                            if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Ручной запрос"));
                             else sendClient("ESCAPE");
                             feedback("Запрос спасения отправлен.", "gold"); return 1;
                         }))
@@ -882,23 +882,21 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<String> rows = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
             String hostPosition = mc != null && mc.player != null ? String.format(Locale.ROOT, "%.2f,%.2f,%.2f", mc.player.getX(), mc.player.getY(), mc.player.getZ()) : "unknown";
             String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
+            String trigger = request.trigger == null ? "unknown" : request.trigger.replace('|', '/').replace('\n', ' ');
             String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\\n', ' ');
             String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\\n', ' ');
-            rows.add(System.currentTimeMillis() + "|" + owner + "|host=" + hostPosition + "|target=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            rows.add(System.currentTimeMillis() + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|target=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
             if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
             Files.createDirectories(file.getParent());
             Files.write(file, rows, StandardCharsets.UTF_8);
         } catch (Exception e) { System.out.println(TAG + "Could not write rescue history: " + e.getMessage()); }
     }
     private static void showRescueHistory() {
-        try {
-            Path file = rescueHistoryFile();
-            if (!Files.exists(file)) { feedback("История спасений пока пуста.", "yellow"); return; }
-            List<String> rows = Files.readAllLines(file, StandardCharsets.UTF_8);
-            feedback("Последние записи истории AFP (всего " + rows.size() + "): ", "gold");
-            for (int i = Math.max(0, rows.size() - 8); i < rows.size(); i++) feedback(rows.get(i), "gray");
-        } catch (Exception e) { feedback("Не удалось прочитать историю: " + e.getMessage(), "red"); }
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null) return;
+        mc.execute(() -> mc.setScreen(new RescueHistoryScreen(mc.currentScreen)));
     }
+
     private static void exportRescueHistory() {
         try {
             Path source = rescueHistoryFile();
@@ -1136,7 +1134,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (localStasis == null) {
                 feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
             } else if (HOST_RUNNING.get()) {
-                RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Ручной запрос"));
             } else {
                 sendClient("ESCAPE");
             }
@@ -1222,7 +1220,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
                     }
                 }
-                else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+                else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Автоспасение по HP"));
                 else sendClient("ESCAPE");
             }
         }
@@ -1759,7 +1757,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (localStasis == null) {
             feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
         } else if (HOST_RUNNING.get()) {
-            RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis));
+            RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Экстренное спасение: поломка брони"));
             feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
         } else if (clientConnection != null) {
             sendClient("ESCAPE");
@@ -4446,7 +4444,17 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record SquadStatusEntry(String name, float health, float maxHealth, int totems, String armor, String pearl, boolean online, long updatedAt) {
         SquadStatusEntry withOnline(boolean value) { return new SquadStatusEntry(name, health, maxHealth, totems, armor, pearl, value, updatedAt); }
     }
-    private record RescueRequest(String owner, BlockPos pos) { }
+    private record RescueRequest(String owner, BlockPos pos, String trigger) {
+        RescueRequest(String owner, BlockPos pos) { this(owner, pos, "Запрос от клиента"); }
+    }
+    private record RescueHistoryEntry(long timestamp, String owner, String trigger, String hostPosition, String targetPosition, String dimension, String outcome) {
+        static RescueHistoryEntry parse(String row) {
+            String[] parts = row.split("\\|", 7);
+            if (parts.length == 6) return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], "Причина не записана", parts[2], parts[3], parts[4], parts[5]);
+            if (parts.length != 7) throw new IllegalArgumentException("Invalid history row");
+            return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], parts[4], parts[5], parts[6]);
+        }
+    }
     private record RestoreView(float yaw, float pitch) { }
     private static final class ClientPeer {
         final String id; final String name; final LineConnection connection; volatile BlockPos stasis;
