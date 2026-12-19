@@ -729,8 +729,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (connection == null) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         ClientPlayerEntity host = mc == null ? null : mc.player;
+        int hostTotems = 0;
+        if (host != null) for (int i = 0; i < host.getInventory().size(); i++) {
+            ItemStack stack = host.getInventory().getStack(i);
+            if (stack.isOf(Items.TOTEM_OF_UNDYING)) hostTotems += stack.getCount();
+        }
         connection.writeLine("NOTICE|СОСТАВ AFP — Host: " + currentPlayerName()
-                + (host == null ? " | HP: —" : String.format(Locale.ROOT, " | HP: %.1f/%.1f", host.getHealth(), host.getMaxHealth())));
+                + (host == null ? " | HP: —" : String.format(Locale.ROOT, " | HP: %.1f/%.1f", host.getHealth(), host.getMaxHealth()))
+                + " | тотемы: " + (host == null ? "UNKNOWN" : hostTotems)
+                + " | броня: " + (host == null ? "UNKNOWN" : localArmorStatus(host)) + " | жемчуг: UNKNOWN");
         for (ClientPeer peer : PEERS.values()) {
             boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
             String hp = fresh ? String.format(Locale.ROOT, "%.1f/%.1f HP", peer.health, peer.maxHealth) : "HP: UNKNOWN (нет свежих данных)";
