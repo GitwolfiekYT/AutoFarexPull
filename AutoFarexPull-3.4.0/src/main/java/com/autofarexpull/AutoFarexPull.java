@@ -143,6 +143,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
     private static long lastTelemetryPublishAt;
+    private static long lastTacticalHeartbeatAt;
+    private static volatile boolean tacticalHudEnabled = true;
+    private static volatile String tacticalHostState = "OFFLINE";
+    private static volatile long tacticalHostPing = -1L;
+    private static volatile long tacticalLastStatusAt;
+    private static volatile boolean tacticalHudSoundsEnabled = true;
+    private static volatile String lastTacticalStateSound = "OFFLINE";
     private static long lastPearlPublishAt;
     private static long lastPearlScanAt;
     private static long lastStasisWarningShownAt;
@@ -429,6 +436,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
         ));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
+        HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "tactical_status"), (drawContext, deltaTracker) -> {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc == null || mc.player == null || !tacticalHudEnabled || !clientSessionAuthenticated) return;
+            long age = System.currentTimeMillis() - tacticalLastStatusAt;
+            String state = age > 6500L ? "OFFLINE" : tacticalHostState;
+            int color = "READY".equals(state) ? 0xFF55FF55 : "BUSY".equals(state) ? 0xFFFFAA00 : 0xFFFF5555;
+            int x = mc.getWindow().getScaledWidth() - 112;
+            int y = 8;
+            drawContext.fill(x - 7, y - 4, x + 104, y + 34, 0x88000000);
+            int bars = state.equals("OFFLINE") ? 0 : tacticalHostPing < 0 ? 1 : tacticalHostPing < 80 ? 5 : tacticalHostPing < 150 ? 4 : tacticalHostPing < 250 ? 3 : tacticalHostPing < 400 ? 2 : 1;
+            for (int i = 0; i < 5; i++) {
+                int h = 4 + i * 3;
+                drawContext.fill(x + i * 5, y + 15 - h, x + i * 5 + 3, y + 15, i < bars ? color : 0xFF555555);
+            }
+            drawContext.drawTextWithShadow(mc.textRenderer, Text.literal(state), x + 31, y + 1, color);
+            String ping = state.equals("OFFLINE") ? "-- ms" : tacticalHostPing < 0 ? "... ms" : tacticalHostPing + " ms";
+            drawContext.drawTextWithShadow(mc.textRenderer, Text.literal(ping), x + 31, y + 14, 0xFFFFFFFF);
+        });
         HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "stasis_warning"), (drawContext, deltaTracker) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             long now = System.currentTimeMillis();
@@ -526,6 +551,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
                         peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
+                } else if (line.startsWith("PONG|")) {
+                    String[] pong = line.split("\\\\|", 2);
+                    if (pong.length == 2) try {
+                        long sentAt = Long.parseLong(pong[1]);
+                        long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
+                        peer.pingMillis = measured;
+                        peer.lastPingAt = System.currentTimeMillis();
+                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() ? "BUSY" : "READY") + "|" + measured);
+                    } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("TELEMETRY|")) {
                     String[] telemetry = line.split("\\|", 5);
                     if (telemetry.length == 5) {
@@ -736,6 +770,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                     clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                } else if (line.startsWith("HUD|")) {
+                    String[] hud = line.split("\\\\|", 3);
+                    if (hud.length == 3) {
+                        String nextState = switch (hud[1]) { case "READY", "BUSY", "OFFLINE" -> hud[1]; default -> "OFFLINE"; };
+                        try { tacticalHostPing = Math.max(0L, Math.min(60000L, Long.parseLong(hud[2]))); } catch (NumberFormatException ignored) { tacticalHostPing = -1L; }
+                        tacticalHostState = nextState;
+                        tacticalLastStatusAt = System.currentTimeMillis();
+                    }
                 } else if (line.startsWith("SQUAD|")) {
                     String[] fields = line.split("\\|", 8);
                     if (fields.length == 8) {
@@ -749,7 +791,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
-            if (clientConnection == connection) { clientConnection = null; connectedName = null; clientSessionAuthenticated = false; }
+            if (clientConnection == connection) { clientConnection = null; connectedName = null; clientSessionAuthenticated = false; tacticalHostState = "OFFLINE"; tacticalHostPing = -1L; tacticalLastStatusAt = 0L; }
             connection.close();
         }
     }
@@ -986,6 +1028,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else {
                 sendClient("ESCAPE");
             }
+        }
+        if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= 2000L) {
+            lastTacticalHeartbeatAt = System.currentTimeMillis();
+            long stamp = System.currentTimeMillis();
+            for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp);
         }
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
@@ -2281,6 +2328,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
             rescueHistoryEnabled = Boolean.parseBoolean(p.getProperty("history.enabled", "true"));
+            tacticalHudEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.enabled", "true"));
+            tacticalHudSoundsEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.sounds", "true"));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
@@ -2331,6 +2380,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
             p.setProperty("history.enabled", Boolean.toString(rescueHistoryEnabled));
+            p.setProperty("hud.tactical.enabled", Boolean.toString(tacticalHudEnabled));
+            p.setProperty("hud.tactical.sounds", Boolean.toString(tacticalHudSoundsEnabled));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
@@ -2604,6 +2655,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void initClient(int center) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                tacticalHudEnabled = !tacticalHudEnabled;
+                button.setMessage(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 364, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                tacticalHudSoundsEnabled = !tacticalHudSoundsEnabled;
+                button.setMessage(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 388, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 stasisWarningEnabled = !stasisWarningEnabled;
                 if (!stasisWarningEnabled) stasisWarningVisibleUntil = 0L;
@@ -3875,6 +3936,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile String pearlStatus = "UNKNOWN", pearlDimension = "unknown", pearlServerHash = "";
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
+        volatile long pingMillis = -1L, lastPingAt;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
