@@ -3731,8 +3731,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
             return true;
         }
+        if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
+            task.nextActionAt = now + 500L;
+            return false;
+        }
         int hotbarSlot = potionSlot < 9 ? potionSlot : task.originalSlot;
-        if (potionSlot >= 9) mc.interactionManager.clickSlot(host.currentScreenHandler.syncId, potionSlot + 1, hotbarSlot, SlotActionType.SWAP, host);
+        if (potionSlot >= 9) mc.interactionManager.clickSlot(host.playerScreenHandler.syncId, potionSlot, hotbarSlot, SlotActionType.SWAP, host);
         host.getInventory().setSelectedSlot(hotbarSlot);
         aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
         var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
