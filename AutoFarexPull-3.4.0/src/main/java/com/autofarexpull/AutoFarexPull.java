@@ -6,6 +6,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -95,6 +96,8 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CompletionStage;
 
 /**
@@ -217,6 +220,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
     private static volatile boolean homeRecoveryActive;
+    private static boolean homeRecoveryCooldownPending;
+    private static long homeRecoveryCommandStartedAt;
+    private static final Map<String, Long> HOME_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+    private static final Pattern HOME_COOLDOWN_DURATION = Pattern.compile("(?i)(\\d{1,4})\\s*(seconds?|secs?|s|minutes?|mins?|m|секунд\\w*|сек\\.?|минут\\w*|мин\\.?)");
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
     private static volatile List<String> homeRecoveryNames = List.of();
@@ -248,6 +255,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         loadRelayConfig();
         loadPersistentSettings();
         loadSquadCache();
+        loadHomeCooldownCache();
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof AccessibilityOptionsScreen) {
@@ -455,6 +463,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()) + ". Поддерживаются люки, кнопки и рычаги.", "gray"); return 1;
                         }))
         ));
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> recordHomeCooldownMessage(message.getString()));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
         HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "tactical_status"), (drawContext, deltaTracker) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
@@ -1276,6 +1285,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         homeRecoveryActive = true;
+        homeRecoveryCooldownPending = false;
+        homeRecoveryCommandStartedAt = 0L;
         homeRecoveryTarget = target;
         homeRecoveryDimension = dimension;
         homeRecoveryNames = List.of();
@@ -1433,13 +1444,29 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
         }
+        if (homeRecoveryCooldownPending) {
+            if (now < homeRecoveryNextActionAt) return;
+            homeRecoveryCooldownPending = false;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryCommandStartPosition = null;
+            homeRecoveryCommandStartDimension = null;
+            homeRecoveryNextActionAt = now;
+            feedback("Ограничение /home истекло. Повторяю тот же дом.", "aqua");
+        }
         if (!homeRecoveryCommandIssued) {
+            long cachedCooldownUntil = HOME_COOLDOWN_UNTIL.getOrDefault(pearlServerFingerprint(mc), 0L);
+            if (now < cachedCooldownUntil) {
+                homeRecoveryCooldownPending = true;
+                homeRecoveryNextActionAt = cachedCooldownUntil;
+                return;
+            }
             String home = homeRecoveryNames.get(homeRecoveryIndex);
             feedback("Пробую /home " + home + " (" + (homeRecoveryIndex + 1) + "/" + homeRecoveryNames.size() + ").", "aqua");
             homeRecoveryCommandStartPosition = mc.player.getEntityPos();
             homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
             mc.getNetworkHandler().sendChatCommand("home " + home);
             homeRecoveryCommandIssued = true;
+            homeRecoveryCommandStartedAt = now;
             homeRecoveryNextActionAt = now + 4500L;
             return;
         }
@@ -2344,6 +2371,66 @@ public final class AutoFarexPull implements ClientModInitializer {
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "client disconnected"); incoming.offer(EOF); }
+    }
+
+    private static Path homeCooldownCacheFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-home-cooldowns.properties"); }
+
+    private static synchronized void loadHomeCooldownCache() {
+        Path file = homeCooldownCacheFile();
+        if (!Files.exists(file)) return;
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            Properties p = new Properties(); p.load(reader);
+            long now = System.currentTimeMillis();
+            for (String key : p.stringPropertyNames()) {
+                if (!key.matches("server\\.[a-f0-9]{64}\\.until")) continue;
+                long until = Long.parseLong(p.getProperty(key, "0"));
+                if (until > now && until - now <= 86_400_000L) HOME_COOLDOWN_UNTIL.put(key.substring(7, 71), until);
+            }
+        } catch (Exception e) { System.out.println(TAG + "Could not load /home cooldown cache: " + e.getMessage()); }
+    }
+
+    private static synchronized void saveHomeCooldownCache() {
+        try {
+            Properties p = new Properties(); long now = System.currentTimeMillis();
+            HOME_COOLDOWN_UNTIL.entrySet().removeIf(entry -> entry.getValue() <= now);
+            for (Map.Entry<String, Long> entry : HOME_COOLDOWN_UNTIL.entrySet())
+                if (entry.getKey().matches("[a-f0-9]{64}") && entry.getValue() - now <= 86_400_000L)
+                    p.setProperty("server." + entry.getKey() + ".until", Long.toString(entry.getValue()));
+            Path file = homeCooldownCacheFile(); Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull per-server /home cooldowns"); }
+        } catch (Exception e) { System.out.println(TAG + "Could not save /home cooldown cache: " + e.getMessage()); }
+    }
+
+    private static void recordHomeCooldownMessage(String rawMessage) {
+        if (rawMessage == null || rawMessage.isBlank()) return;
+        String lower = rawMessage.toLowerCase(Locale.ROOT);
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.world == null) return;
+        long now = System.currentTimeMillis();
+        boolean recentRecoveryCommand = homeRecoveryActive && homeRecoveryCommandIssued && now - homeRecoveryCommandStartedAt <= 8000L;
+        boolean mentionsHome = lower.contains("/home") || lower.matches(".*\\bhome\\b.*") || lower.contains("дом");
+        boolean mentionsCooldown = lower.contains("wait") || lower.contains("cooldown") || lower.contains("подожд")
+                || lower.contains("повтор") || lower.contains("через") || lower.contains("again");
+        if (!mentionsCooldown || (!mentionsHome && !recentRecoveryCommand)) return;
+        Matcher matcher = HOME_COOLDOWN_DURATION.matcher(rawMessage);
+        if (!matcher.find()) return;
+        try {
+            long amount = Long.parseLong(matcher.group(1));
+            if (amount <= 0L) return;
+            String unit = matcher.group(2).toLowerCase(Locale.ROOT);
+            long multiplier = unit.startsWith("m") || unit.startsWith("мин") ? 60_000L : 1000L;
+            long duration = Math.min(86_400_000L, Math.multiplyExact(amount, multiplier));
+            long until = now + duration + 1000L;
+            String serverHash = pearlServerFingerprint(mc);
+            if (serverHash == null || !serverHash.matches("[a-f0-9]{64}")) return;
+            HOME_COOLDOWN_UNTIL.put(serverHash, until);
+            saveHomeCooldownCache();
+            if (recentRecoveryCommand) {
+                homeRecoveryCooldownPending = true;
+                homeRecoveryNextActionAt = until;
+            }
+            feedback("Сервер ограничил /home: запомнил задержку " + (duration / 1000L) + " сек. для этого сервера.", "yellow");
+        } catch (Exception ignored) { }
     }
 
     private static Path squadCacheFile() {
