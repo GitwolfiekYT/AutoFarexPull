@@ -3278,7 +3278,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             List<RescueHistoryEntry> filtered = filteredEntries();
-            int maxCards = Math.max(1, (height - 142) / 66);
+            int maxCards = Math.max(1, (height - 160) / 80);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - maxCards)));
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
@@ -3289,15 +3289,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (int i = scroll; i < end; i++) {
                 RescueHistoryEntry entry = filtered.get(i);
                 int left = 18, right = width - 18;
-                context.fill(left, y, right, y + 60, 0xAA202C32);
+                context.fill(left, y, right, y + 74, 0xAA202C32);
                 String date = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss").format(new java.util.Date(entry.timestamp()));
                 context.drawTextWithShadow(textRenderer, Text.literal(date + "  •  " + entry.owner()), left + 8, y + 5, 0xFFFFFFFF);
                 context.drawTextWithShadow(textRenderer, Text.literal("Причина: " + entry.trigger()), left + 8, y + 18, 0xFF55FFFF);
-                context.drawTextWithShadow(textRenderer, Text.literal("Host: " + entry.hostPosition() + "  •  Цель: " + entry.targetPosition()), left + 8, y + 31, 0xFFDDDDDD);
+                context.drawTextWithShadow(textRenderer, Text.literal("Позиция игрока: " + entry.rescuedPosition()), left + 8, y + 31, 0xFFDDDDDD);
+                context.drawTextWithShadow(textRenderer, Text.literal("Host: " + entry.hostPosition() + "  •  Точка стазиса: " + entry.targetPosition()), left + 8, y + 44, 0xFFBBBBBB);
                 String outcome = entry.outcome();
                 int outcomeColor = outcome.startsWith("SUCCESS") ? 0xFF55FF55 : outcome.startsWith("FAILED") ? 0xFFFF5555 : 0xFFFFDD55;
-                context.drawTextWithShadow(textRenderer, Text.literal("Измерение: " + entry.dimension() + "  •  " + outcome), left + 8, y + 44, outcomeColor);
-                y += 66;
+                context.drawTextWithShadow(textRenderer, Text.literal("Измерение: " + entry.dimension() + "  •  " + outcome), left + 8, y + 57, outcomeColor);
+                y += 80;
             }
             if (filtered.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(entries.isEmpty() ? "История пока пуста." : "По запросу ничего не найдено."),
@@ -3308,7 +3309,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int maxCards = Math.max(1, (height - 142) / 66);
+            int maxCards = Math.max(1, (height - 160) / 80);
             int count = filteredEntries().size();
             scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
