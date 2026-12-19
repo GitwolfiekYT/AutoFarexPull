@@ -599,11 +599,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
-                } else if (line.equals("HEALTH?")) {
-                    if (peer.shareTelemetry) {
-                        MinecraftClient mc = MinecraftClient.getInstance();
-                        if (mc != null) mc.execute(() -> publishSquadTelemetry(mc));
-                    }
                 } else if (line.startsWith("TELEMETRY|") && peer.shareTelemetry) {
                     String[] telemetry = line.split("\\|", 5);
                     if (telemetry.length == 5) {
@@ -837,6 +832,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                             });
                         }
                     }
+                } else if (line.equals("HEALTH?")) {
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> publishSquadTelemetry(mc));
                 } else if (line.startsWith("COOLDOWN|")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     String cooldownFrame = line;
