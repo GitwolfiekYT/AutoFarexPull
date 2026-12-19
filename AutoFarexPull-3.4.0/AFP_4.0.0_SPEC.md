@@ -1,0 +1,119 @@
+# AutoFarexPull 4.0.0 — Tactical Survival Specification
+
+Status: implementation in progress. This document is the acceptance checklist for the 4.0.0 branch. A checked item must not be marked complete until compiled and tested in-game by the maintainer.
+
+## Baseline and release rules
+
+- Base branch: `feature/afp-3.8.10-spymode-anchor-fix`.
+- Preserve verified 3.8.x behavior: LAN/Relay Host+Client, encrypted peer sessions, SpyMode, Anchor, Discover, smart inventory, Mod Menu metadata and existing settings.
+- Version target: 4.0.0, Minecraft 1.21.11, Fabric, Java 21.
+- No GitHub Actions build is required; release candidate is built manually by the maintainer.
+- Every feature must have an independent setting, with sensible defaults and persisted configuration.
+- Existing Relay clients (3.8.x / protocol v1) must continue to connect after Relay v2 deployment.
+
+## Core reliability
+
+### Host settings layout
+- Fix the displaced Host settings heading: “Настройки поведения экземпляра AFP в роли Host”.
+- Verify all settings labels, controls, scrolling and resizing.
+
+### Location Watchdog
+- Track full XYZ and dimension continuously while the Host is active.
+- Detect unexpected position changes and classify: small drift, likely teleport, dimension change, unavailable world/player state.
+- For small drift, attempt safe pathfinding back to the last trusted location.
+- If walking fails, use the last verified working /home. If no verified home exists, discover candidates through server command suggestions and test them.
+- Verify every recovery by observing actual position/dimension change.
+- Re-check immediately after teleport. If the location is lost again, begin another recovery cycle.
+- After three consecutive failed recovery cycles, notify the team of a suspected base attack and include the observed reason; do not claim an attack as fact without evidence.
+
+### Shared /home cooldown discovery
+- Initially probe /home and parse server cooldown responses.
+- Cache per-server cooldown locally and announce candidate values to online AFP Hosts.
+- On joining, query peers and use a quorum/majority of unique trusted peers; ignore duplicate votes and stale reports.
+- If a supposedly respected cooldown is rejected, ask peers whether they also observe rejection. If a majority confirms, parse the new cooldown and retry with a one-second safety increment until accepted.
+- Broadcast the accepted value. Relay carries opaque authenticated events only; the application layer validates source, freshness, server scope and votes.
+
+## Reconnect and lobby recovery
+- Persist the previous server address and last trusted server/dimension/location.
+- On disconnect, retry the same server after 10 seconds until connected or manually stopped.
+- Detect whether the player returned to the expected world/location.
+- If placed in a lobby, inspect inventory items and interact with likely server-selector items; remember successful item/slot and target server.
+- If the remembered selector fails, try /hub and known aliases, then test other selector entries.
+- Detect jail/captcha/queue/maintenance messages and report state rather than blindly looping.
+- If the correct server is reached but the old location is absent, try verified /home recovery.
+- Persist a successfully identified selector route; invalidate it only after a verified mismatch.
+
+## Post-Pull healing
+- After a successful pull, Host aims at the exact requesting player and reports the rescue event.
+- Client reports max HP; Host uses it as target and re-queries if the observed value is suspiciously stale.
+- Find splash Regeneration II potions and heal until target HP is reached or a bounded timeout/failure occurs.
+- Creative-mode probing is opt-in and permission-aware. Probe candidate commands, verify actual gamemode change, and share a successful command only as an untrusted hint; each Host must independently validate permissions.
+- If Creative is available, refill potion stock under configurable limits. Switch to Survival before throwing potions and restore the prior mode after the operation.
+- Never assume a command succeeded solely because it was sent.
+
+## Stasis Pearl Monitor
+- Client reports candidate pearl coordinates and trajectory when a pearl is thrown.
+- Treat a pearl as a stasis candidate only when multiple configured signals agree (throw direction, near prior rescue/stasis area, descent then upward bubble motion, stable X/Z and repeated bounce).
+- Wait for a stable pearl and send exact coordinates only to the authorized Host/session; do not broadcast exact coordinates to unrelated rooms.
+- Host verifies the exact pearl entity and adjacent blocks, not merely any pearl in a chunk.
+- If Host cannot see the relevant chunk, query trusted nearby AFP Hosts that report visibility, then request exact verification from a suitable observer.
+- Re-evaluate after every pull and after every client-reported stasis throw.
+- Account for logout pearl disappearance and dimension/server mismatch. Stop monitoring a disconnected owner's pearl; do not confuse hub presence with presence in the target dimension.
+- A client pull request remains accepted even if Host cannot currently see the player (vanish/visibility limitations); visibility failure only affects pearl verification.
+- States: READY, EMPTY, UNKNOWN. Missing visibility/data must produce UNKNOWN, not a false EMPTY.
+- Show a centered, appropriately sized dark-red bold warning “Ваш эндер жемчуг не находится в стазис камере!” and repeat every minute while confirmed missing. Settings control overlay, interval and sound.
+
+## Squad Status — /afp playersinfo
+- Available to every authenticated connected client.
+- GUI cards with player head, nickname, HP, stasis pearl state, totem count and armor condition.
+- Search by nickname; separate Online and Offline lists.
+- Armor categories and colors: Отлично (bright green), В норме (yellow), С повреждениями (orange), Плохо (bright red), Сломана (dark red), Нету (white).
+- “Сломана” persists until a replacement armor set is detected or three minutes elapse.
+- Each player controls whether their telemetry is shared; stale/offline values are labelled as last known.
+
+## Tactical HUD
+- Top-right five-bar indicator reuses the vanilla multiplayer server-list connection icon texture.
+- Show measured client-to-host ping below it.
+- Host states READY/BUSY/OFFLINE are separate from transport connectivity.
+- Notify and play a vanilla sound on state transitions: busy, ready, disconnect, reconnect.
+- Configurable position, visibility, refresh interval and sounds.
+
+## Panic Lockdown
+- Host detects damage and nearby block-break events where the client/server exposes reliable attribution.
+- Broadcast panic to all online authorized clients in the same server scope.
+- Include player nickname and event type only when attribution is reliable; otherwise report “unknown source”.
+- Ignore ordinary block breaking by authenticated teammates; teammate damage to Host still triggers alarm.
+- Deduplicate bursts, rate-limit alerts and provide manual /afp panic.
+- Relay bus payloads must be authenticated/encrypted by AFP and scoped to the same server; Relay does not infer or store the event.
+
+## Anti-AFK
+- Monitor prolonged inactivity and warn before configured thresholds.
+- Do not imitate human input or attempt to bypass server anti-cheat/AFK rules.
+- Only allow explicit, server-permitted keepalive actions, individually configurable and disabled by default.
+
+## Rescue History — /afp history
+- GUI cards for players who connected to this Host.
+- Store rescue timestamp, trigger reason, rescued player's observed position/dimension, outcome and diagnostic failures.
+- Persist locally in the Minecraft config directory with bounded retention and clear/export controls.
+- Clearly distinguish exact observed rescue coordinates from the Host's current location.
+
+## Sounds
+- Use only built-in Minecraft sound events (no custom sound assets).
+- Configurable event sounds and volume/pitch for pull, success/failure, connection transitions, panic, missing stasis, UI interactions and recovery.
+
+## Discover
+- Fix discovery so a client can find the same Host even when it is in singleplayer or on a different server IP.
+- Do not filter the Relay directory based on the client's current server address.
+- Keep LAN and Relay entries distinct, preserve room isolation and coarse proximity privacy.
+
+## Relay v2
+- Keep the existing Supabase room registry schema; no destructive migration.
+- Keep protocol v1 endpoints and frames fully functional for 3.8.x clients.
+- Add protocol discovery, heartbeat timeout and an opaque host-to-host event bus.
+- Hosts register a client-side SHA-256 server-scope identifier; never send raw IP, exact XYZ, passwords or pearl coordinates as Relay metadata.
+- Event payloads are opaque, size/rate limited, ephemeral and not persisted.
+- Application layer must authenticate, validate, deduplicate and quorum-check events before acting.
+- Old clients must not be forced to upgrade simultaneously.
+
+## Settings acceptance
+Every feature above receives its own setting(s), grouped into General, Client, Host, HUD, Recovery, Stasis, Squad, Alerts and Privacy where appropriate. Settings must persist across restart and not silently overwrite existing 3.8.x values. Provide explicit defaults, validation bounds and a reset-to-default option.
