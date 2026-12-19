@@ -147,6 +147,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
+    private static volatile boolean postPullCreativeRefillEnabled;
+    private static volatile int postPullCreativeRefillCount = 8;
     private static volatile boolean antiAfkReminderEnabled;
     private static volatile boolean squadTelemetrySharingEnabled = true;
     private static volatile long antiAfkReminderIntervalMillis = 900_000L;
@@ -2540,6 +2542,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
+            postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill", "false"));
+            postPullCreativeRefillCount = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullCreativeRefillCount", "8"))));
             antiAfkReminderEnabled = Boolean.parseBoolean(p.getProperty("host.antiAfkReminder", "false"));
             squadTelemetrySharingEnabled = Boolean.parseBoolean(p.getProperty("privacy.squadTelemetrySharing", "true"));
             antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
@@ -2598,6 +2602,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
+            p.setProperty("host.postPullCreativeRefill", Boolean.toString(postPullCreativeRefillEnabled));
+            p.setProperty("host.postPullCreativeRefillCount", Integer.toString(postPullCreativeRefillCount));
             p.setProperty("host.antiAfkReminder", Boolean.toString(antiAfkReminderEnabled));
             p.setProperty("privacy.squadTelemetrySharing", Boolean.toString(squadTelemetrySharingEnabled));
             p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
@@ -2983,6 +2989,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 74, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                postPullCreativeRefillEnabled = !postPullCreativeRefillEnabled;
+                button.setMessage(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 266, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
+                postPullCreativeRefillCount = switch (postPullCreativeRefillCount) { case 4 -> 8; case 8 -> 16; default -> 4; };
+                button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
+                savePersistentSettings();
+            }).dimensions(center - 145, 290, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
@@ -3932,7 +3948,71 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (now - task.startedAt > 8000L) finishPostRescueHealing(mc, "Игрок " + task.targetName + " слишком далеко для безопасного броска зелья.");
             return healingTask == null;
         }
+        if (task.creativePhase != 0) {
+            if (task.creativePhase == 1) {
+                if (host.isCreative()) {
+                    task.creativeModeChanged = !task.originalCreativeMode;
+                    task.potionCountBeforeGive = countRegenerationTwoSplashPotions(host);
+                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + postPullCreativeRefillCount);
+                    task.creativePhase = 2; task.creativePhaseStartedAt = now;
+                    feedback("Creative подтверждён. Проверяю выдачу лечебных зелий...", "aqua");
+                } else if (now - task.creativePhaseStartedAt > 3500L) {
+                    task.creativePhase = 0; task.creativeProbeAttempted = true;
+                    feedback("Сервер не подтвердил Creative — продолжаю без автоматического пополнения.", "yellow");
+                }
+                return false;
+            }
+            if (task.creativePhase == 2) {
+                if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
+                    if (!task.originalCreativeMode && host.isCreative()) {
+                        mc.getNetworkHandler().sendChatCommand("gamemode survival");
+                        task.creativePhase = 3; task.creativePhaseStartedAt = now;
+                        feedback("Зелья получены. Возвращаю Survival перед бросками.", "aqua");
+                    } else { task.creativePhase = 0; task.creativeProbeAttempted = true; }
+                    return false;
+                }
+                if (now - task.creativePhaseStartedAt > 3500L) {
+                    if (!task.originalCreativeMode && host.isCreative()) {
+                        mc.getNetworkHandler().sendChatCommand("gamemode survival");
+                        task.creativePhase = 3; task.creativePhaseStartedAt = now;
+                    } else {
+                        task.creativePhase = 0; task.creativeProbeAttempted = true;
+                        feedback("Сервер не выдал зелья командой /give. Пополнение пропущено.", "yellow");
+                    }
+                }
+                return false;
+            }
+            if (task.creativePhase == 3) {
+                if (host.isCreative() == task.originalCreativeMode) {
+                    task.creativePhase = 0; task.creativeProbeAttempted = true;
+                    feedback("Исходный игровой режим восстановлен.", "green");
+                } else if (now - task.creativePhaseStartedAt > 1200L && task.creativeRestoreAttempts < 3) {
+                    task.creativeRestoreAttempts++; task.creativePhaseStartedAt = now;
+                    mc.getNetworkHandler().sendChatCommand("gamemode survival");
+                } else if (now - task.creativePhaseStartedAt > 4500L) {
+                    finishPostRescueHealing(mc, "Не удалось подтвердить возврат в исходный игровой режим. Проверьте режим вручную.");
+                    return true;
+                }
+                return false;
+            }
+        }
         int potionSlot = findRegenerationTwoSplashPotion(host);
+        if (potionSlot < 0 && postPullCreativeRefillEnabled && !task.creativeProbeAttempted) {
+            task.creativeProbeAttempted = true;
+            if (mc.getNetworkHandler() != null) {
+                task.creativePhaseStartedAt = now;
+                if (task.originalCreativeMode) {
+                    task.potionCountBeforeGive = countRegenerationTwoSplashPotions(host);
+                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + postPullCreativeRefillCount);
+                    task.creativePhase = 2;
+                } else {
+                    mc.getNetworkHandler().sendChatCommand("gamemode creative");
+                    task.creativePhase = 1;
+                }
+                feedback("Проверяю разрешение на Creative-пополнение (результат будет подтверждён игровым режимом и инвентарём).", "aqua");
+                return false;
+            }
+        }
         if (potionSlot < 0) {
             finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
             return true;
@@ -3964,16 +4044,27 @@ public final class AutoFarexPull implements ClientModInitializer {
         return healingTask == null;
     }
 
-    private static int findRegenerationTwoSplashPotion(ClientPlayerEntity player) {
+    private static boolean isRegenerationTwoSplashPotion(ItemStack stack) {
+        if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) return false;
+        PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+        if (contents == null) return false;
+        for (StatusEffectInstance effect : contents.getEffects())
+            if (effect.getEffectType().equals(StatusEffects.REGENERATION) && effect.getAmplifier() >= 1) return true;
+        return false;
+    }
+
+    private static int countRegenerationTwoSplashPotions(ClientPlayerEntity player) {
+        int total = 0;
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) continue;
-            PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
-            if (contents == null) continue;
-            for (StatusEffectInstance effect : contents.getEffects()) {
-                if (effect.getEffectType().equals(StatusEffects.REGENERATION) && effect.getAmplifier() >= 1) return slot;
-            }
+            if (isRegenerationTwoSplashPotion(stack)) total += stack.getCount();
         }
+        return total;
+    }
+
+    private static int findRegenerationTwoSplashPotion(ClientPlayerEntity player) {
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
+            if (isRegenerationTwoSplashPotion(player.getInventory().getStack(slot))) return slot;
         return -1;
     }
 
@@ -3981,6 +4072,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         HealingTask task = healingTask;
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
+            if (task.creativeModeChanged && !task.originalCreativeMode && mc.getNetworkHandler() != null && mc.player.isCreative())
+                mc.getNetworkHandler().sendChatCommand("gamemode survival");
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
@@ -4314,7 +4407,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         int swappedHotbarSlot = -1, lastSwappedInventorySlot = -1;
         ItemStack displacedHotbarStack = ItemStack.EMPTY;
         final float originalYaw, originalPitch;
-        long nextActionAt;
+        final boolean originalCreativeMode;
+        long nextActionAt, creativePhaseStartedAt;
+        int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
+        boolean creativeProbeAttempted, creativeModeChanged;
+
         int throwsUsed;
         boolean threwPotion;
         HealingTask(String targetName, ClientPlayerEntity player) {
@@ -4322,6 +4419,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.originalSlot = player.getInventory().getSelectedSlot();
             this.originalYaw = player.getYaw();
             this.originalPitch = player.getPitch();
+            this.originalCreativeMode = player.isCreative();
             this.nextActionAt = System.currentTimeMillis() + 700L;
         }
     }
