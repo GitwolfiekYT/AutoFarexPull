@@ -369,20 +369,33 @@ public final class AutoFarexPull implements ClientModInitializer {
                             return 1;
                         }))
                         .then(ClientCommandManager.literal("playersinfo").executes(ctx -> {
-                            feedback("Состав AFP: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
+                            MinecraftClient mc = MinecraftClient.getInstance();
                             if (HOST_RUNNING.get()) {
-                                feedback("Host: " + currentPlayerName() + " | HP: " + (MinecraftClient.getInstance().player == null ? "—" : String.format(Locale.ROOT, "%.1f", MinecraftClient.getInstance().player.getHealth())), "aqua");
+                                SQUAD_VIEW.clear();
+                                if (mc.player != null) {
+                                    int totems = 0;
+                                    for (int i = 0; i < mc.player.getInventory().size(); i++) {
+                                        ItemStack stack = mc.player.getInventory().getStack(i);
+                                        if (stack.isOf(Items.TOTEM_OF_UNDYING)) totems += stack.getCount();
+                                    }
+                                    SQUAD_VIEW.put(currentPlayerName(), new SquadStatusEntry(currentPlayerName(), mc.player.getHealth(), mc.player.getMaxHealth(),
+                                            totems, localArmorStatus(mc.player), localPearlStatus, true, System.currentTimeMillis()));
+                                }
                                 for (ClientPeer peer : PEERS.values()) {
                                     boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
-                                    String hp = fresh ? String.format(Locale.ROOT, "HP: %.1f/%.1f", peer.health, peer.maxHealth) : "HP: — (нет свежих данных)";
-                                    feedback(" • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "—")
-                                            + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | стазис: UNKNOWN", "gray");
+                                    SQUAD_VIEW.put(peer.name, new SquadStatusEntry(peer.name, fresh ? peer.health : -1.0f, fresh ? peer.maxHealth : -1.0f,
+                                            fresh ? peer.totems : 0, fresh ? peer.armorStatus : "UNKNOWN", verifyPeerPearl(mc, peer), true, peer.lastTelemetryAt));
                                 }
+                                for (SquadStatusEntry entry : SQUAD_LAST_KNOWN.values()) if (!entry.online()) SQUAD_VIEW.put(entry.name(), entry);
+                                mc.execute(() -> mc.setScreen(new SquadStatusScreen(mc.currentScreen)));
                             } else if (clientSessionAuthenticated && clientConnection != null) {
+                                SQUAD_VIEW.clear();
+                                mc.execute(() -> mc.setScreen(new SquadStatusScreen(mc.currentScreen)));
                                 sendClient("PLAYERSINFO");
-                                feedback("Запросил у Host актуальный состав команды.", "aqua");
+                            } else {
+                                feedback("Нет активной AFP-сессии.", "yellow");
+                                return 0;
                             }
-                            else feedback("Нет активной AFP-сессии.", "yellow");
                             return 1;
                         }))
                         .then(ClientCommandManager.literal("disconnect").executes(ctx -> {
@@ -2736,6 +2749,102 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return seconds + " сек.";
             }
         }
+    }
+
+    private static final class SquadStatusScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget search;
+        private int scroll;
+
+        SquadStatusScreen(Screen parent) {
+            super(Text.literal("AFP — Состав команды"));
+            this.parent = parent;
+        }
+
+        @Override protected void init() {
+            search = new TextFieldWidget(textRenderer, 20, 38, Math.max(100, width - 40), 20, Text.literal("Поиск игрока"));
+            search.setMaxLength(32);
+            addDrawableChild(search);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(width / 2 - 60, height - 28, 120, 20).build());
+        }
+
+        private List<SquadStatusEntry> filteredEntries() {
+            String query = search == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
+            return SQUAD_VIEW.values().stream()
+                    .filter(entry -> query.isEmpty() || entry.name().toLowerCase(Locale.ROOT).contains(query))
+                    .sorted(Comparator.comparing(SquadStatusEntry::online).reversed().thenComparing(SquadStatusEntry::name, String.CASE_INSENSITIVE_ORDER))
+                    .toList();
+        }
+
+        private static int armorColor(String armor) {
+            return switch (armor) {
+                case "Отлично" -> 0xFF55FF55;
+                case "В норме" -> 0xFFFFFF55;
+                case "С повреждениями" -> 0xFFFFAA00;
+                case "Плохо" -> 0xFFFF5555;
+                case "Сломана" -> 0xFFAA0000;
+                case "Нету" -> 0xFFFFFFFF;
+                default -> 0xFFAAAAAA;
+            };
+        }
+
+        private static String pearlLabel(String pearl) {
+            return switch (pearl) {
+                case "READY" -> "READY";
+                case "EMPTY" -> "EMPTY";
+                default -> "UNKNOWN";
+            };
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            List<SquadStatusEntry> entries = filteredEntries();
+            long online = entries.stream().filter(SquadStatusEntry::online).count();
+            long offline = entries.size() - online;
+            int maxCards = Math.max(1, (height - 145) / 52);
+            scroll = Math.max(0, Math.min(scroll, Math.max(0, entries.size() - maxCards)));
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal("ONLINE: " + online + "    OFFLINE: " + offline + "    •    Поиск и прокрутка"),
+                    width / 2, 66, 0xFF55FFFF);
+            int y = 84;
+            int end = Math.min(entries.size(), scroll + maxCards);
+            for (int i = scroll; i < end; i++) {
+                SquadStatusEntry entry = entries.get(i);
+                int left = 20, right = width - 20;
+                context.fill(left, y, right, y + 46, entry.online() ? 0xAA202C32 : 0xAA292929);
+                context.drawItem(new ItemStack(Items.PLAYER_HEAD), left + 8, y + 12);
+                context.drawTextWithShadow(textRenderer, Text.literal(entry.name()), left + 34, y + 5, 0xFFFFFFFF);
+                String state = entry.online() ? "ONLINE" : "OFFLINE • последние данные";
+                context.drawTextWithShadow(textRenderer, Text.literal(state), right - textRenderer.getWidth(state) - 8, y + 5,
+                        entry.online() ? 0xFF55FF55 : 0xFFAAAAAA);
+                String hp = entry.health() >= 0.0f && entry.maxHealth() > 0.0f
+                        ? String.format(Locale.ROOT, "HP %.1f/%.1f", entry.health(), entry.maxHealth()) : "HP UNKNOWN";
+                String totems = entry.health() >= 0.0f ? "Тотемы: " + entry.totems() : "Тотемы: UNKNOWN";
+                context.drawTextWithShadow(textRenderer, Text.literal(hp + "  •  " + totems), left + 34, y + 19, 0xFFDDDDDD);
+                context.drawTextWithShadow(textRenderer, Text.literal("Броня: " + entry.armor()), left + 34, y + 32, armorColor(entry.armor()));
+                String pearl = "Стазис: " + pearlLabel(entry.pearl());
+                context.drawTextWithShadow(textRenderer, Text.literal(pearl), right - textRenderer.getWidth(pearl) - 8, y + 32,
+                        "READY".equals(entry.pearl()) ? 0xFF55FF55 : "EMPTY".equals(entry.pearl()) ? 0xFFFF5555 : 0xFFAAAAAA);
+                y += 52;
+            }
+            if (entries.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(search != null && !search.getText().isBlank() ? "Ничего не найдено." : "Ожидаю данные от Host..."),
+                    width / 2, 120, 0xFFAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.literal(entries.isEmpty() ? "0 игроков" : (scroll + 1) + "–" + end + " / " + entries.size()),
+                    width / 2, height - 52, 0xFFAAAAAA);
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            int maxCards = Math.max(1, (height - 145) / 52);
+            int count = filteredEntries().size();
+            scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
+            return true;
+        }
+
+        @Override public void close() { client.setScreen(parent); }
     }
 
     private static final class HelpInfoScreen extends Screen {
