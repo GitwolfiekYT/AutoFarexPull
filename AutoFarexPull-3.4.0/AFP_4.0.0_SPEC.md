@@ -169,3 +169,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - `/afp history` now opens a searchable, scrollable card view with timestamp, player, trigger reason, observed rescued-player position (or `unknown` when the player was not visible), Host position, stasis target block, dimension, and outcome/diagnostic text.
 - Added in-screen Export, Clear, and Close controls. Storage remains local and bounded to 200 rows.
 - New rows distinguish the rescued player's observed position from the Host position and stasis target. The reader remains compatible with both the original six-field log format and the intermediate seven-field format, so existing local history files are not discarded.
+
+### Vanilla sound system progress (uncompiled)
+
+- Added a dedicated **Звуки** settings tab with a master switch, individual toggles for pull, success, failure, connection, Panic Lockdown, stasis warning, UI and Home Recovery, plus a global volume cycle (25/50/75/100%).
+- Sound preferences are persisted in the existing AFP settings file and load with backward-compatible defaults.
+- Added vanilla-only sound cues to rescue start/success/failure, connection/re-authentication, Panic Lockdown (including clients receiving panic notices), stasis warning and Home Recovery. Settings tab navigation and its controls use the UI cue.
+- Sound playback is scheduled onto the Minecraft client thread. The existing Tactical HUD sound toggle remains separate and unchanged.
+- Sound identifiers were checked against Yarn 1.21.11+build.6 documentation; runtime and Gradle validation remain pending.
