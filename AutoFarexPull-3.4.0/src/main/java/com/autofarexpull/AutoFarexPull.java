@@ -133,6 +133,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean rescueHistoryEnabled = true;
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
+    private static long lastTelemetryPublishAt;
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
@@ -349,7 +350,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Состав AFP: " + (HOST_RUNNING.get() ? "HOST" : clientConnection != null ? "CLIENT" : "OFFLINE"), "gold");
                             if (HOST_RUNNING.get()) {
                                 feedback("Host: " + currentPlayerName() + " | HP: " + (MinecraftClient.getInstance().player == null ? "—" : String.format(Locale.ROOT, "%.1f", MinecraftClient.getInstance().player.getHealth())), "aqua");
-                                for (ClientPeer peer : PEERS.values()) feedback(" • " + peer.name + " — ONLINE (данные экипировки/HP ещё не получены)", "gray");
+                                for (ClientPeer peer : PEERS.values()) {
+                                    boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
+                                    String hp = fresh ? String.format(Locale.ROOT, "HP: %.1f/%.1f", peer.health, peer.maxHealth) : "HP: — (нет свежих данных)";
+                                    feedback(" • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "—")
+                                            + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | стазис: UNKNOWN", "gray");
+                                }
                             } else if (clientConnection != null) feedback("Подключён к Host: " + (connectedName == null ? "unknown" : connectedName), "aqua");
                             else feedback("Нет активной AFP-сессии.", "yellow");
                             return 1;
@@ -467,6 +473,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (parts.length == 4) {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
                         peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
+                    }
+                } else if (line.startsWith("TELEMETRY|")) {
+                    String[] telemetry = line.split("\\|", 5);
+                    if (telemetry.length == 5) {
+                        try {
+                            peer.health = Math.max(0.0f, Math.min(2048.0f, Float.parseFloat(telemetry[1])));
+                            peer.maxHealth = Math.max(1.0f, Math.min(2048.0f, Float.parseFloat(telemetry[2])));
+                            peer.totems = Math.max(0, Math.min(999, Integer.parseInt(telemetry[3])));
+                            peer.armorStatus = switch (telemetry[4]) {
+                                case "Отлично", "В норме", "С повреждениями", "Плохо", "Сломана", "Нету" -> telemetry[4];
+                                default -> "UNKNOWN";
+                            };
+                            peer.lastTelemetryAt = System.currentTimeMillis();
+                        } catch (NumberFormatException ignored) { }
                     }
                 } else if (line.equals("ESCAPE")) {
                     if (peer.stasis == null) {
@@ -684,6 +704,24 @@ public final class AutoFarexPull implements ClientModInitializer {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
         catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
     }
+    private static String localArmorStatus(ClientPlayerEntity player) {
+        if (player == null) return "UNKNOWN";
+        int present = 0; double worst = 1.0;
+        for (EquipmentSlot slot : ARMOR_SLOTS) {
+            ItemStack stack = player.getEquippedStack(slot);
+            if (stack == null || stack.isEmpty()) continue;
+            present++;
+            if (stack.isDamageable() && stack.getMaxDamage() > 0) worst = Math.min(worst, 1.0 - (double) stack.getDamage() / stack.getMaxDamage());
+        }
+        if (present == 0) return "Нету";
+        if (present < ARMOR_SLOTS.length) return "Плохо";
+        if (worst <= 0.0) return "Сломана";
+        if (worst < 0.30) return "Плохо";
+        if (worst < 0.55) return "С повреждениями";
+        if (worst < 0.80) return "В норме";
+        return "Отлично";
+    }
+
     private static void broadcastHostAlert(String message) {
         if (!HOST_RUNNING.get()) return;
         String safe = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ').substring(0, Math.min(240, message.length()));
@@ -754,6 +792,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
+            if (!HOST_RUNNING.get() && clientConnection != null && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
+                lastTelemetryPublishAt = System.currentTimeMillis();
+                int totems = 0;
+                for (int i = 0; i < player.getInventory().size(); i++) {
+                    ItemStack stack = player.getInventory().getStack(i);
+                    if (stack.isOf(Items.TOTEM_OF_UNDYING)) totems += stack.getCount();
+                }
+                sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
+            }
             discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
                     : mc.getCurrentServerEntry().address.trim().toLowerCase(Locale.ROOT);
@@ -3384,6 +3431,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record RestoreView(float yaw, float pitch) { }
     private static final class ClientPeer {
         final String id; final String name; final LineConnection connection; volatile BlockPos stasis;
+        volatile float health = -1.0f, maxHealth = -1.0f;
+        volatile int totems;
+        volatile String armorStatus = "UNKNOWN";
+        volatile long lastTelemetryAt;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
