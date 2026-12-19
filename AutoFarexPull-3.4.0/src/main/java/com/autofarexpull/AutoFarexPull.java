@@ -2353,7 +2353,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             tacticalHudEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.enabled", "true"));
             tacticalHudSoundsEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.sounds", "true"));
             tacticalHudRefreshMillis = Math.max(1000L, Math.min(10000L, Long.parseLong(p.getProperty("hud.tactical.refreshMillis", "2000"))));
-            tacticalHudPosition = Math.max(0, Math.min(3, Integer.parseInt(p.getProperty("hud.tactical.position", "0")));
+            tacticalHudPosition = Math.max(0, Math.min(3, Integer.parseInt(p.getProperty("hud.tactical.position", "0"))));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
