@@ -978,20 +978,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
             }
             long pearlNow = System.currentTimeMillis();
-            if (pearlNow - lastPearlScanAt >= 1000L) {
+            if (pearlNow - lastPearlScanAt >= 250L) {
                 lastPearlScanAt = pearlNow;
                 localPearlStatus = scanLocalPearlStatus(mc, player);
-                if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null) {
-                    publishLocalPearlStatus(mc, player);
+            }
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null
+                    && pearlNow - lastPearlPublishAt >= 1000L) {
+                lastPearlPublishAt = pearlNow;
+                publishLocalPearlStatus(mc, player);
+            }
+            if (stasisWarningEnabled && localStasis != null && "EMPTY".equals(localPearlStatus)) {
+                if (lastStasisWarningShownAt == 0L || pearlNow - lastStasisWarningShownAt >= stasisWarningRepeatMillis) {
+                    lastStasisWarningShownAt = pearlNow;
+                    stasisWarningVisibleUntil = pearlNow + 4500L;
                 }
-                if (stasisWarningEnabled && localStasis != null && "EMPTY".equals(localPearlStatus)) {
-                    if (lastStasisWarningShownAt == 0L || pearlNow - lastStasisWarningShownAt >= stasisWarningRepeatMillis) {
-                        lastStasisWarningShownAt = pearlNow;
-                        stasisWarningVisibleUntil = pearlNow + 4500L;
-                    }
-                } else if ("READY".equals(localPearlStatus)) {
-                    stasisWarningVisibleUntil = 0L;
-                }
+            } else if ("READY".equals(localPearlStatus)) {
+                stasisWarningVisibleUntil = 0L;
             }
             discoveryPosition = player.getEntityPos();
             String serverKey = mc.getCurrentServerEntry() == null ? "singleplayer"
