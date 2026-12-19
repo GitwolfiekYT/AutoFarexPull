@@ -108,6 +108,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String localPassword;
     private static volatile String connectedName;
     private static volatile LineConnection clientConnection;
+    private static volatile boolean clientSessionAuthenticated;
     private static volatile String relayBaseUrl = "https://autofarexpull.onrender.com";
     private static volatile String relayRoomCode;
     private static volatile String relayOwnerToken;
@@ -650,9 +651,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                                                   boolean[] established) throws Exception {
         // Publish the transport before the handshake so /afp disconnect can cancel a client
         // that is waiting for an offline Host to return.
-        clientConnection = connection; connectedName = login;
+        clientConnection = connection; connectedName = login; clientSessionAuthenticated = false;
         try {
             performHandshake(connection, login, password);
+            clientSessionAuthenticated = true;
             established[0] = true;
             lastConnectedHostName = lastName;
             lastConnectedRoom = lastRoom;
@@ -666,13 +668,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if ("REAUTH".equals(line)) {
                     performHandshake(connection, login, password);
+                    clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
                 } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
-            if (clientConnection == connection) { clientConnection = null; connectedName = null; }
+            if (clientConnection == connection) { clientConnection = null; connectedName = null; clientSessionAuthenticated = false; }
             connection.close();
         }
     }
@@ -764,7 +767,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void disconnect() {
         reconnectGeneration++;
-        LineConnection connection = clientConnection; clientConnection = null; connectedName = null;
+        LineConnection connection = clientConnection; clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
         if (connection != null) connection.close();
     }
     private static void stopHost() {
@@ -824,7 +827,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
-            if (!HOST_RUNNING.get() && clientConnection != null && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
                 lastTelemetryPublishAt = System.currentTimeMillis();
                 int totems = 0;
                 for (int i = 0; i < player.getInventory().size(); i++) {
