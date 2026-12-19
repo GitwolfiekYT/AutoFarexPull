@@ -2505,6 +2505,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 316, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Повтор предупреждения: " + (stasisWarningRepeatMillis / 60000L) + " мин"), button -> {
+                stasisWarningRepeatMillis = switch ((int) (stasisWarningRepeatMillis / 60000L)) {
+                    case 1 -> 2L * 60_000L;
+                    case 2 -> 5L * 60_000L;
+                    case 5 -> 10L * 60_000L;
+                    default -> 60_000L;
+                };
+                button.setMessage(Text.literal("Повтор предупреждения: " + (stasisWarningRepeatMillis / 60000L) + " мин"));
+                savePersistentSettings();
+            }).dimensions(center - 145, 340, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
                 autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
                 if (autoResumeClient) sessionRestoreChecked = false;
