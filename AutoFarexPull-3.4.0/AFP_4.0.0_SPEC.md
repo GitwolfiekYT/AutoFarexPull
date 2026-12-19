@@ -134,3 +134,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added safe Anti-AFK inactivity reminders on Host: default OFF, configurable 5/10/15/30-minute threshold. It observes movement, view rotation and normal input; it never simulates input or attempts to bypass server AFK/anti-cheat enforcement.
 - Hardened post-pull inventory handling: healing waits while another GUI/container is open and uses the player inventory handler's actual slot mapping when swapping potions.
 - These are implementation milestones only. Manual Gradle compilation and in-game validation are still required; none of these features is accepted as release-complete yet.
+
+### Additional 4.0.0 implementation progress (not release acceptance)
+
+- Squad Status now draws actual online player skins using Minecraft's player-skin GUI renderer; offline players retain a safe placeholder head.
+- Added per-client Squad telemetry sharing control (health, max HP, totems and armor). The preference persists locally, is sent on authenticated connect and can be changed live. Turning sharing off clears the Host's cached telemetry for that player rather than continuing to display stale private values.
+- Manual `/afp panic` command was already present in the current branch and broadcasts to authenticated clients in the same Host room. Cross-host Relay panic distribution remains blocked until application-level event authentication/encryption is implemented.
