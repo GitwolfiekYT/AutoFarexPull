@@ -3951,10 +3951,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (task.creativePhase != 0) {
             if (task.creativePhase == 1) {
                 if (host.isCreative()) {
-                    task.potionCountBeforeGive = countRegenerationTwoSplashPotions(host);
-                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + postPullCreativeRefillCount);
-                    task.creativePhase = 2; task.creativePhaseStartedAt = now;
-                    feedback("Creative подтверждён. Проверяю выдачу лечебных зелий...", "aqua");
+                    requestCreativePotionRefill(mc, task, now);
                 } else if (now - task.creativePhaseStartedAt > 3500L) {
                     task.creativePhase = 0; task.creativeProbeAttempted = true;
                     feedback("Сервер не подтвердил Creative — продолжаю без автоматического пополнения.", "yellow");
@@ -4001,9 +3998,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (mc.getNetworkHandler() != null) {
                 task.creativePhaseStartedAt = now;
                 if (task.originalCreativeMode) {
-                    task.potionCountBeforeGive = countRegenerationTwoSplashPotions(host);
-                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + postPullCreativeRefillCount);
-                    task.creativePhase = 2;
+                    requestCreativePotionRefill(mc, task, now);
                 } else {
                     task.creativeCommandAttempted = true;
                     mc.getNetworkHandler().sendChatCommand("gamemode creative");
@@ -4042,6 +4037,31 @@ public final class AutoFarexPull implements ClientModInitializer {
                 finishPostRescueHealing(mc, "Сервер отклонил бросок лечебного зелья для " + task.targetName + ".");
         }
         return healingTask == null;
+    }
+
+    private static int countEmptyMainInventorySlots(ClientPlayerEntity player) {
+        int empty = 0;
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
+            if (player.getInventory().getStack(slot).isEmpty()) empty++;
+        return empty;
+    }
+
+    private static void requestCreativePotionRefill(MinecraftClient mc, HealingTask task, long now) {
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || mc.getNetworkHandler() == null) { task.creativePhase = 0; return; }
+        int amount = Math.min(postPullCreativeRefillCount, countEmptyMainInventorySlots(player));
+        if (amount <= 0) {
+            feedback("Creative разрешён, но в инвентаре нет свободных слотов для зелий. Ничего не выбрасываю.", "yellow");
+            if (!task.originalCreativeMode && player.isCreative()) {
+                mc.getNetworkHandler().sendChatCommand("gamemode survival");
+                task.creativePhase = 3; task.creativePhaseStartedAt = now;
+            } else task.creativePhase = 0;
+            return;
+        }
+        task.potionCountBeforeGive = countRegenerationTwoSplashPotions(player);
+        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + amount);
+        task.creativePhase = 2; task.creativePhaseStartedAt = now;
+        feedback("Проверяю выдачу " + amount + " лечебных зелий...", "aqua");
     }
 
     private static boolean isRegenerationTwoSplashPotion(ItemStack stack) {
