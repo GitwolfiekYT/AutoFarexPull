@@ -770,6 +770,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                } else if (line.startsWith("PING|")) {
+                    String stamp = line.substring(5);
+                    if (stamp.matches("\\d{1,17}")) connection.writeLine("PONG|" + stamp);
                 } else if (line.startsWith("HUD|")) {
                     String[] hud = line.split("\\\\|", 3);
                     if (hud.length == 3) {
