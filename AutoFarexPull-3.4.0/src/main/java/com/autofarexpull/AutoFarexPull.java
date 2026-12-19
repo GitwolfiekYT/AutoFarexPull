@@ -41,6 +41,7 @@ import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.ClickEvent;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Style;
@@ -150,6 +151,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastTelemetryPublishAt;
     private static long lastTacticalHeartbeatAt;
     private static volatile boolean tacticalHudEnabled = true;
+    private static volatile boolean tacticalHudSoundsEnabled = true;
+    private static volatile long tacticalHudRefreshMillis = 2000L;
+    private static volatile int tacticalHudPosition = 0;
     private static volatile String tacticalHostState = "OFFLINE";
     private static volatile long tacticalHostPing = -1L;
     private static volatile long tacticalLastStatusAt;
@@ -446,8 +450,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             long age = System.currentTimeMillis() - tacticalLastStatusAt;
             String state = age > 6500L ? "OFFLINE" : tacticalHostState;
             int color = "READY".equals(state) ? 0xFF55FF55 : "BUSY".equals(state) ? 0xFFFFAA00 : 0xFFFF5555;
-            int x = mc.getWindow().getScaledWidth() - 112;
-            int y = 8;
+            int screenW = mc.getWindow().getScaledWidth(), screenH = mc.getWindow().getScaledHeight();
+            int x = (tacticalHudPosition == 1 || tacticalHudPosition == 3) ? 8 : screenW - 112;
+            int y = (tacticalHudPosition >= 2) ? screenH - 46 : 8;
             drawContext.fill(x - 7, y - 4, x + 104, y + 34, 0x88000000);
             int bars = state.equals("OFFLINE") ? 0 : tacticalHostPing < 0 ? 1 : tacticalHostPing < 80 ? 5 : tacticalHostPing < 150 ? 4 : tacticalHostPing < 250 ? 3 : tacticalHostPing < 400 ? 2 : 1;
             for (int i = 0; i < 5; i++) {
@@ -782,8 +787,17 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (hud.length == 3) {
                         String nextState = switch (hud[1]) { case "READY", "BUSY", "OFFLINE" -> hud[1]; default -> "OFFLINE"; };
                         try { tacticalHostPing = Math.max(0L, Math.min(60000L, Long.parseLong(hud[2]))); } catch (NumberFormatException ignored) { tacticalHostPing = -1L; }
+                        String previousState = lastTacticalStateSound;
                         tacticalHostState = nextState;
                         tacticalLastStatusAt = System.currentTimeMillis();
+                        if (!previousState.equals(nextState)) {
+                            lastTacticalStateSound = nextState;
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            if (tacticalHudSoundsEnabled && mc != null) mc.execute(() -> {
+                                if (mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 0.45f,
+                                        "READY".equals(nextState) ? 1.35f : "BUSY".equals(nextState) ? 0.85f : 0.55f);
+                            });
+                        }
                     }
                 } else if (line.startsWith("SQUAD|")) {
                     String[] fields = line.split("\\|", 8);
@@ -1037,7 +1051,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendClient("ESCAPE");
             }
         }
-        if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= 2000L) {
+        if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
             lastTacticalHeartbeatAt = System.currentTimeMillis();
             long stamp = System.currentTimeMillis();
             for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp);
@@ -2337,6 +2351,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
             rescueHistoryEnabled = Boolean.parseBoolean(p.getProperty("history.enabled", "true"));
             tacticalHudEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.enabled", "true"));
+            tacticalHudSoundsEnabled = Boolean.parseBoolean(p.getProperty("hud.tactical.sounds", "true"));
+            tacticalHudRefreshMillis = Math.max(1000L, Math.min(10000L, Long.parseLong(p.getProperty("hud.tactical.refreshMillis", "2000"))));
+            tacticalHudPosition = Math.max(0, Math.min(3, Integer.parseInt(p.getProperty("hud.tactical.position", "0")));
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
@@ -2389,6 +2406,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
             p.setProperty("history.enabled", Boolean.toString(rescueHistoryEnabled));
             p.setProperty("hud.tactical.enabled", Boolean.toString(tacticalHudEnabled));
+            p.setProperty("hud.tactical.sounds", Boolean.toString(tacticalHudSoundsEnabled));
+            p.setProperty("hud.tactical.refreshMillis", Long.toString(tacticalHudRefreshMillis));
+            p.setProperty("hud.tactical.position", Integer.toString(tacticalHudPosition));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
@@ -2668,6 +2688,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 364, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                tacticalHudSoundsEnabled = !tacticalHudSoundsEnabled;
+                button.setMessage(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 388, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"), button -> {
+                tacticalHudRefreshMillis = switch ((int) (tacticalHudRefreshMillis / 1000L)) { case 1 -> 2_000L; case 2 -> 5_000L; case 5 -> 10_000L; default -> 1_000L; };
+                button.setMessage(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"));
+                savePersistentSettings();
+            }).dimensions(center - 145, 412, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Положение HUD: " + new String[]{"Справа сверху", "Слева сверху", "Справа снизу", "Слева снизу"}[tacticalHudPosition]), button -> {
+                tacticalHudPosition = (tacticalHudPosition + 1) % 4;
+                button.setMessage(Text.literal("Положение HUD: " + new String[]{"Справа сверху", "Слева сверху", "Справа снизу", "Слева снизу"}[tacticalHudPosition]));
+                savePersistentSettings();
+            }).dimensions(center - 145, 436, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 stasisWarningEnabled = !stasisWarningEnabled;
                 if (!stasisWarningEnabled) stasisWarningVisibleUntil = 0L;
