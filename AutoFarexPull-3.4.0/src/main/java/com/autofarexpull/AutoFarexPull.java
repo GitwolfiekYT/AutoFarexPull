@@ -1181,7 +1181,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
                 boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
-                if (sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive && lastObservedPosition == null) {
+                if (sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive) {
                     Identifier trustedDimensionId = Identifier.tryParse(lastTrustedDimension);
                     if (trustedDimensionId != null) {
                         lastObservedPosition = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
@@ -1404,6 +1404,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         lastObservedAlive = player.isAlive();
     }
 
+    private static void persistTrustedLocation(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null || mc.isInSingleplayer()) return;
+        ServerInfo server = mc.getCurrentServerEntry();
+        if (server == null || server.address == null || !ServerAddress.isValid(server.address)) return;
+        BlockPos pos = mc.player.getBlockPos();
+        lastTrustedServerAddress = server.address;
+        lastTrustedDimension = mc.world.getRegistryKey().getValue().toString();
+        lastTrustedX = pos.getX(); lastTrustedY = pos.getY(); lastTrustedZ = pos.getZ();
+        lastTrustedSaveAt = System.currentTimeMillis();
+        trustedRejoinCheckPending = false;
+        savePersistentSettings();
+    }
+
     private static void markHomeRecoveryPositionHandled(MinecraftClient mc) {
         if (mc.player != null && mc.player.isAlive() && mc.world != null) {
             lastObservedPosition = mc.player.getEntityPos();
@@ -1578,6 +1591,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
                 && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 64.0) {
             homeRecoveryActive = false;
+            persistTrustedLocation(mc);
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
         }
@@ -1629,6 +1643,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryCommandIssued = false;
             lastObservedPosition = actual;
             lastObservedDimension = mc.world.getRegistryKey();
+            persistTrustedLocation(mc);
             homeRecoveryCommandStartPosition = null;
             homeRecoveryCommandStartDimension = null;
             feedback(knownHomeMoved
