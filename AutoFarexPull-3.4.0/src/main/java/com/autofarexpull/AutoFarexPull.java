@@ -934,6 +934,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (homeRecoveryActive) return;
         if (mc.getNetworkHandler() == null) {
             markHomeRecoveryPositionHandled(mc);
+            registerLocationWatchdogFailure("сетевое соединение недоступно при Home Recovery");
             feedback("Home Recovery: сетевое соединение недоступно; автоматический перебор не запущен.", "red");
             return;
         }
@@ -1072,6 +1073,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else {
                 homeRecoveryActive = false;
                 markHomeRecoveryPositionHandled(mc);
+                registerLocationWatchdogFailure("TAB не ответил, сохранённого дома нет");
                 feedback("TAB не ответил за 5 секунд, а сохранённого дома нет. Не могу безопасно угадать название /home.", "red");
                 return;
             }
