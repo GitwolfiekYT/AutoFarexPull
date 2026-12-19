@@ -2411,7 +2411,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean recentRecoveryCommand = homeRecoveryActive && homeRecoveryCommandIssued && now - homeRecoveryCommandStartedAt <= 8000L;
         boolean mentionsHome = lower.contains("/home") || lower.matches(".*\\bhome\\b.*") || lower.contains("дом");
         boolean mentionsCooldown = lower.contains("wait") || lower.contains("cooldown") || lower.contains("подожд")
-                || lower.contains("повтор") || lower.contains("через") || lower.contains("again");
+                || lower.contains("повтор") || lower.contains("через") || lower.contains("again")
+                || lower.contains("нельзя") || lower.contains("доступна") || lower.contains("доступен");
         if (!mentionsCooldown || (!mentionsHome && !recentRecoveryCommand)) return;
         Matcher matcher = HOME_COOLDOWN_DURATION.matcher(rawMessage);
         if (!matcher.find()) return;
@@ -2424,13 +2425,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             long until = now + duration + 1000L;
             String serverHash = pearlServerFingerprint(mc);
             if (serverHash == null || !serverHash.matches("[a-f0-9]{64}")) return;
-            HOME_COOLDOWN_UNTIL.put(serverHash, until);
-            saveHomeCooldownCache();
+            long previousUntil = HOME_COOLDOWN_UNTIL.getOrDefault(serverHash, 0L);
+            long acceptedUntil = Math.max(previousUntil, until);
+            if (acceptedUntil > previousUntil) {
+                HOME_COOLDOWN_UNTIL.put(serverHash, acceptedUntil);
+                saveHomeCooldownCache();
+                feedback("Сервер ограничил /home: запомнил задержку " + (duration / 1000L) + " сек. для этого сервера.", "yellow");
+            }
             if (recentRecoveryCommand) {
                 homeRecoveryCooldownPending = true;
-                homeRecoveryNextActionAt = until;
+                homeRecoveryNextActionAt = acceptedUntil;
             }
-            feedback("Сервер ограничил /home: запомнил задержку " + (duration / 1000L) + " сек. для этого сервера.", "yellow");
         } catch (Exception ignored) { }
     }
 
