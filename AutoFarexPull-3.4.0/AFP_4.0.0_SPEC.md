@@ -148,3 +148,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Squad telemetry sharing is independently controlled by each client and defaults to enabled for feature compatibility; disabling it immediately clears that player's cached squad telemetry on Host.
 
 - Squad privacy control also governs stasis status/coordinate telemetry. When sharing is disabled, Host clears both squad metrics and cached pearl data; when re-enabled, the client resumes publishing.
+
+### /home cooldown discovery progress (not release acceptance)
+
+- Added client chat/game-message parsing for common English and Russian cooldown responses, including seconds/minutes forms.
+- Parsed cooldowns are cached by a SHA-256 server fingerprint in the local config directory. Home Recovery respects an unexpired cached cooldown and, when the server rejects an in-flight `/home`, waits for the reported duration plus a one-second safety margin and retries the same home rather than cycling to a different home.
+- Cross-Host quorum/gossip through Relay v2 is still outstanding. The Relay bus is deliberately not used for cooldown decisions until the AFP application-layer trust/authentication design is implemented.
