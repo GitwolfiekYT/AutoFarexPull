@@ -154,6 +154,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean tacticalHudSoundsEnabled = true;
     private static volatile long tacticalHudRefreshMillis = 2000L;
     private static volatile int tacticalHudPosition = 0;
+    private static final String[] TACTICAL_HUD_POSITION_NAMES = {"Справа сверху", "Слева сверху", "Справа снизу", "Слева снизу"};
+    private static long tacticalHudLastOfflineCheckAt;
     private static volatile String tacticalHostState = "OFFLINE";
     private static volatile long tacticalHostPing = -1L;
     private static volatile long tacticalLastStatusAt;
@@ -1033,6 +1035,14 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tick(MinecraftClient mc) {
         maybeRestoreSession(mc);
+        if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
+            tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
+            if (tacticalLastStatusAt > 0L && System.currentTimeMillis() - tacticalLastStatusAt > 6500L && !"OFFLINE".equals(tacticalHostState)) {
+                tacticalHostState = "OFFLINE"; tacticalHostPing = -1L;
+                if (tacticalHudSoundsEnabled && mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 0.45f, 0.55f);
+                lastTacticalStateSound = "OFFLINE";
+            }
+        }
         if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
             if (hostWorldMissingSince == 0L) hostWorldMissingSince = System.currentTimeMillis();
             else if (System.currentTimeMillis() - hostWorldMissingSince > 30000L) {
@@ -2698,9 +2708,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 412, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Положение HUD: " + new String[]{"Справа сверху", "Слева сверху", "Справа снизу", "Слева снизу"}[tacticalHudPosition]), button -> {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Положение HUD: " + TACTICAL_HUD_POSITION_NAMES[tacticalHudPosition]), button -> {
                 tacticalHudPosition = (tacticalHudPosition + 1) % 4;
-                button.setMessage(Text.literal("Положение HUD: " + new String[]{"Справа сверху", "Слева сверху", "Справа снизу", "Слева снизу"}[tacticalHudPosition]));
+                button.setMessage(Text.literal("Положение HUD: " + TACTICAL_HUD_POSITION_NAMES[tacticalHudPosition]));
                 savePersistentSettings();
             }).dimensions(center - 145, 436, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
