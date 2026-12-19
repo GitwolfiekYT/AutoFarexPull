@@ -2407,7 +2407,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void applySharedHomeCooldown(String frame) {
-        String[] parts = frame.split("\\\\|", 3);
+        String[] parts = frame.split("\\|", 3);
         if (parts.length != 3) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.world == null) return;
