@@ -4003,8 +4003,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     task.creativeCommandAttempted = true;
                     mc.getNetworkHandler().sendChatCommand("gamemode creative");
                     task.creativePhase = 1;
+                    feedback("Проверяю разрешение на Creative-пополнение (результат будет подтверждён игровым режимом и инвентарём).", "aqua");
                 }
-                feedback("Проверяю разрешение на Creative-пополнение (результат будет подтверждён игровым режимом и инвентарём).", "aqua");
                 return false;
             }
         }
