@@ -145,6 +145,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
     private static volatile boolean antiAfkReminderEnabled;
+    private static volatile boolean squadTelemetrySharingEnabled = true;
     private static volatile long antiAfkReminderIntervalMillis = 900_000L;
     private static long lastAfkActivityAt, lastAfkReminderAt;
     private static double lastAfkX, lastAfkY, lastAfkZ;
@@ -578,7 +579,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.lastPingAt = System.currentTimeMillis();
                         connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() ? "BUSY" : "READY") + "|" + measured);
                     } catch (NumberFormatException ignored) { }
-                } else if (line.startsWith("TELEMETRY|")) {
+                } else if (line.startsWith("SHARE|")) {
+                    peer.shareTelemetry = line.equals("SHARE|1");
+                    if (!peer.shareTelemetry) {
+                        peer.health = -1.0f; peer.maxHealth = -1.0f; peer.totems = 0; peer.armorStatus = "UNKNOWN"; peer.lastTelemetryAt = 0L;
+                        SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
+                        saveSquadCache();
+                    }
+                } else if (line.startsWith("TELEMETRY|") && peer.shareTelemetry) {
                     String[] telemetry = line.split("\\|", 5);
                     if (telemetry.length == 5) {
                         try {
@@ -779,6 +787,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             savePersistentSettings();
             connection.setReadTimeout(0);
             sendSavedStasis(connection);
+            connection.writeLine("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
             feedback(successMessage, "green");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
@@ -1127,7 +1136,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
-            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
                 lastTelemetryPublishAt = System.currentTimeMillis();
                 int totems = 0;
                 for (int i = 0; i < player.getInventory().size(); i++) {
@@ -2402,6 +2411,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
             antiAfkReminderEnabled = Boolean.parseBoolean(p.getProperty("host.antiAfkReminder", "false"));
+            squadTelemetrySharingEnabled = Boolean.parseBoolean(p.getProperty("privacy.squadTelemetrySharing", "true"));
             antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
@@ -2459,6 +2469,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.antiAfkReminder", Boolean.toString(antiAfkReminderEnabled));
+            p.setProperty("privacy.squadTelemetrySharing", Boolean.toString(squadTelemetrySharingEnabled));
             p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
@@ -2731,6 +2742,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void initClient(int center) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Передавать данные отряду: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                squadTelemetrySharingEnabled = !squadTelemetrySharingEnabled;
+                button.setMessage(Text.literal("Передавать данные отряду: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")));
+                if (clientSessionAuthenticated) sendClient("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
+                savePersistentSettings();
+            }).dimensions(center - 145, 460, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 tacticalHudEnabled = !tacticalHudEnabled;
                 button.setMessage(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")));
@@ -4160,6 +4177,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
         volatile long pingMillis = -1L, lastPingAt;
+        volatile boolean shareTelemetry = true;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
