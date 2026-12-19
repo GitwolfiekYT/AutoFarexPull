@@ -818,6 +818,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     clientSessionAuthenticated = true;
                     sendSavedStasis(connection);
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
+                    playAfpSound("CONNECTION");
                 } else if (line.startsWith("PING|")) {
                     String[] ping = line.split("\\|", 3);
                     if (ping.length == 3 && ping[1].matches("\\d{1,17}") && ping[2].matches("\\d{1,5}"))
@@ -856,7 +857,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                             SQUAD_VIEW.put(entry.name(), entry);
                         } catch (NumberFormatException ignored) { }
                     }
-                } else if (line.startsWith("NOTICE|")) feedback(line.substring(7), "aqua");
+                } else if (line.startsWith("NOTICE|")) {
+                    String notice = line.substring(7);
+                    if (notice.startsWith("[AFP PANIC]")) playAfpSound("PANIC");
+                    feedback(notice, "aqua");
+                }
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
@@ -1069,18 +1074,21 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void playAfpSound(String event) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (!afpSoundsEnabled || mc == null || mc.player == null || event == null) return;
-        float pitch;
-        switch (event) {
-            case "PULL" -> { if (!soundPullEnabled) return; pitch = 0.95f; mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, afpSoundVolume, pitch); }
-            case "SUCCESS" -> { if (!soundSuccessEnabled) return; pitch = 1.15f; mc.player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, afpSoundVolume, pitch); }
-            case "FAILURE" -> { if (!soundFailureEnabled) return; pitch = 0.65f; mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, afpSoundVolume, pitch); }
-            case "CONNECTION" -> { if (!soundConnectionEnabled) return; pitch = 1.0f; mc.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, afpSoundVolume, pitch); }
-            case "PANIC" -> { if (!soundPanicEnabled) return; pitch = 0.55f; mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, afpSoundVolume, pitch); }
-            case "STASIS" -> { if (!soundStasisEnabled) return; pitch = 0.7f; mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, afpSoundVolume, pitch); }
-            case "UI" -> { if (!soundUiEnabled) return; pitch = 1.0f; mc.player.playSound(SoundEvents.UI_BUTTON_CLICK, afpSoundVolume, pitch); }
-            case "RECOVERY" -> { if (!soundRecoveryEnabled) return; pitch = 1.0f; mc.player.playSound(SoundEvents.ENTITY_ENDERMAN_TELEPORT, afpSoundVolume, pitch); }
-            default -> { return; }
-        }
+        mc.execute(() -> {
+            if (!afpSoundsEnabled || mc.player == null) return;
+            float volume = afpSoundVolume;
+            switch (event) {
+                case "PULL" -> { if (soundPullEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, volume, 0.95f); }
+                case "SUCCESS" -> { if (soundSuccessEnabled) mc.player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, volume, 1.15f); }
+                case "FAILURE" -> { if (soundFailureEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, volume, 0.65f); }
+                case "CONNECTION" -> { if (soundConnectionEnabled) mc.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, volume, 1.0f); }
+                case "PANIC" -> { if (soundPanicEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS, volume, 0.55f); }
+                case "STASIS" -> { if (soundStasisEnabled) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING, volume, 0.7f); }
+                case "UI" -> { if (soundUiEnabled) mc.player.playSound(SoundEvents.UI_BUTTON_CLICK, volume, 1.0f); }
+                case "RECOVERY" -> { if (soundRecoveryEnabled) mc.player.playSound(SoundEvents.ENTITY_ENDERMAN_TELEPORT, volume, 1.0f); }
+                default -> { }
+            }
+        });
     }
 
     private static void broadcastHostAlert(String message) {
