@@ -177,3 +177,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added vanilla-only sound cues to rescue start/success/failure, connection/re-authentication, Panic Lockdown (including clients receiving panic notices), stasis warning and Home Recovery. Settings tab navigation and its controls use the UI cue.
 - Sound playback is scheduled onto the Minecraft client thread. The existing Tactical HUD sound toggle remains separate and unchanged.
 - Sound identifiers were checked against Yarn 1.21.11+build.6 documentation; runtime and Gradle validation remain pending.
+
+### Minecraft server reconnect groundwork (uncompiled)
+
+- AFP remembers the last external multiplayer server name and address in the existing settings file while the player is actually connected. Singleplayer is excluded.
+- When Minecraft presents its disconnected screen, AFP can automatically retry that exact server every 10 seconds using the normal `ConnectScreen` flow. A failed attempt returns to the disconnected screen and is retried after the interval.
+- Added a persistent `Minecraft Reconnect` toggle in General settings. It defaults ON for the requested recovery workflow. The feature does not trigger from the main menu, does not act in singleplayer, and does not attempt arbitrary selector-item interactions.
+- Lobby detection, `/hub` aliases, safe server-selector discovery/cycling, jail-message handling, and persisted last-trusted XYZ/dimension are still pending. This is only the first reconnect stage.
