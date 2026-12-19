@@ -360,7 +360,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                     feedback(" • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "—")
                                             + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | стазис: UNKNOWN", "gray");
                                 }
-                            } else if (clientConnection != null) {
+                            } else if (clientSessionAuthenticated && clientConnection != null) {
                                 sendClient("PLAYERSINFO");
                                 feedback("Запросил у Host актуальный состав команды.", "aqua");
                             }
