@@ -142,6 +142,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
+    private static volatile boolean antiAfkReminderEnabled;
+    private static volatile long antiAfkReminderIntervalMillis = 900_000L;
+    private static long lastAfkActivityAt, lastAfkReminderAt;
+    private static double lastAfkX, lastAfkY, lastAfkZ;
+    private static float lastAfkYaw, lastAfkPitch;
+    private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
     private static int locationWatchdogFailures;
     private static double anchorLastDistance = -1.0;
@@ -1033,6 +1039,32 @@ public final class AutoFarexPull implements ClientModInitializer {
         RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null; if (relay != null) relay.close();
     }
 
+    private static void tickAntiAfkReminder(MinecraftClient mc, ClientPlayerEntity player) {
+        if (!antiAfkReminderEnabled) { afkActivityBaselineReady = false; lastAfkReminderAt = 0L; return; }
+        long now = System.currentTimeMillis();
+        Vec3d pos = player.getEntityPos();
+        if (!afkActivityBaselineReady) {
+            lastAfkX = pos.x; lastAfkY = pos.y; lastAfkZ = pos.z; lastAfkYaw = player.getYaw(); lastAfkPitch = player.getPitch();
+            lastAfkActivityAt = now; afkActivityBaselineReady = true; return;
+        }
+        boolean moved = new Vec3d(lastAfkX, lastAfkY, lastAfkZ).squaredDistanceTo(pos) > 0.0025
+                || Math.abs(player.getYaw() - lastAfkYaw) > 2.0f || Math.abs(player.getPitch() - lastAfkPitch) > 2.0f;
+        boolean input = mc.options.forwardKey.isPressed() || mc.options.backKey.isPressed()
+                || mc.options.leftKey.isPressed() || mc.options.rightKey.isPressed()
+                || mc.options.jumpKey.isPressed() || mc.options.sneakKey.isPressed()
+                || mc.options.attackKey.isPressed() || mc.options.useKey.isPressed();
+        if (moved || input) {
+            lastAfkX = pos.x; lastAfkY = pos.y; lastAfkZ = pos.z; lastAfkYaw = player.getYaw(); lastAfkPitch = player.getPitch();
+            lastAfkActivityAt = now; lastAfkReminderAt = 0L; return;
+        }
+        if (now - lastAfkActivityAt >= antiAfkReminderIntervalMillis
+                && (lastAfkReminderAt == 0L || now - lastAfkReminderAt >= antiAfkReminderIntervalMillis)) {
+            lastAfkReminderAt = now;
+            feedback("Anti-AFK: Farex не фиксировал активности " + (antiAfkReminderIntervalMillis / 60000L)
+                    + " минут. Это только напоминание — автоматические действия для обхода AFK/анти-чита не выполняются.", "yellow");
+        }
+    }
+
     private static void tick(MinecraftClient mc) {
         maybeRestoreSession(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
@@ -1083,6 +1115,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
         if (HOST_RUNNING.get() && player != null && player.isAlive()) {
+            tickAntiAfkReminder(mc, player);
             float health = player.getHealth();
             if (lastHostHealth >= 0.0f && panicLockdownEnabled && panicDamageAlertsEnabled
                     && health < lastHostHealth - 0.1f && System.currentTimeMillis() - lastPanicAlertAt > 2500L) {
@@ -2367,6 +2400,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
+            antiAfkReminderEnabled = Boolean.parseBoolean(p.getProperty("host.antiAfkReminder", "false"));
+            antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
@@ -2422,6 +2457,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
+            p.setProperty("host.antiAfkReminder", Boolean.toString(antiAfkReminderEnabled));
+            p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
@@ -2798,6 +2835,17 @@ public final class AutoFarexPull implements ClientModInitializer {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 74, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                antiAfkReminderEnabled = !antiAfkReminderEnabled;
+                lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
+                button.setMessage(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 218, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
+                antiAfkReminderIntervalMillis = switch ((int) (antiAfkReminderIntervalMillis / 60000L)) { case 5 -> 10 * 60_000L; case 10 -> 15 * 60_000L; case 15 -> 30 * 60_000L; default -> 5 * 60_000L; };
+                button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
+                savePersistentSettings();
+            }).dimensions(center - 145, 242, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
