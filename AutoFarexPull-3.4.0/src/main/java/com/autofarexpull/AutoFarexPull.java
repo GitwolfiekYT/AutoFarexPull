@@ -101,6 +101,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final AtomicBoolean HOST_RUNNING = new AtomicBoolean(false);
     private static final Map<String, ClientPeer> PEERS = new ConcurrentHashMap<>();
     private static final Queue<RescueRequest> RESCUE_QUEUE = new ConcurrentLinkedQueue<>();
+    // Opaque authenticated AFP 4.x host-to-host events delivered by Relay v2.
+    private static final Queue<String> RELAY_GLOBAL_EVENTS = new ConcurrentLinkedQueue<>();
     private static volatile String localLogin;
     private static volatile ServerSocket hostServer;
     private static volatile String localPassword;
@@ -1577,9 +1579,22 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static URI relayWebSocketUri(String role, String room, String name, String ownerToken) {
         String base = relayBaseUrl.startsWith("https://") ? "wss://" + relayBaseUrl.substring(8) : "ws://" + relayBaseUrl.substring(7);
-        String uri = base + "/relay?role=" + role + "&room=" + encode(room) + "&name=" + encode(name);
+        String uri = base + "/relay?protocol=2&role=" + role + "&room=" + encode(room) + "&name=" + encode(name);
         if (ownerToken != null) uri += "&owner=" + encode(ownerToken);
         return URI.create(uri);
+    }
+    private static String relayServerScopeHash() {
+        try {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            ServerInfo server = mc == null ? null : mc.getCurrentServerEntry();
+            if (server == null || server.address == null || server.address.isBlank()) return null;
+            String canonical = server.address.trim().toLowerCase(Locale.ROOT);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ignored) { return null; }
+    }
+    private static void handleRelayGlobalEvent(String originRoom, String eventId, String encodedPayload) {
+        if (originRoom == null || eventId == null || encodedPayload == null) return;
+        RELAY_GLOBAL_EVENTS.offer(originRoom + "|" + eventId + "|" + encodedPayload);
     }
     private static String ensureRelayIdentity() throws IOException {
         if (relayRoomCode == null || relayOwnerToken == null) {
@@ -1676,6 +1691,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
             if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Relay не подтвердил создание комнаты");
             if (failure != null) throw new IOException(failure);
+            String scope = relayServerScopeHash();
+            WebSocket socket = ws;
+            if (scope != null && socket != null && !socket.isOutputClosed()) socket.sendText("SCOPE|" + scope, true).get(5, TimeUnit.SECONDS);
         }
         public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
@@ -1686,6 +1704,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.startsWith("BUS_IN|")) {
+                String[] parts = msg.split("\\|", 4);
+                if (parts.length == 4) handleRelayGlobalEvent(parts[1], parts[2], parts[3]);
+                return;
+            }
             if (msg.startsWith("DISCOVER|")) {
                 String requestId = msg.substring("DISCOVER|".length());
                 Vec3d position = discoveryPosition;
@@ -1716,6 +1739,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
+        }
+        void publishGlobalEvent(String eventId, byte[] authenticatedPayload) {
+            WebSocket socket = ws;
+            if (socket == null || socket.isOutputClosed() || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}") || authenticatedPayload == null || authenticatedPayload.length == 0 || authenticatedPayload.length > 3000) return;
+            String encoded = Base64.getEncoder().encodeToString(authenticatedPayload);
+            socket.sendText("BUS|" + eventId + "|" + encoded, true);
         }
         void publishPosition(String coordinates) {
             WebSocket socket = ws;
