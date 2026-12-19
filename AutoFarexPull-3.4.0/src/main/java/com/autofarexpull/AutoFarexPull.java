@@ -2350,7 +2350,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
                 reconnectAttempts = 3; reconnectIntervalMillis = 10000L;
                 reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
-                reconnectIntervalUnit = "ч"; reconnectIntervalField.setText("10");
+                reconnectIntervalUnit = "сек"; reconnectIntervalField.setText("10");
                 reconnectUnitButton.setMessage(Text.literal("сек"));
                 reconnectIntervalSlider.setMillis(10000L);
                 savePersistentSettings();
