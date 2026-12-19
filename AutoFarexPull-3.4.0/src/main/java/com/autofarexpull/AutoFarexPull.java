@@ -130,6 +130,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean locationWatchdogEnabled = true;
     private static volatile boolean panicDamageAlertsEnabled = true;
     private static volatile boolean panicLockdownEnabled = true;
+    private static volatile boolean rescueHistoryEnabled = true;
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
     private static final boolean[] previousArmorPresent = new boolean[4];
@@ -335,6 +336,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Подключено клиентов: " + PEERS.size(), "aqua");
                             PEERS.values().forEach(peer -> feedback(" • " + peer.name, "gray")); return 1;
                         }))
+                        .then(ClientCommandManager.literal("history")
+                                .executes(ctx -> { showRescueHistory(); return 1; })
+                                .then(ClientCommandManager.literal("clear").executes(ctx -> { clearRescueHistory(); return 1; })))
                         .then(ClientCommandManager.literal("panic").executes(ctx -> {
                             if (!HOST_RUNNING.get()) { feedback("Panic Lockdown доступен только на Host.", "red"); return 0; }
                             broadcastHostAlert("РУЧНАЯ ТАКТИЧЕСКАЯ ТРЕВОГА — Host запросил немедленное внимание команды.");
@@ -651,6 +655,35 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+    private static Path rescueHistoryFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-history.log"); }
+    private static void recordRescueHistory(MinecraftClient mc, RescueRequest request, String outcome) {
+        if (!rescueHistoryEnabled || request == null) return;
+        try {
+            Path file = rescueHistoryFile();
+            List<String> rows = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
+            String hostPosition = mc != null && mc.player != null ? String.format(Locale.ROOT, "%.2f,%.2f,%.2f", mc.player.getX(), mc.player.getY(), mc.player.getZ()) : "unknown";
+            String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
+            String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\\n', ' ');
+            String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\\n', ' ');
+            rows.add(System.currentTimeMillis() + "|" + owner + "|host=" + hostPosition + "|target=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
+            Files.createDirectories(file.getParent());
+            Files.write(file, rows, StandardCharsets.UTF_8);
+        } catch (Exception e) { System.out.println(TAG + "Could not write rescue history: " + e.getMessage()); }
+    }
+    private static void showRescueHistory() {
+        try {
+            Path file = rescueHistoryFile();
+            if (!Files.exists(file)) { feedback("История спасений пока пуста.", "yellow"); return; }
+            List<String> rows = Files.readAllLines(file, StandardCharsets.UTF_8);
+            feedback("Последние записи истории AFP (всего " + rows.size() + "): ", "gold");
+            for (int i = Math.max(0, rows.size() - 8); i < rows.size(); i++) feedback(rows.get(i), "gray");
+        } catch (Exception e) { feedback("Не удалось прочитать историю: " + e.getMessage(), "red"); }
+    }
+    private static void clearRescueHistory() {
+        try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
+        catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
+    }
     private static void broadcastHostAlert(String message) {
         if (!HOST_RUNNING.get()) return;
         String safe = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ').substring(0, Math.min(240, message.length()));
@@ -1911,6 +1944,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoRescueNoTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.noTotemHp", "12")));
             autoRescueWithTotemHp = clampHp(Integer.parseInt(p.getProperty("autoRescue.withTotemHp", "9")));
             armorBreakRescueEnabled = Boolean.parseBoolean(p.getProperty("autoRescue.armorBreak", "false"));
+            rescueHistoryEnabled = Boolean.parseBoolean(p.getProperty("history.enabled", "true"));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
@@ -1958,6 +1992,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("autoRescue.noTotemHp", Integer.toString(autoRescueNoTotemHp));
             p.setProperty("autoRescue.withTotemHp", Integer.toString(autoRescueWithTotemHp));
             p.setProperty("autoRescue.armorBreak", Boolean.toString(armorBreakRescueEnabled));
+            p.setProperty("history.enabled", Boolean.toString(rescueHistoryEnabled));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
@@ -2298,6 +2333,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 86, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 142, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
@@ -2306,11 +2345,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
                 savePersistentSettings();
-            }).dimensions(center - 145, 142, 290, 20).build());
+            }).dimensions(center - 145, 170, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
                 spyMode = !spyMode; button.setMessage(spyModeLabel());
                 savePersistentSettings();
-            }).dimensions(center - 145, 170, 290, 20).build());
+            }).dimensions(center - 145, 198, 290, 20).build());
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
@@ -2727,7 +2766,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockPos target = request.pos;
         if (target == null) { feedback("У клиента " + request.owner + " не задана точка спасения!", "red"); return; }
         BlockState state = mc.world.getBlockState(target);
-        if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); return; }
+        if (!isValidStasisBlock(state)) { feedback("Точка спасения " + request.owner + " больше не является люком, кнопкой или рычагом: " + target.toShortString(), "red"); recordRescueHistory(mc, request, "FAILED: точка спасения недействительна"); return; }
+        recordRescueHistory(mc, request, "START: запрос принят");
 
         float oldYaw = player.getYaw(), oldPitch = player.getPitch();
 
@@ -3024,6 +3064,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         rescueBreakingBlock = null;
         if (mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
         rescueNavigation = null;
+        recordRescueHistory(mc, nav.request, "SUCCESS: " + message);
         feedback(message, "green");
     }
 
@@ -3035,6 +3076,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         rescueBreakingBlock = null;
         if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
         rescueNavigation = null;
+        if (nav != null) recordRescueHistory(mc, nav.request, "FAILED: " + message);
         feedback(message, "red");
     }
 
