@@ -20,10 +20,13 @@ import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ServerInfo;
+import net.minecraft.client.network.ServerAddress;
 import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
 import com.mojang.brigadier.suggestion.Suggestions;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.DisconnectedScreen;
+import net.minecraft.client.gui.screen.multiplayer.ConnectScreen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -203,6 +206,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final String DEFAULT_RELAY = "https://autofarexpull.onrender.com";
     private static volatile boolean autoHostEnabled = true;
     private static volatile boolean autoResumeClient = true;
+    private static volatile boolean autoReconnectMinecraftEnabled = true;
+    private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
+    private static long lastMinecraftReconnectAttemptAt;
     private static volatile boolean sessionRestoreChecked;
     private static volatile String savedRole = "";
     private static volatile String savedHostLogin, savedHostPassword;
@@ -1158,7 +1164,39 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void tickMinecraftReconnect(MinecraftClient mc) {
+        if (mc == null) return;
+        if (mc.player != null && mc.world != null && !mc.isInSingleplayer()) {
+            ServerInfo current = mc.getCurrentServerEntry();
+            if (current != null && current.address != null && !current.address.isBlank()
+                    && ServerAddress.isValid(current.address)
+                    && (!current.address.equals(lastMinecraftServerAddress) || !Objects.equals(current.name, lastMinecraftServerName))) {
+                lastMinecraftServerAddress = current.address;
+                lastMinecraftServerName = current.name == null || current.name.isBlank() ? current.address : current.name;
+                savePersistentSettings();
+            }
+            return;
+        }
+        if (!autoReconnectMinecraftEnabled || lastMinecraftServerAddress == null || lastMinecraftServerAddress.isBlank()
+                || !(mc.currentScreen instanceof DisconnectedScreen)) return;
+        long now = System.currentTimeMillis();
+        if (lastMinecraftReconnectAttemptAt != 0L && now - lastMinecraftReconnectAttemptAt < 10_000L) return;
+        if (!ServerAddress.isValid(lastMinecraftServerAddress)) {
+            feedback("Minecraft Reconnect: сохранённый адрес сервера некорректен; автоматический вход остановлен.", "red");
+            autoReconnectMinecraftEnabled = false;
+            savePersistentSettings();
+            return;
+        }
+        lastMinecraftReconnectAttemptAt = now;
+        String address = lastMinecraftServerAddress;
+        String name = lastMinecraftServerName == null || lastMinecraftServerName.isBlank() ? address : lastMinecraftServerName;
+        feedback("Minecraft Reconnect: повторное подключение к " + name + " через сохранённый адрес...", "yellow");
+        ServerInfo info = new ServerInfo(name, address, ServerInfo.ServerType.OTHER);
+        ConnectScreen.connect(mc.currentScreen, mc, ServerAddress.parse(address), info, false, null);
+    }
+
     private static void tick(MinecraftClient mc) {
+        tickMinecraftReconnect(mc);
         maybeRestoreSession(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
             tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
@@ -2632,6 +2670,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientRelay = p.getProperty("client.relay");
             savedClientMode = p.getProperty("client.mode", "RELAY");
             savedClientAddress = p.getProperty("client.address");
+            autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
+            lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
+            lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             if (savedHostPassword != null && savedHostPassword.length() > 128) savedHostPassword = null;
             if (savedClientPassword != null && savedClientPassword.length() > 128) savedClientPassword = null;
         } catch (Exception e) {
@@ -2689,6 +2730,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             put(p, "discover.last.room", lastConnectedRoom);
             put(p, "discover.last.address", lastConnectedAddress);
             put(p, "discover.last.relay", lastConnectedRelayUrl);
+            p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
+            put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
+            put(p, "minecraft.lastServerName", lastMinecraftServerName);
             p.setProperty("role", savedRole == null ? "" : savedRole);
             put(p, "host.login", savedHostLogin); put(p, "host.password", savedHostPassword);
             put(p, "host.server", savedHostServer); put(p, "host.dimension", savedHostDimension);
@@ -2909,6 +2953,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
             }).dimensions(center + 5, 124, 140, 20).build());
 
+            addDrawableChild(ButtonWidget.builder(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                autoReconnectMinecraftEnabled = !autoReconnectMinecraftEnabled;
+                lastMinecraftReconnectAttemptAt = 0L;
+                button.setMessage(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 150, 290, 20).build());
             reconnectAttemptsField = new TextFieldWidget(textRenderer, center + 92, 178, 53, 20, Text.literal("Попытки"));
             reconnectAttemptsField.setMaxLength(3);
             reconnectAttemptsField.setText(Integer.toString(reconnectAttempts));
