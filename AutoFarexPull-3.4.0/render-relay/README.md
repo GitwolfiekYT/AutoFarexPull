@@ -1,5 +1,7 @@
 # AutoFarexPull 4.0.0 — Relay v2
 
+> **Release status:** 4.0.0 is still under development. Do not switch the production Render service to this branch until the mod and Relay candidate have passed build and in-game validation. Relay v2 preserves the 3.8.x protocol for backward compatibility.
+
 ## Deployment
 
 Render service:
