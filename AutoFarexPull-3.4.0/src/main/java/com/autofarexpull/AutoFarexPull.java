@@ -131,6 +131,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicDamageAlertsEnabled = true;
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
+    private static int locationWatchdogFailures;
+    private static double anchorLastDistance = -1.0;
+    private static long anchorNoProgressSince;
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
     private static long lastTelemetryPublishAt;
@@ -680,6 +683,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+    private static void registerLocationWatchdogFailure(String reason) {
+        locationWatchdogFailures++;
+        if (locationWatchdogFailures >= 3) {
+            broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Location Watchdog зафиксировал три последовательных сбоя восстановления. Последняя причина: " + reason + ".");
+            locationWatchdogFailures = 0;
+        }
+    }
+
     private static Path rescueHistoryFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-history.log"); }
     private static void recordRescueHistory(MinecraftClient mc, RescueRequest request, String outcome) {
         if (!rescueHistoryEnabled || request == null) return;
@@ -1070,6 +1081,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
             markHomeRecoveryPositionHandled(mc);
+            registerLocationWatchdogFailure("Ни один дом не совпал с исходной позицией");
             feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
             return;
         }
@@ -1106,6 +1118,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
         if ((sameDimension && exactPosition) || knownHomeMoved) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
+            locationWatchdogFailures = 0; anchorLastDistance = -1.0; anchorNoProgressSince = 0L;
             savePersistentSettings();
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
@@ -2781,8 +2794,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        double dx = hostAnchor.x - p.getX(), dz = hostAnchor.z - p.getZ();
-        double distance = Math.sqrt(dx * dx + dz * dz);
+        double dx = hostAnchor.x - p.getX(), dy = hostAnchor.y - p.getY(), dz = hostAnchor.z - p.getZ();
+        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (distance <= 0.65) {
             if (returningToAnchor) {
                 releaseReturnKeys(mc);
@@ -2790,11 +2803,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Farex вернулся на исходную позицию.", "green");
             }
             returningToAnchor = false;
+            anchorLastDistance = -1.0; anchorNoProgressSince = 0L; locationWatchdogFailures = 0;
             return;
         }
+        long watchdogNow = System.currentTimeMillis();
         if (!returningToAnchor) {
             returningToAnchor = true; returnSavedYaw = p.getYaw(); returnSavedPitch = p.getPitch();
+            anchorLastDistance = distance; anchorNoProgressSince = watchdogNow;
             feedback("Farex смещён. Возвращаюсь на исходную позицию...", "yellow");
+        } else if (anchorLastDistance < 0.0 || distance < anchorLastDistance - 0.05) {
+            anchorLastDistance = distance; anchorNoProgressSince = watchdogNow;
+        } else if (anchorNoProgressSince > 0L && watchdogNow - anchorNoProgressSince >= 8000L) {
+            locationWatchdogFailures++;
+            anchorNoProgressSince = watchdogNow; anchorLastDistance = distance;
+            feedback("Location Watchdog: не удаётся вернуться к ожидаемой XYZ-позиции (сбой " + locationWatchdogFailures + "/3).", "yellow");
+            if (locationWatchdogFailures >= 3) {
+                broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Farex трижды подряд не смог вернуться к ожидаемой XYZ-позиции. Причина: препятствие, принудительное смещение или вмешательство игрока.");
+                locationWatchdogFailures = 0;
+            }
         }
         float targetYaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
         p.setYaw(targetYaw);
@@ -2803,7 +2829,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.sprintKey.setPressed(false);
         // Jump only when an obstacle is directly ahead and the player is grounded.
         if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2 || p.horizontalCollision);
-        else mc.options.jumpKey.setPressed(p.horizontalCollision);
+        else mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.35 || p.horizontalCollision);
     }
 
     private static void releaseReturnKeys(MinecraftClient mc) {
