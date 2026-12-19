@@ -356,7 +356,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                                     feedback(" • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "—")
                                             + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | стазис: UNKNOWN", "gray");
                                 }
-                            } else if (clientConnection != null) feedback("Подключён к Host: " + (connectedName == null ? "unknown" : connectedName), "aqua");
+                            } else if (clientConnection != null) {
+                                sendClient("PLAYERSINFO");
+                                feedback("Запросил у Host актуальный состав команды.", "aqua");
+                            }
                             else feedback("Нет активной AFP-сессии.", "yellow");
                             return 1;
                         }))
@@ -488,6 +491,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             peer.lastTelemetryAt = System.currentTimeMillis();
                         } catch (NumberFormatException ignored) { }
                     }
+                } else if (line.equals("PLAYERSINFO")) {
+                    sendPlayersInfo(connection);
                 } else if (line.equals("ESCAPE")) {
                     if (peer.stasis == null) {
                         connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
@@ -704,6 +709,20 @@ public final class AutoFarexPull implements ClientModInitializer {
         try { Files.deleteIfExists(rescueHistoryFile()); feedback("История спасений очищена.", "green"); }
         catch (Exception e) { feedback("Не удалось очистить историю: " + e.getMessage(), "red"); }
     }
+    private static void sendPlayersInfo(LineConnection connection) {
+        if (connection == null) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        ClientPlayerEntity host = mc == null ? null : mc.player;
+        connection.writeLine("NOTICE|СОСТАВ AFP — Host: " + currentPlayerName()
+                + (host == null ? " | HP: —" : String.format(Locale.ROOT, " | HP: %.1f/%.1f", host.getHealth(), host.getMaxHealth())));
+        for (ClientPeer peer : PEERS.values()) {
+            boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
+            String hp = fresh ? String.format(Locale.ROOT, "%.1f/%.1f HP", peer.health, peer.maxHealth) : "HP: UNKNOWN (нет свежих данных)";
+            connection.writeLine("NOTICE| • " + peer.name + " — " + hp + " | тотемы: " + (fresh ? peer.totems : "UNKNOWN")
+                    + " | броня: " + (fresh ? peer.armorStatus : "UNKNOWN") + " | жемчуг: UNKNOWN");
+        }
+    }
+
     private static String localArmorStatus(ClientPlayerEntity player) {
         if (player == null) return "UNKNOWN";
         int present = 0; double worst = 1.0;
