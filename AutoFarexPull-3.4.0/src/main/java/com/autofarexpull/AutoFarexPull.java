@@ -3971,7 +3971,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         HealingTask task = healingTask;
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
-            if (mc.currentScreen == null && mc.player.currentScreenHandler == mc.player.playerScreenHandler
+            if (mc.currentScreen == null && mc.interactionManager != null
+                    && mc.player.currentScreenHandler == mc.player.playerScreenHandler
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
                 ItemStack remainingPotion = mc.player.getInventory().getStack(task.swappedHotbarSlot);
                 if (!remainingPotion.isEmpty()) mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
