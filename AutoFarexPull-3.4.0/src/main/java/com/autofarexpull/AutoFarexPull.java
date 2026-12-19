@@ -1594,6 +1594,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void handleRelayGlobalEvent(String originRoom, String eventId, String encodedPayload) {
         if (originRoom == null || eventId == null || encodedPayload == null) return;
+        while (RELAY_GLOBAL_EVENTS.size() >= 128) RELAY_GLOBAL_EVENTS.poll();
         RELAY_GLOBAL_EVENTS.offer(originRoom + "|" + eventId + "|" + encodedPayload);
     }
     private static String ensureRelayIdentity() throws IOException {
