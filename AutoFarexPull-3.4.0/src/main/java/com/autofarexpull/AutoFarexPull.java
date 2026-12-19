@@ -614,6 +614,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, peer.health, peer.maxHealth, peer.totems, peer.armorStatus, "UNKNOWN", true, peer.lastTelemetryAt));
                         } catch (NumberFormatException ignored) { }
                     }
+                } else if (line.startsWith("COOLDOWN|")) {
+                    applySharedHomeCooldown(line);
                 } else if (line.startsWith("PEARL|")) {
                     String[] pearl = line.split("\\|", 7);
                     if (pearl.length == 7) {
@@ -832,6 +834,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             });
                         }
                     }
+                } else if (line.startsWith("COOLDOWN|")) {
+                    applySharedHomeCooldown(line);
                 } else if (line.startsWith("SQUAD|")) {
                     String[] fields = line.split("\\|", 8);
                     if (fields.length == 8) {
@@ -2402,6 +2406,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) { System.out.println(TAG + "Could not save /home cooldown cache: " + e.getMessage()); }
     }
 
+    private static void applySharedHomeCooldown(String frame) {
+        String[] parts = frame.split("\\\\|", 3);
+        if (parts.length != 3) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.world == null) return;
+        try {
+            String hash = parts[1]; long until = Long.parseLong(parts[2]); long now = System.currentTimeMillis();
+            if (!hash.matches("[a-f0-9]{64}") || !hash.equals(pearlServerFingerprint(mc)) || until <= now || until - now > 86_401_000L) return;
+            long previous = HOME_COOLDOWN_UNTIL.getOrDefault(hash, 0L);
+            if (until > previous) { HOME_COOLDOWN_UNTIL.put(hash, until); saveHomeCooldownCache(); }
+        } catch (NumberFormatException ignored) { }
+    }
+
     private static void recordHomeCooldownMessage(String rawMessage) {
         if (rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
@@ -2435,6 +2452,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (recentRecoveryCommand) {
                 homeRecoveryCooldownPending = true;
                 homeRecoveryNextActionAt = acceptedUntil;
+            }
+            if (HOST_RUNNING.get()) {
+                String frame = "COOLDOWN|" + serverHash + "|" + acceptedUntil;
+                for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
     }
