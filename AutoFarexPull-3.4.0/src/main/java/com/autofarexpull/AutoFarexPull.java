@@ -146,6 +146,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastStasisWarningShownAt;
     private static long stasisWarningVisibleUntil;
     private static volatile String localPearlStatus = "UNKNOWN";
+    private static UUID localPearlCandidateId;
+    private static Vec3d localPearlCandidatePos;
+    private static long localPearlStableSince;
+    private static boolean localPearlSawDescent;
+    private static boolean localPearlSawBubble;
     private static volatile boolean stasisWarningEnabled = true;
     private static volatile long stasisWarningRepeatMillis = 60_000L;
     private static final boolean[] previousArmorPresent = new boolean[4];
@@ -778,20 +783,39 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (owner == null) unresolvedOwner = true;
             else if (owner.getUuid().equals(player.getUuid())) owned.add(pearl);
         }
-        if (owned.isEmpty()) return unresolvedOwner ? "UNKNOWN" : "EMPTY";
-        return "READY";
+        if (owned.isEmpty()) {
+            localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
+            localPearlSawDescent = false; localPearlSawBubble = false;
+            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
+        }
+        EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
+        if (pearl == null) return "UNKNOWN";
+        Vec3d pos = pearl.getPos();
+        long now = System.currentTimeMillis();
+        if (!pearl.getUuid().equals(localPearlCandidateId)) {
+            localPearlCandidateId = pearl.getUuid(); localPearlCandidatePos = pos;
+            localPearlStableSince = now; localPearlSawDescent = false; localPearlSawBubble = false;
+        } else {
+            if (Math.hypot(pos.x - localPearlCandidatePos.x, pos.z - localPearlCandidatePos.z) > 0.12) {
+                localPearlStableSince = now; localPearlSawBubble = false;
+            }
+            if (pearl.getVelocity().y < -0.015) localPearlSawDescent = true;
+            BlockPos pearlBlock = BlockPos.ofFloored(pos);
+            if (mc.world.getBlockState(pearlBlock).isOf(Blocks.BUBBLE_COLUMN)
+                    || mc.world.getBlockState(pearlBlock.down()).isOf(Blocks.BUBBLE_COLUMN)
+                    || mc.world.getBlockState(pearlBlock.up()).isOf(Blocks.BUBBLE_COLUMN)) localPearlSawBubble = true;
+            localPearlCandidatePos = pos;
+        }
+        return localPearlSawDescent && localPearlSawBubble && now - localPearlStableSince >= 1500L ? "READY" : "UNKNOWN";
     }
 
     private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
-        String status = scanLocalPearlStatus(mc, player);
+        String status = localPearlStatus;
         String dimension = mc == null || mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
-        if (!"READY".equals(status)) { sendClient("PEARL|" + status + "|0|0|0|" + dimension); return; }
-        Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
-        EnderPearlEntity pearl = mc.world.getEntitiesByClass(EnderPearlEntity.class, search,
-                e -> e.getOwner() != null && e.getOwner().getUuid().equals(player.getUuid()))
-                .stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
-        if (pearl == null) { sendClient("PEARL|UNKNOWN|0|0|0|" + dimension); return; }
-        Vec3d pos = pearl.getPos();
+        if (!"READY".equals(status) || localPearlCandidatePos == null) {
+            sendClient("PEARL|" + status + "|0|0|0|" + dimension); return;
+        }
+        Vec3d pos = localPearlCandidatePos;
         sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s", pos.x, pos.y, pos.z, dimension));
     }
 
