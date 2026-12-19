@@ -599,6 +599,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
+                } else if (line.equals("HEALTH?")) {
+                    if (peer.shareTelemetry) {
+                        MinecraftClient mc = MinecraftClient.getInstance();
+                        if (mc != null) mc.execute(() -> publishSquadTelemetry(mc));
+                    }
                 } else if (line.startsWith("TELEMETRY|") && peer.shareTelemetry) {
                     String[] telemetry = line.split("\\|", 5);
                     if (telemetry.length == 5) {
@@ -1070,6 +1075,18 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static long tacticalHudOfflineTimeoutMillis() { return Math.max(6500L, tacticalHostRefreshMillis * 3L + 1000L); }
 
+    private static void publishSquadTelemetry(MinecraftClient mc) {
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || !clientSessionAuthenticated || clientConnection == null || !squadTelemetrySharingEnabled) return;
+        lastTelemetryPublishAt = System.currentTimeMillis();
+        int totems = 0;
+        for (int i = 0; i < player.getInventory().size(); i++) {
+            ItemStack stack = player.getInventory().getStack(i);
+            if (stack.isOf(Items.TOTEM_OF_UNDYING)) totems += stack.getCount();
+        }
+        sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
+    }
+
     private static void tickAntiAfkReminder(MinecraftClient mc, ClientPlayerEntity player) {
         if (!antiAfkReminderEnabled) { afkActivityBaselineReady = false; lastAfkReminderAt = 0L; return; }
         long now = System.currentTimeMillis();
@@ -1157,15 +1174,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
-            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L) {
-                lastTelemetryPublishAt = System.currentTimeMillis();
-                int totems = 0;
-                for (int i = 0; i < player.getInventory().size(); i++) {
-                    ItemStack stack = player.getInventory().getStack(i);
-                    if (stack.isOf(Items.TOTEM_OF_UNDYING)) totems += stack.getCount();
-                }
-                sendClient(String.format(Locale.ROOT, "TELEMETRY|%.1f|%.1f|%d|%s", player.getHealth(), player.getMaxHealth(), totems, localArmorStatus(player)));
-            }
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L)
+                publishSquadTelemetry(mc);
             long pearlNow = System.currentTimeMillis();
             if (pearlNow - lastPearlScanAt >= 250L) {
                 lastPearlScanAt = pearlNow;
@@ -3905,8 +3915,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             return healingTask == null;
         }
         float reportedMax = -1.0f;
-        for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)
-                && peer.lastTelemetryAt > 0L && now - peer.lastTelemetryAt <= 5000L) { reportedMax = peer.maxHealth; break; }
+        for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)) {
+            if (peer.shareTelemetry && peer.lastTelemetryAt > 0L && now - peer.lastTelemetryAt <= 5000L) reportedMax = peer.maxHealth;
+            else if (peer.shareTelemetry && now - peer.lastHealthQueryAt >= 2000L) {
+                peer.lastHealthQueryAt = now;
+                peer.connection.writeLine("HEALTH?");
+            }
+            break;
+        }
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
         if (target.getHealth() >= maxHealth - 0.1f) {
             finishPostRescueHealing(mc, "Здоровье " + task.targetName + " восстановлено (" + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/" + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP).");
@@ -4326,6 +4342,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
         volatile long pingMillis = -1L, lastPingAt;
+        volatile long lastHealthQueryAt;
         volatile boolean shareTelemetry = true;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
