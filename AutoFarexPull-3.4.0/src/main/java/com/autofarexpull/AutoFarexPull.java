@@ -778,7 +778,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String stamp = line.substring(5);
                     if (stamp.matches("\\d{1,17}")) connection.writeLine("PONG|" + stamp);
                 } else if (line.startsWith("HUD|")) {
-                    String[] hud = line.split("\\\\|", 3);
+                    String[] hud = line.split("\\|", 3);
                     if (hud.length == 3) {
                         String nextState = switch (hud[1]) { case "READY", "BUSY", "OFFLINE" -> hud[1]; default -> "OFFLINE"; };
                         try { tacticalHostPing = Math.max(0L, Math.min(60000L, Long.parseLong(hud[2]))); } catch (NumberFormatException ignored) { tacticalHostPing = -1L; }
@@ -1008,6 +1008,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void stopHost() {
         HOST_RUNNING.set(false);
+        if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
         homeRecoveryActive = false;
         homeRecoveryCommandIssued = false;
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
