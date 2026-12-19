@@ -464,6 +464,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }))
         ));
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> recordHomeCooldownMessage(message.getString()));
+        ClientReceiveMessageEvents.CHAT.register((message, signedMessage, sender, params, timestamp) -> recordHomeCooldownMessage(message.getString()));
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
         HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "tactical_status"), (drawContext, deltaTracker) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
