@@ -220,6 +220,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     @Override public void onInitializeClient() {
         loadRelayConfig();
         loadPersistentSettings();
+        loadSquadCache();
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen instanceof AccessibilityOptionsScreen) {
@@ -569,7 +570,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (entry.getValue().name.equals(name) && entry.getValue().connection == connection) PEERS.remove(entry.getKey());
             }
             SquadStatusEntry cached = SQUAD_LAST_KNOWN.get(name);
-            if (cached != null) SQUAD_LAST_KNOWN.put(name, cached.withOnline(false));
+            if (cached != null) {
+                SQUAD_LAST_KNOWN.put(name, cached.withOnline(false));
+                saveSquadCache();
+            }
             feedback("Отключился клиент: " + name, "gray");
         }
     }
@@ -2211,6 +2215,51 @@ public final class AutoFarexPull implements ClientModInitializer {
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Комната не найдена или отклонено подключение: " + reason; incoming.offer(EOF); ready.countDown(); return null; }
         public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); incoming.offer(EOF); ready.countDown(); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "client disconnected"); incoming.offer(EOF); }
+    }
+
+    private static Path squadCacheFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-squad-cache.properties");
+    }
+
+    private static synchronized void loadSquadCache() {
+        Path file = squadCacheFile();
+        if (!Files.exists(file)) return;
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            Properties p = new Properties(); p.load(reader);
+            int count = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("count", "0"))));
+            for (int i = 0; i < count; i++) {
+                String prefix = "player." + i + ".";
+                String name = p.getProperty(prefix + "name", "");
+                if (!name.matches("[A-Za-z0-9_.-]{1,32}")) continue;
+                SquadStatusEntry entry = new SquadStatusEntry(name,
+                        Float.parseFloat(p.getProperty(prefix + "health", "-1")),
+                        Float.parseFloat(p.getProperty(prefix + "maxHealth", "-1")),
+                        Math.max(0, Integer.parseInt(p.getProperty(prefix + "totems", "0"))),
+                        p.getProperty(prefix + "armor", "UNKNOWN"), p.getProperty(prefix + "pearl", "UNKNOWN"),
+                        false, Long.parseLong(p.getProperty(prefix + "updatedAt", "0")));
+                SQUAD_LAST_KNOWN.put(name, entry);
+            }
+        } catch (Exception e) { System.out.println(TAG + "Could not load squad cache: " + e.getMessage()); }
+    }
+
+    private static synchronized void saveSquadCache() {
+        try {
+            List<SquadStatusEntry> entries = SQUAD_LAST_KNOWN.values().stream()
+                    .sorted(Comparator.comparingLong(SquadStatusEntry::updatedAt).reversed()).limit(100).toList();
+            Properties p = new Properties(); p.setProperty("count", Integer.toString(entries.size()));
+            for (int i = 0; i < entries.size(); i++) {
+                SquadStatusEntry entry = entries.get(i); String prefix = "player." + i + ".";
+                p.setProperty(prefix + "name", entry.name());
+                p.setProperty(prefix + "health", Float.toString(entry.health()));
+                p.setProperty(prefix + "maxHealth", Float.toString(entry.maxHealth()));
+                p.setProperty(prefix + "totems", Integer.toString(entry.totems()));
+                p.setProperty(prefix + "armor", entry.armor());
+                p.setProperty(prefix + "pearl", entry.pearl());
+                p.setProperty(prefix + "updatedAt", Long.toString(entry.updatedAt()));
+            }
+            Path file = squadCacheFile(); Files.createDirectories(file.getParent());
+            try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull last known squad status"); }
+        } catch (Exception e) { System.out.println(TAG + "Could not save squad cache: " + e.getMessage()); }
     }
 
     private static Path persistentSettingsFile() {
