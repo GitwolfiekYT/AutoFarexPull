@@ -1852,7 +1852,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     savePersistentSettings();
                 }
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
-                if (HOST_RUNNING.get() && HubSessionRecorder.reconnectDecisionPending()) {
+                // HUB replay must run before Auto-Host: on a fresh join HOST_RUNNING is
+                // still false, and waiting for Host startup would make the route unreachable.
+                if ((HOST_RUNNING.get() || "HOST".equals(savedRole)) && HubSessionRecorder.reconnectDecisionPending()) {
                     syncSavedHubHostAnchor();
                     int recoveryDecision = HubSessionRecorder.evaluateReconnect(mc);
                     if (recoveryDecision == 1) {
@@ -2031,10 +2033,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         tickRescueNavigation(mc);
         // Doctor owns an independent tick lifecycle. A navigation reset, Anchor
         // recovery, or transient RescueNavigation replacement must never freeze healing.
-        if (healingTask != null && tickPostRescueHealing(mc)) {
-            RescueNavigation healingNav = rescueNavigation;
-            if (healingNav != null && healingNav.waitingForHealing) {
+        HealingTask activeDoctor = healingTask;
+        if (activeDoctor != null && tickPostRescueHealing(mc)) {
+            // The original rescue navigation may have been reset while Doctor was
+            // treating the target. Keep its return anchor with the Doctor task.
+            RescueNavigation healingNav = activeDoctor.rescueReturnNavigation != null
+                    ? activeDoctor.rescueReturnNavigation : rescueNavigation;
+            if (healingNav != null && healingNav.waitingForHealing && mc.world != null
+                    && mc.world.getRegistryKey().equals(healingNav.dimension)) {
                 healingNav.waitingForHealing = false;
+                rescueNavigation = healingNav;
                 beginRescueReturn(mc, healingNav);
             }
         }
@@ -7145,13 +7153,17 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
         RescueNavigation nav = rescueNavigation;
-        if (healingTask != null) finishPostRescueHealing(mc, "Лечение прервано вместе с навигацией спасения.");
+        boolean doctorOwnsMovement = healingTask != null;
         if (nav != null) releaseRescueHoldWhenReady(nav.request.owner);
         rescueInteractionActive = false;
-        releaseReturnKeys(mc);
-        if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
-        rescueBreakingBlock = null;
-        if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
+        // A rescue-navigation reset must never cancel an already-started Doctor task
+        // or release the keys used by its independent approach navigation.
+        if (!doctorOwnsMovement) {
+            releaseReturnKeys(mc);
+            if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+            rescueBreakingBlock = null;
+            if (nav != null && mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
+        }
         rescueNavigation = null;
         if (nav != null) recordRescueHistory(mc, nav.request, "FAILED: " + message);
         feedback(message, "red");
@@ -7399,6 +7411,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         healingTask = new HealingTask(targetName, targetUuid, mc.player);
+        healingTask.rescueReturnNavigation = rescueNavigation;
         feedback("Doctor запущен: проверяю здоровье " + targetName
                 + " и ищу splash-зелья Регенерации II."
                 + (handReserved ? "" : " Ведущую руку пока не удалось освободить; лечение продолжится без предварительного переноса предметов."),
@@ -8491,6 +8504,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         String stopAfterScreenCloseMessage;
         boolean survivalModeSwitchAttempted;
         boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
+        RescueNavigation rescueReturnNavigation;
 
         int throwsUsed;
         boolean threwPotion;
