@@ -1,6 +1,5 @@
 package com.autofarexpull;
 
-import com.mojang.authlib.GameProfile;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
@@ -19,7 +18,6 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -57,7 +55,6 @@ public final class HubSessionRecorder {
     private static boolean playback;
     private static boolean playbackFailed;
     private static boolean playbackFinished;
-    private static boolean replayAborting;
     private static String spawnDimension;
     private static int spawnX, spawnY, spawnZ;
     private static String hostDimension;
@@ -69,10 +66,7 @@ public final class HubSessionRecorder {
     private static int playbackIndex;
     private static int replayWaitTicks;
     private static int playbackEndWaitTicks;
-    private static int lastMovementMask;
-    private static long lastCheckpointTick;
     private static String lastDimension;
-    private static String lastNotice = "";
     private static String lastScreen = "none";
 
     private HubSessionRecorder() { }
@@ -308,8 +302,6 @@ public final class HubSessionRecorder {
         recordTick = 0;
         recording = true;
         lastScreen = "none";
-        lastMovementMask = Integer.MIN_VALUE;
-        lastCheckpointTick = 0L;
     }
 
     private static void saveSpawnAnchor(MinecraftClient mc) {
