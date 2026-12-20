@@ -155,6 +155,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Set<BlockPos> watchdogBlockedDoors = new HashSet<>();
     private static int watchdogReplans;
     private static long watchdogNextPlanAt;
+    private static Vec3d watchdogWaterLastPosition;
+    private static int watchdogWaterStuckTicks;
     private static volatile boolean returningToAnchor;
     private static float returnSavedYaw;
     private static float returnSavedPitch;
@@ -5396,6 +5398,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (mc.currentScreen != null) {
             if (returningToAnchor) releaseReturnKeys(mc);
+            watchdogWaterLastPosition = null;
+            watchdogWaterStuckTicks = 0;
             return;
         }
         double distance = player.getEntityPos().distanceTo(hostAnchor);
@@ -5424,12 +5428,24 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (player.isTouchingWater()) {
             // Water movement is not represented reliably by the solid-floor A* graph.
+            Vec3d current = player.getEntityPos();
+            if (watchdogWaterLastPosition == null || current.squaredDistanceTo(watchdogWaterLastPosition) >= 0.005) {
+                watchdogWaterLastPosition = current;
+                watchdogWaterStuckTicks = 0;
+            } else if (++watchdogWaterStuckTicks >= 30) {
+                watchdogWaterLastPosition = null;
+                watchdogWaterStuckTicks = 0;
+                failWatchdogNavigation(mc, "нет прогресса при возвращении через воду");
+                return;
+            }
             aimHorizontallyAt(player, hostAnchor);
             mc.options.forwardKey.setPressed(true);
             mc.options.sprintKey.setPressed(false);
             mc.options.jumpKey.setPressed(hostAnchor.y > player.getY() + 0.2);
             return;
         }
+        watchdogWaterLastPosition = null;
+        watchdogWaterStuckTicks = 0;
         tickWatchdogNavigation(mc, player, System.currentTimeMillis());
     }
 
@@ -5447,6 +5463,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         watchdogBlockedDoors.clear();
         watchdogReplans = 0;
         watchdogNextPlanAt = 0L;
+        watchdogWaterLastPosition = null;
+        watchdogWaterStuckTicks = 0;
     }
 
     private static boolean isValidStasisBlock(BlockState state) {
