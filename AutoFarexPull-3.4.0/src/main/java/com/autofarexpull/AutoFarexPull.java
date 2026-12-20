@@ -2772,7 +2772,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         && event[7].equals(mc.world.getRegistryKey().getValue().toString())
                         && safeCoordinates && mc.world.isChunkLoaded(sx >> 4, sz >> 4)
                         && isValidStasisBlock(mc.world.getBlockState(stasis))
-                        && hasStasisBubbleColumn(mc.world, stasis, 4)) {
+                        && (hasCandidate || hasStasisBubbleColumn(mc.world, stasis, 4))) {
                     if (hasCandidate && candidate.squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 64.0
                             && hasStasisBubbleColumn(mc.world, BlockPos.ofFloored(candidate), 1)
                             && mc.world.isChunkLoaded(BlockPos.ofFloored(candidate).getX() >> 4,
