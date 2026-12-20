@@ -1754,6 +1754,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
         if (homeRecoveryActive) return;
         if (mc.getNetworkHandler() == null) {
+            clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
             registerLocationWatchdogFailure("сетевое соединение недоступно при Home Recovery");
             feedback("Home Recovery: сетевое соединение недоступно; автоматический перебор не запущен.", "red");
@@ -1793,6 +1794,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Серверные TAB-подсказки недоступны. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
+                clearPendingLobbyRoute();
                 markHomeRecoveryPositionHandled(mc);
                 feedback("Нет соединения для запроса серверных TAB-подсказок /home.", "red");
             }
@@ -1818,6 +1820,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Не удалось запросить TAB у сервера. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
+                clearPendingLobbyRoute();
                 markHomeRecoveryPositionHandled(mc);
                 feedback("Ошибка запроса серверных TAB-подсказок: " + e.getMessage(), "red");
             }
@@ -1870,13 +1873,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback(reason + " Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
         } else {
             homeRecoveryActive = false;
+            clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
             feedback(reason + " Сохранённого дома нет — название угадывать не буду.", "red");
         }
     }
 
     private static void tickHomeRecovery(MinecraftClient mc) {
-        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
+        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         if (!homeRecoveryTabFallbackRequested) {
             requestHomeRecoverySuggestions(mc);
@@ -1896,6 +1900,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("TAB не ответил за 5 секунд. Пробую ранее сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
+                clearPendingLobbyRoute();
                 markHomeRecoveryPositionHandled(mc);
                 registerLocationWatchdogFailure("TAB не ответил, сохранённого дома нет");
                 feedback("TAB не ответил за 5 секунд, а сохранённого дома нет. Не могу безопасно угадать название /home.", "red");
@@ -1908,6 +1913,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
+            clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
             registerLocationWatchdogFailure("Ни один дом не совпал с исходной позицией");
             feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
@@ -1967,6 +1973,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // First-time discovery still compares against the position Farex had before /spawn.
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
         if ((sameDimension && exactPosition) || knownHomeMoved) {
+            rememberPendingLobbyRoute();
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
             hostAnchorDimension = mc.world.getRegistryKey();
