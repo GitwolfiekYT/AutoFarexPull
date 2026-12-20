@@ -6249,7 +6249,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
         HitResult hit = world.raycast(new RaycastContext(from, target.getEyePos(),
                 RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
-        return hit.getType() == HitResult.Type.MISS;
+        return !(hit instanceof BlockHitResult);
     }
 
     private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
