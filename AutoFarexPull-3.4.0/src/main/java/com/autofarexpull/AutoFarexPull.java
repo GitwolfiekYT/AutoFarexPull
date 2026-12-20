@@ -2486,6 +2486,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         RELAY_GLOBAL_EVENTS.offer(originRoom + "|" + eventId + "|" + authenticatedPayload);
     }
 
+    private static void trimRelayGlobalEventSeen() {
+        if (RELAY_GLOBAL_EVENT_SEEN.size() <= 256) return;
+        String oldestKey = null;
+        long oldestAt = Long.MAX_VALUE;
+        for (Map.Entry<String, Long> entry : RELAY_GLOBAL_EVENT_SEEN.entrySet()) {
+            if (entry.getValue() < oldestAt) {
+                oldestAt = entry.getValue();
+                oldestKey = entry.getKey();
+            }
+        }
+        if (oldestKey != null) RELAY_GLOBAL_EVENT_SEEN.remove(oldestKey);
+    }
+
     private static void tickRelayGlobalEvents(MinecraftClient mc) {
         RelayHostTransport activeRelay = relayHostTransport;
         if (HOST_RUNNING.get() && activeRelay != null) activeRelay.refreshBusScope();
@@ -2514,7 +2527,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 try { until = Long.parseLong(event[3]); } catch (NumberFormatException ignored) { continue; }
                 if (!expectedScope.equals(event[2]) || until <= now || until - now > 86_401_000L) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
-                if (RELAY_GLOBAL_EVENT_SEEN.size() > 256) RELAY_GLOBAL_EVENT_SEEN.clear();
+                trimRelayGlobalEventSeen();
                 if (mergeHomeCooldown(event[2], until)) {
                     String frame = "COOLDOWN|" + event[2] + "|" + until;
                     for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
@@ -2530,7 +2543,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String message = event[5].replace('|', '/').replaceAll("[\\r\\n]", " ").trim();
             if (message.isBlank()) continue;
             RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
-            if (RELAY_GLOBAL_EVENT_SEEN.size() > 256) RELAY_GLOBAL_EVENT_SEEN.clear();
+            trimRelayGlobalEventSeen();
             broadcastHostAlertFromRelay("[" + event[4] + "] Тревога от Host " + sourceName
                     + " (комната " + outer[0] + "): " + message);
         }
