@@ -4293,6 +4293,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private ReconnectIntervalSlider reconnectIntervalSlider;
         private ButtonWidget reconnectUnitButton;
         private boolean resetArmed;
+        private final Map<ButtonWidget, Integer> hostScrollableButtons = new LinkedHashMap<>();
+        private int hostScrollOffset;
 
         RelaySettingsScreen(Screen parent) { this(parent, "general"); }
         RelaySettingsScreen(Screen parent, String tab) {
@@ -4302,6 +4304,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override protected void init() {
+            hostScrollableButtons.clear();
             int center = width / 2;
             addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> openTab("general"))
                     .dimensions(center - 150, 34, 72, 22).build());
@@ -4332,6 +4335,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }).dimensions(center - 145, height - 28, 140, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
                     .dimensions(center + 5, height - 28, 140, 20).build());
+            applyHostScroll();
         }
 
         private void resetSettingsTab(String selectedTab) {
@@ -4408,6 +4412,44 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void openTab(String next) { playAfpSound("UI"); client.setScreen(new RelaySettingsScreen(parent, next)); }
+
+        private ButtonWidget addHostScrollable(ButtonWidget button) {
+            addDrawableChild(button);
+            hostScrollableButtons.put(button, button.getY());
+            return button;
+        }
+
+        private int maxHostScroll() {
+            int contentBottom = hostScrollableButtons.entrySet().stream()
+                    .mapToInt(entry -> entry.getValue() + entry.getKey().getHeight()).max().orElse(0);
+            return Math.max(0, contentBottom - (height - 62));
+        }
+
+        private void applyHostScroll() {
+            if (!"host".equals(tab)) return;
+            hostScrollOffset = Math.max(0, Math.min(hostScrollOffset, maxHostScroll()));
+            for (var entry : hostScrollableButtons.entrySet()) {
+                ButtonWidget button = entry.getKey();
+                int y = entry.getValue() - hostScrollOffset;
+                button.setY(y);
+                boolean visible = y >= 60 && y + button.getHeight() <= height - 62;
+                button.visible = visible;
+                button.active = visible;
+            }
+        }
+
+        @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+            if ("host".equals(tab) && verticalAmount != 0.0 && !hostScrollableButtons.isEmpty()) {
+                int next = Math.max(0, Math.min(maxHostScroll(),
+                        hostScrollOffset + (verticalAmount < 0.0 ? 24 : -24)));
+                if (next != hostScrollOffset) {
+                    hostScrollOffset = next;
+                    applyHostScroll();
+                    return true;
+                }
+            }
+            return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        }
 
         @Override public void close() { client.setScreen(parent); }
 
@@ -4681,76 +4723,76 @@ public final class AutoFarexPull implements ClientModInitializer {
         private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
 
         private void initHost(int center) {
-            addDrawableChild(ButtonWidget.builder(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 locationWatchdogEnabled = !locationWatchdogEnabled; button.setMessage(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!locationWatchdogEnabled) abortReturn(client);
                 savePersistentSettings();
             }).dimensions(center - 145, 50, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 74, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullCreativeRefillEnabled = !postPullCreativeRefillEnabled;
                 button.setMessage(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 266, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
                 postPullCreativeRefillCount = switch (postPullCreativeRefillCount) { case 4 -> 8; case 8 -> 16; default -> 4; };
                 button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
                 savePersistentSettings();
             }).dimensions(center - 145, 290, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
                 postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
                 button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 338, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
                 postPullHealingMaxThrows = switch (postPullHealingMaxThrows) { case 4 -> 8; case 8 -> 12; default -> 4; };
                 button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
                 savePersistentSettings();
             }).dimensions(center - 145, 362, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 homeCooldownSharingEnabled = !homeCooldownSharingEnabled;
                 button.setMessage(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!homeCooldownSharingEnabled) activeCooldownQuorum = null;
                 savePersistentSettings();
             }).dimensions(center - 145, 386, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
                 button.setMessage(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 218, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
                 antiAfkReminderIntervalMillis = switch ((int) (antiAfkReminderIntervalMillis / 60000L)) { case 5 -> 10 * 60_000L; case 10 -> 15 * 60_000L; case 15 -> 30 * 60_000L; default -> 5 * 60_000L; };
                 button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
                 savePersistentSettings();
             }).dimensions(center - 145, 242, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 194, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 122, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 98, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addHostScrollable(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicBlockBreakAlertsEnabled = !panicBlockBreakAlertsEnabled;
                 button.setMessage(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 314, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
+            addHostScrollable(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
                 savePersistentSettings();
             }).dimensions(center - 145, 146, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(spyModeLabel(), button -> {
+            addHostScrollable(ButtonWidget.builder(spyModeLabel(), button -> {
                 spyMode = !spyMode; button.setMessage(spyModeLabel());
                 savePersistentSettings();
             }).dimensions(center - 145, 170, 290, 20).build());
