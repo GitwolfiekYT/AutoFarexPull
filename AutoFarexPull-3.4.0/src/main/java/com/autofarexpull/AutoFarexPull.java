@@ -2496,7 +2496,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
             long timestamp;
             try { timestamp = Long.parseLong(event[1]); } catch (NumberFormatException ignored) { continue; }
-            if (Math.abs(now - timestamp) > 30_000L) continue;
+            if (timestamp < now - 30_000L || timestamp > now + 30_000L) continue;
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null || !expectedScope.equals(event[2])) continue;
             String sourceName = event[3].replaceAll("[^A-Za-z0-9_.-]", "_");
