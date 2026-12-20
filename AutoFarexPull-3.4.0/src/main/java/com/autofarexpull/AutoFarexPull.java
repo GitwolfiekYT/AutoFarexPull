@@ -6318,8 +6318,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         rescueBreakingBlock = null;
         if (mc.player != null) { mc.player.setYaw(nav.savedYaw); mc.player.setPitch(nav.savedPitch); }
         rescueNavigation = null;
-        recordRescueHistory(mc, nav.request, "SUCCESS: " + message);
-        feedback(message, "green");
+        String lowerMessage = message == null ? "" : message.toLowerCase(Locale.ROOT);
+        boolean doctorFailure = lowerMessage.contains("doctor не запущен")
+                || lowerMessage.contains("лечение не удалось") || lowerMessage.contains("лечение пропущено")
+                || lowerMessage.contains("не найден") || lowerMessage.contains("не удалось")
+                || lowerMessage.contains("ошиб") || lowerMessage.contains("таймаут")
+                || lowerMessage.contains("превышено") || lowerMessage.contains("не отвечает");
+        recordRescueHistory(mc, nav.request, (doctorFailure ? "PARTIAL: " : "SUCCESS: ") + message);
+        feedback(message, doctorFailure ? "yellow" : "green");
     }
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
