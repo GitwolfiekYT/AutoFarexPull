@@ -192,3 +192,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Incoming English/Russian chat and game messages are classified as lobby/hub, queue, captcha/verification, jail/restriction, maintenance/restart, or successful join. Notifications are transition-based and rate-limited to avoid chat spam.
 - The trusted-location rejoin check also reports an unexpected location/dimension after reconnect, without blindly interacting with inventory selectors or issuing server commands.
 - This is the detection/reporting stage only. Safe selector discovery, remembered selector-route execution, /hub fallback and verified return-to-game flow remain outstanding. Not compiled or tested in-game.
+
+### Lobby selector discovery progress (implementation added; uncompiled)
+
+- When reconnect state indicates a lobby or trusted-location mismatch, AFP scans the player's inventory at a bounded interval for likely server/mode selector items using item IDs and display names in English/Russian.
+- Candidate slot/name/ID details are reported once per changed inventory signature; a separate persisted Recovery setting enables/disables this discovery.
+- This stage is intentionally read-only: AFP does not click, swap, drop or use inventory items. Remembered-route validation and safe selector interaction remain separate follow-up work. Not compiled or tested in-game.
