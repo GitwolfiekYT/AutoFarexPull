@@ -4089,6 +4089,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         hubReplayTicksLeft--;if(hubReplayTicksLeft<=0)hubReplayIndex++;
     }
+    private static boolean hubRouteHasUsefulActions() {
+        HubAction first = null;
+        for (HubAction action : hubRoute) {
+            if (action.menuSlot >= 0 || action.forward || action.back || action.left || action.right
+                    || action.jump || action.sneak || action.sprint || action.use || action.attack) return true;
+            if (first == null) first = action;
+            else if (Math.abs(action.yaw - first.yaw) > 2.0f || Math.abs(action.pitch - first.pitch) > 2.0f
+                    || action.selectedSlot != first.selectedSlot
+                    || !Objects.equals(action.heldItemId, first.heldItemId)) return true;
+        }
+        return false;
+    }
+
     private static void tickHubRecovery(MinecraftClient mc,ServerInfo current) {
         if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null)return;
         String address=current.address==null?"":current.address.trim().toLowerCase(Locale.ROOT);
@@ -4109,7 +4122,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
                 &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
         boolean routeServerMatches = hubRouteServerAddress != null && address.equalsIgnoreCase(hubRouteServerAddress);
-        if (spawn && routeServerMatches && hubRouteFinalized && !hubRoute.isEmpty()) startHubReplay(mc);
+        if (spawn && routeServerMatches && hubRouteFinalized && hubRouteHasUsefulActions()) startHubReplay(mc);
         else startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);
     }
 
