@@ -2079,17 +2079,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         lastPearlReminderAt = pearlNow;
                         boolean hasKnownLastPosition = lastPearlStasisPosition != null
                                 && Objects.equals(lastPearlStasisServerHash, pearlServerHashNow);
-                        Vec3d reminderPosition = hasKnownLastPosition
-                                ? lastPearlStasisPosition : new Vec3d(localStasis.getX() + 0.5,
-                                        localStasis.getY() + 0.5, localStasis.getZ() + 0.5);
-                        String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
-                                reminderPosition.x, reminderPosition.y, reminderPosition.z);
+                        Vec3d reminderPosition = hasKnownLastPosition ? lastPearlStasisPosition
+                                : localStasis != null ? Vec3d.ofCenter(localStasis) : null;
+                        String coords = reminderPosition == null ? "неизвестны"
+                                : String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
+                                        reminderPosition.x, reminderPosition.y, reminderPosition.z);
                         String dimensionNote = hasKnownLastPosition
                                 && !Objects.equals(lastPearlStasisDimension, pearlDimensionNow)
                                 ? " (измерение " + lastPearlStasisDimension + ")" : "";
-                        feedback((hasKnownLastPosition
-                                ? "Эндер-жемчуг нужно вернуть в стазис-камеру. Последнее известное положение: "
-                                : "Стазис-камера пуста. Брось эндер-жемчуг обратно в камеру. Координаты камеры: ")
+                        String locationLabel = hasKnownLastPosition
+                                ? "Последнее известное положение жемчуга: "
+                                : localStasis != null ? "Координаты стазис-камеры: " : "Координаты жемчуга не сохранены. ";
+                        feedback("Верни эндер-жемчуг в стазис-камеру. " + locationLabel
                                 + coords + dimensionNote + ".", "red");
                         savePersistentSettings();
                     }
