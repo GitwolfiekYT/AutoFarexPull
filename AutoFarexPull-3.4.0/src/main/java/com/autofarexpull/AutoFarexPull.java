@@ -4024,7 +4024,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubRoute.clear();hubRouteServerAddress=server.address.trim().toLowerCase(Locale.ROOT);
         hubSpawnDimension=mc.world.getRegistryKey().getValue().toString();hubSpawnX=mc.player.getX();hubSpawnY=mc.player.getY();hubSpawnZ=mc.player.getZ();
         hubTargetDimension=null;hubRouteFinalized=false;hubRecording=true;hubRecoveryTriggered=false;hubReplayActive=false;
-        hubReplayIndex=0;hubReplayTicksLeft=0;
+        hubReplayIndex=0;hubReplayTicksLeft=0;hubLastScreenTitle=null;
+        homeRecoveryActive=false;homeRecoveryCommandIssued=false;homeRecoverySuggestionsPending=false;
+        homeRecoveryTabFallbackRequested=false;homeRecoveryGeneration++;
     }
     private static void tickHubRecorder(MinecraftClient mc, ServerInfo server) {
         if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) return;
@@ -4135,7 +4137,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean hubAtTarget(MinecraftClient mc) {
         return mc!=null&&mc.player!=null&&mc.world!=null&&hubTargetDimension!=null
                 &&hubTargetDimension.equals(mc.world.getRegistryKey().getValue().toString())
-                &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubTargetX,hubTargetY,hubTargetZ))<=1.0;
+                &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubTargetX,hubTargetY,hubTargetZ))<=4.0;
     }
     private static void finishHubRecovery(MinecraftClient mc) {
         releaseHubReplayKeys(mc);
@@ -4176,6 +4178,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (returningToAnchor) abortReturn(mc);
+        homeRecoveryActive=false;homeRecoveryCommandIssued=false;homeRecoverySuggestionsPending=false;
+        homeRecoveryTabFallbackRequested=false;homeRecoveryGeneration++;
         releaseHubReplayKeys(mc);
         hubReplayActive = true;
         hubRecoveryTriggered = true;
@@ -4273,10 +4277,14 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickHubRecovery(MinecraftClient mc, ServerInfo current) {
         if (mc == null || mc.player == null || mc.world == null || current == null || current.address == null
-                || healingTask != null || rescueNavigation != null || homeRecoveryActive) return;
+                || healingTask != null || rescueNavigation != null) return;
         String address = current.address.trim().toLowerCase(Locale.ROOT);
         if (savedHostServer == null || !savedHostServer.equalsIgnoreCase(address)) return;
         if (hubRouteServerAddress != null && !hubRouteServerAddress.equalsIgnoreCase(address)) return;
+        if (!isAtSavedHostPoint(mc, address) && homeRecoveryActive) {
+            homeRecoveryActive=false;homeRecoveryCommandIssued=false;homeRecoverySuggestionsPending=false;
+            homeRecoveryTabFallbackRequested=false;homeRecoveryGeneration++;
+        }
         if (savedHostDimension != null && (hostAnchor == null || hostAnchorDimension == null)) {
             Identifier id = Identifier.tryParse(savedHostDimension);
             if (id != null) {
