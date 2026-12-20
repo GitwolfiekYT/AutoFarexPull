@@ -371,3 +371,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The `/afp playersinfo` screen now refreshes while it remains open: Host mode rebuilds the view from current peer telemetry once per second, while Client mode requests an updated snapshot from its authenticated Host once per second.
 - The Host schedules `PLAYERSINFO` responses onto the Minecraft client thread before reading world/entity state, avoiding direct world access from the encrypted peer reader thread. Online/offline state, freshness labels, armor condition and locally verifiable pearl state are refreshed together.
 - Closing the screen stops periodic requests. Not compiled or tested with multiple clients or high-latency Relay connections.
+
+
+### Stasis pearl remote observer verification (implementation added; uncompiled)
+
+- When the Host cannot load the client's reported stasis chunk or the candidate pearl chunk, it can ask online Relay v2 Hosts registered to the same Minecraft server scope for an observer with those chunks loaded. The discovery request exposes only dimension and chunk indices, not exact XYZ.
+- An available observer is selected from the authenticated same-scope Host rooms. Only then does the requester send the exact stasis block and candidate pearl coordinates, encrypted end-to-end to that one observer. The observer checks the actual stasis block and exact pearl entity/owner; for an EMPTY report it scans the chamber and preserves UNKNOWN when any pearl owner cannot be resolved.
+- The response contains only READY/EMPTY/UNKNOWN and is accepted only from the selected observer, for the matching query, current server scope/fingerprint, dimension, peer identity, stasis point and unchanged client pearl report. Queries and remote results expire quickly; stale, duplicate, wrong-server, wrong-dimension and mismatched-peer replies are ignored.
+- Exact coordinates are not sent to Relay as plaintext or broadcast to unrelated server scopes. The observer bus is ephemeral and bounded; no remote result is trusted without the observer's own world/entity check. Not compiled or tested with multiple Hosts; validate chunk visibility, negative chunk coordinates, disconnects, and moving pearl candidates.
