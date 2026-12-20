@@ -235,6 +235,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String lastPearlStasisServerHash;
     private static long lastPearlStasisAt;
     private static boolean pearlAbsenceReminderSent;
+    private static boolean pearlReturnReminderPending;
+    private static String pearlReturnReminderServerHash;
     private static long lastPearlReminderAt;
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
@@ -2039,26 +2041,50 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lastPearlScanAt = pearlNow;
                 String previousPearlStatus = localPearlStatus;
                 localPearlStatus = scanLocalPearlStatus(mc, player);
+                String pearlServerHashNow = pearlServerFingerprint(mc);
+                String pearlDimensionNow = mc.world.getRegistryKey().getValue().toString();
                 if ("READY".equals(localPearlStatus)) {
                     pearlAbsenceReminderSent = false;
                     lastPearlReminderAt = 0L;
-                } else if ("EMPTY".equals(localPearlStatus) && stasisWarningEnabled
-                        && (!pearlAbsenceReminderSent || lastPearlReminderAt == 0L
-                        || pearlNow - lastPearlReminderAt >= stasisWarningRepeatMillis)) {
-                    pearlAbsenceReminderSent = true;
-                    lastPearlReminderAt = pearlNow;
-                    boolean hasVerifiedLastPosition = lastPearlStasisPosition != null
-                            && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
-                            && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString());
-                    Vec3d reminderPosition = hasVerifiedLastPosition
-                            ? lastPearlStasisPosition : new Vec3d(localStasis.getX() + 0.5,
-                                    localStasis.getY() + 0.5, localStasis.getZ() + 0.5);
-                    String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
-                            reminderPosition.x, reminderPosition.y, reminderPosition.z);
-                    feedback((hasVerifiedLastPosition
-                            ? "Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
-                            : "Стазис-камера пуста. Брось эндер-жемчуг обратно в камеру. Координаты камеры: ")
-                            + coords + ". Проверь камеру и верни жемчуг в неё.", "red");
+                    if (pearlReturnReminderPending
+                            && Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow)
+                            && (lastPearlStasisDimension == null
+                            || Objects.equals(lastPearlStasisDimension, pearlDimensionNow))) {
+                        pearlReturnReminderPending = false;
+                        pearlReturnReminderServerHash = null;
+                        stasisWarningVisibleUntil = 0L;
+                        lastStasisWarningShownAt = 0L;
+                        savePersistentSettings();
+                        feedback("Эндер-жемчуг снова стабильно находится в стазис-камере. Напоминание снято.", "green");
+                    }
+                } else {
+                    boolean pearlNeedsReturn = "EMPTY".equals(localPearlStatus)
+                            || (pearlReturnReminderPending
+                            && Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow));
+                    if (pearlNeedsReturn && stasisWarningEnabled
+                            && (!pearlAbsenceReminderSent || lastPearlReminderAt == 0L
+                            || pearlNow - lastPearlReminderAt >= stasisWarningRepeatMillis)) {
+                        pearlAbsenceReminderSent = true;
+                        pearlReturnReminderPending = true;
+                        if (pearlReturnReminderServerHash == null)
+                            pearlReturnReminderServerHash = pearlServerHashNow;
+                        lastPearlReminderAt = pearlNow;
+                        boolean hasKnownLastPosition = lastPearlStasisPosition != null
+                                && Objects.equals(lastPearlStasisServerHash, pearlServerHashNow);
+                        Vec3d reminderPosition = hasKnownLastPosition
+                                ? lastPearlStasisPosition : new Vec3d(localStasis.getX() + 0.5,
+                                        localStasis.getY() + 0.5, localStasis.getZ() + 0.5);
+                        String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
+                                reminderPosition.x, reminderPosition.y, reminderPosition.z);
+                        String dimensionNote = hasKnownLastPosition
+                                && !Objects.equals(lastPearlStasisDimension, pearlDimensionNow)
+                                ? " (измерение " + lastPearlStasisDimension + ")" : "";
+                        feedback((hasKnownLastPosition
+                                ? "Эндер-жемчуг нужно вернуть в стазис-камеру. Последнее известное положение: "
+                                : "Стазис-камера пуста. Брось эндер-жемчуг обратно в камеру. Координаты камеры: ")
+                                + coords + dimensionNote + ".", "red");
+                        savePersistentSettings();
+                    }
                 }
             }
             if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled
@@ -2066,13 +2092,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lastPearlPublishAt = pearlNow;
                 publishLocalPearlStatus(mc, player);
             }
-            if (stasisWarningEnabled && localStasis != null && "EMPTY".equals(localPearlStatus)) {
+            boolean pearlReminderForCurrentServer = pearlReturnReminderPending
+                    && Objects.equals(pearlReturnReminderServerHash, pearlServerFingerprint(mc));
+            if (stasisWarningEnabled && localStasis != null
+                    && ("EMPTY".equals(localPearlStatus) || pearlReminderForCurrentServer)) {
                 if (lastStasisWarningShownAt == 0L || pearlNow - lastStasisWarningShownAt >= stasisWarningRepeatMillis) {
                     lastStasisWarningShownAt = pearlNow;
                     stasisWarningVisibleUntil = Long.MAX_VALUE;
                     playAfpSound("STASIS");
                 }
-            } else if ("READY".equals(localPearlStatus)) {
+            } else if ("READY".equals(localPearlStatus) && !pearlReturnReminderPending) {
                 stasisWarningVisibleUntil = 0L;
             }
             discoveryPosition = player.getEntityPos();
@@ -5052,6 +5081,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastPearlStasisDimension = p.getProperty("pearl.last.dimension", "unknown");
                     lastPearlStasisServerHash = p.getProperty("pearl.last.serverHash");
                     lastPearlStasisAt = Long.parseLong(p.getProperty("pearl.last.timestamp", "0"));
+                    pearlReturnReminderPending = Boolean.parseBoolean(p.getProperty("pearl.return.pending", "false"));
+                    pearlReturnReminderServerHash = p.getProperty("pearl.return.serverHash");
                 } catch (RuntimeException invalidPearlPosition) {
                     lastPearlStasisPosition = null;
                     lastPearlStasisDimension = null;
@@ -5145,6 +5176,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 put(p, "pearl.last.serverHash", lastPearlStasisServerHash);
                 p.setProperty("pearl.last.timestamp", Long.toString(lastPearlStasisAt));
             }
+            p.setProperty("pearl.return.pending", Boolean.toString(pearlReturnReminderPending));
+            put(p, "pearl.return.serverHash", pearlReturnReminderServerHash);
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.hubActionReplay", Boolean.toString(hubActionReplayEnabled));
             p.setProperty("host.postPullCreativeRefill.v2", Boolean.toString(postPullCreativeRefillEnabled));
@@ -6804,6 +6837,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rescueInteractionActive = false;
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
+                if (localStasis != null && localStasis.equals(nav.request.pos)
+                        && (nav.request.owner == null || nav.request.owner.isBlank()
+                        || "HOST".equalsIgnoreCase(nav.request.owner))) {
+                    pearlReturnReminderPending = true;
+                    pearlReturnReminderServerHash = pearlServerFingerprint(mc);
+                    pearlAbsenceReminderSent = false;
+                    lastPearlReminderAt = 0L;
+                    lastStasisWarningShownAt = 0L;
+                    stasisWarningVisibleUntil = Long.MAX_VALUE;
+                    savePersistentSettings();
+                    feedback("После спасения нужно вернуть эндер-жемчуг в стазис-камеру. Я сохранил его последнее известное положение.", "yellow");
+                }
                 if (postPullHealingEnabled) {
                     nav.waitingForHealing = true;
                     String healingTarget = nav.request.owner == null || nav.request.owner.isBlank()
