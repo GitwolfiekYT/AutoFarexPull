@@ -388,3 +388,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The approach never breaks blocks, never swaps inventory while navigating, and never throws through an obstruction. It releases movement keys when waiting, reaching a waypoint or finishing. If no safe route/clear throw position is found after bounded retries, healing stops and the Host returns rather than forcing an unsafe throw.
 - The overall healing timeout and configured potion/time limits remain in force. Not compiled or tested in-game; validate open/closed doors, water, elevation changes, moving targets, obstacles, SpyMode and movement-key restoration.
 - The overall time/throw limit is checked even while a GUI is open. If the limit expires during a container or other screen, healing actions stop immediately and inventory/slot cleanup waits until the player screen is safely available again.
+
+
+### Reconnect verified selector-route reuse (implementation added; uncompiled)
+
+- Selector route labels are now persisted only after the selected entry restores the trusted server/dimension/location directly, or after Home Recovery successfully restores that trusted location. Failed route attempts do not overwrite the remembered route.
+- If a later selector menu has no unique saved server-name/address match, AFP may fall back only to the previously stored route label and only when the menu title matches the previously verified menu. Duplicate labels remain ambiguous and cause no click. This supports proxy menus whose backend server address is hidden without guessing unrelated entries.
+- Not compiled or tested against real proxy menus; verify changed menu ordering, duplicate labels, stale old-version route labels and Home Recovery success/failure.
