@@ -3871,6 +3871,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 98, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                panicBlockBreakAlertsEnabled = !panicBlockBreakAlertsEnabled;
+                button.setMessage(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 314, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
