@@ -223,6 +223,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeDimension;
     private static Vec3d lobbySelectorProbePosition;
     private static boolean lobbySelectorMenuDetected;
+    private static String inspectedLobbyMenuSignature = "";
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -2646,6 +2647,28 @@ public final class AutoFarexPull implements ClientModInitializer {
         lobbySelectorProbeOriginalSlot = -1;
     }
 
+    private static void inspectLobbySelectorMenu(HandledScreen<?> screen) {
+        if (screen == null) return;
+        StringBuilder snapshot = new StringBuilder();
+        snapshot.append("title=").append(screen.getTitle().getString().replaceAll("\\s+", " ").trim());
+        int inspected = 0;
+        for (var slot : screen.getScreenHandler().slots) {
+            if (inspected >= 54) break;
+            ItemStack stack = slot.getStack();
+            if (stack.isEmpty()) continue;
+            String name = stack.getName().getString().replaceAll("\\s+", " ").trim();
+            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
+            snapshot.append("; slot ").append(slot.id).append(": ").append(name)
+                    .append(" [").append(itemId).append("]");
+            inspected++;
+        }
+        String signature = snapshot.toString();
+        if (signature.equals(inspectedLobbyMenuSignature)) return;
+        inspectedLobbyMenuSignature = signature;
+        savePersistentSettings();
+        feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
+    }
+
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
         if (mc == null || mc.player == null || !mc.player.isAlive() || mc.world == null || mc.interactionManager == null) return;
         long now = System.currentTimeMillis();
@@ -2677,7 +2700,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorNextProbeAt = now + 1200L;
         }
 
-        if (lobbySelectorMenuDetected || now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
+        if (lobbySelectorMenuDetected) {
+            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) inspectLobbySelectorMenu(handledScreen);
+            return;
+        }
+        if (now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
         List<Integer> candidateSlots = new ArrayList<>();
         List<String> discovered = new ArrayList<>();
         for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
