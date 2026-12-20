@@ -39,7 +39,7 @@ import java.util.Locale;
  */
 public final class HubSessionRecorder {
     private static final int MAGIC = 0x41465048; // AFPH
-    private static final int FORMAT = 3;
+    private static final int FORMAT = 4;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 200;
     private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
@@ -350,7 +350,7 @@ public final class HubSessionRecorder {
         frame.dimension = dimension(mc);
         frame.slot = player.getInventory().getSelectedSlot();
         frame.item = itemId(player.getMainHandStack());
-        frame.count = player.getMainHandStack().getCount();
+        frame.count = player.getMainHandStack().getCount();\n        frame.offhandItem = itemId(player.getOffHandStack());\n        frame.offhandCount = player.getOffHandStack().getCount();
         String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                 ? "none" : mc.currentScreen.getClass().getName();
         if (!currentScreen.equals(lastScreen)) {
@@ -461,6 +461,12 @@ public final class HubSessionRecorder {
                     stopPlayback(mc, true, "Предмет в выбранном слоте не совпал с записью.");
                 return false;
             }
+        }
+        ItemStack offhand = mc.player.getOffHandStack();
+        if (!event.offhandItem.equals(itemId(offhand)) || event.offhandCount != offhand.getCount()) {
+            if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
+                stopPlayback(mc, true, "Предмет во второй руке не совпал с записью.");
+            return false;
         }
         setMovementMask(mc, event.mask);
         return true;
@@ -691,7 +697,7 @@ public final class HubSessionRecorder {
         out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));
         out.writeUTF(n(e.cursorItem)); out.writeInt(e.cursorCount); out.writeUTF(n(e.cursorLabel));
         out.writeInt(e.slot); out.writeInt(e.button); out.writeUTF(n(e.action));
-        out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.hand));
+        out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.offhandItem)); out.writeInt(e.offhandCount); out.writeUTF(n(e.hand));
         out.writeUTF(n(e.face)); out.writeUTF(n(e.block));
         out.writeDouble(e.hitX); out.writeDouble(e.hitY); out.writeDouble(e.hitZ);
     }
@@ -704,7 +710,7 @@ public final class HubSessionRecorder {
         e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();
         e.cursorItem = in.readUTF(); e.cursorCount = in.readInt(); e.cursorLabel = in.readUTF();
         e.slot = in.readInt(); e.button = in.readInt(); e.action = in.readUTF();
-        e.item = in.readUTF(); e.count = in.readInt(); e.hand = in.readUTF();
+        e.item = in.readUTF(); e.count = in.readInt(); e.offhandItem = in.readUTF(); e.offhandCount = in.readInt(); e.hand = in.readUTF();
         e.face = in.readUTF(); e.block = in.readUTF();
         e.hitX = in.readDouble(); e.hitY = in.readDouble(); e.hitZ = in.readDouble();
         return e;
@@ -727,7 +733,7 @@ public final class HubSessionRecorder {
     }
 
     private static final class Event {
-        int type, tick, mask, slot = -1, button, count, cursorCount;
+        int type, tick, mask, slot = -1, button, count, cursorCount, offhandCount;
         float yaw, pitch;
         double x, y, z, hitX, hitY, hitZ;
         String dimension = "", screen = "", handler = "", label = "", cursorItem = "minecraft:air", cursorLabel = "", action = "", item = "minecraft:air";
