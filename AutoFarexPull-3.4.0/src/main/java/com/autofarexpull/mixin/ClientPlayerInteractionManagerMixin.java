@@ -2,6 +2,7 @@ package com.autofarexpull.mixin;
 
 import com.autofarexpull.HubSessionRecorder;
 import net.minecraft.client.network.ClientPlayerInteractionManager;
+import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.Hand;
@@ -38,7 +39,7 @@ public abstract class ClientPlayerInteractionManagerMixin {
     }
 
     @Inject(method = "interactBlock", at = @At("HEAD"))
-    private void autofarexpull$recordBlockUse(PlayerEntity player, Hand hand, BlockHitResult hit,
+    private void autofarexpull$recordBlockUse(ClientPlayerEntity player, Hand hand, BlockHitResult hit,
                                               CallbackInfoReturnable<ActionResult> cir) {
         HubSessionRecorder.recordBlockUse(hand, hit, player);
     }
