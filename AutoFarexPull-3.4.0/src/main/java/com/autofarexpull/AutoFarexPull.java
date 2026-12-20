@@ -3668,7 +3668,36 @@ public final class AutoFarexPull implements ClientModInitializer {
         String signature = snapshot.toString();
         if (!signature.equals(inspectedLobbyMenuSignature)) {
             inspectedLobbyMenuSignature = signature;
-            feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
+            feedback("[Minecraft Reconnect] Проверяю содержимое открытого меню перед любым выбором: " + signature, "aqua");
+        }
+
+        // Never interact with donation/shop menus or arbitrary server GUIs. A menu is
+        // eligible only when its title explicitly identifies a server/lobby selector,
+        // or its entries contain the exact saved server name/address.
+        String menuContext = (menuTitle + " " + snapshot).toString().toLowerCase(Locale.ROOT);
+        boolean donationMenu = menuContext.contains("донат") || menuContext.contains("donate")
+                || menuContext.contains("магазин") || menuContext.contains("store")
+                || menuContext.contains("shop") || menuContext.contains("косметик");
+        String savedNameProbe = normalizeReconnectLabel(lastMinecraftServerName);
+        String savedAddressProbe = normalizeReconnectLabel(lastMinecraftServerAddress);
+        boolean savedTargetListed = !savedNameProbe.isBlank() && menuContext.contains(savedNameProbe)
+                || !savedAddressProbe.isBlank() && menuContext.contains(savedAddressProbe);
+        boolean selectorTitle = menuTitle.toLowerCase(Locale.ROOT).matches("(?s).*(server|сервер|lobby|лобби|выбор игры|select game).*");
+        if (donationMenu || (!selectorTitle && !savedTargetListed)) {
+            String itemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
+            if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(itemKey);
+            restoreLobbyProbeSlot(mc);
+            lobbySelectorMenuDetected = false;
+            lobbySelectorProbeStartedAt = 0L;
+            lobbySelectorRouteClickIssued = false;
+            inspectedLobbyMenuSignature = "";
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
+            mc.setScreen(null);
+            feedback(donationMenu
+                    ? "[Minecraft Reconnect] Обнаружено меню доната/магазина. Закрываю его без взаимодействия."
+                    : "[Minecraft Reconnect] Это меню не подтверждено как селектор сервера. Закрываю без взаимодействия.",
+                    "yellow");
+            return;
         }
 
         // Prefer a unique explicit server name/address match. If a proxy hides both,
