@@ -6961,15 +6961,23 @@ public final class AutoFarexPull implements ClientModInitializer {
             return healingTask == null;
         }
         float reportedMax = -1.0f;
+        boolean connectedDoctorClient = false;
         for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)) {
+            connectedDoctorClient = true;
             if (peer.lastDoctorHealthAt > 0L && now - peer.lastDoctorHealthAt <= 5000L)
                 reportedMax = peer.doctorMaxHealth;
             if (now - peer.lastHealthQueryAt >= 2000L) {
                 peer.lastHealthQueryAt = now;
+                if (task.healthQueryStartedAt == 0L) task.healthQueryStartedAt = now;
                 try { peer.connection.writeLine("HEALTH?"); } catch (Exception ignored) { }
             }
             break;
         }
+        // Wait briefly for the rescued Client's own max-HP report before falling
+        // back to the entity attribute visible to the Host.
+        if (connectedDoctorClient && reportedMax <= 0.0f
+                && task.healthQueryStartedAt > 0L && now - task.healthQueryStartedAt < 3500L)
+            return false;
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
         task.lastKnownMaxHealth = maxHealth;
         float currentTargetHealth = target.getHealth();
@@ -7898,7 +7906,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         int throwsUsed;
         float lastKnownMaxHealth = -1.0f, lastObservedTargetHealth = -1.0f;
-        long lastHealthProgressAt = startedAt;
+        long lastHealthProgressAt = startedAt, healthQueryStartedAt;
         boolean resumeHealingAfterRefill, threwPotion;
         HealingTask(String targetName, UUID targetUuid, ClientPlayerEntity player) {
             this.targetName = targetName;
