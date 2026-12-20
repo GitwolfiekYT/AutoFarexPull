@@ -13,5 +13,6 @@ public abstract class ClientPlayNetworkHandlerMixin {
     @Inject(method = "onCommandSuggestions", at = @At("HEAD"))
     private void autofarexpull$receiveServerSuggestions(CommandSuggestionsS2CPacket packet, CallbackInfo ci) {
         AutoFarexPull.onServerHomeRecoverySuggestions(packet.id(), packet.getSuggestions());
+        AutoFarexPull.onServerReconnectHubSuggestions(packet.id(), packet.getSuggestions());
     }
 }
