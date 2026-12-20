@@ -373,15 +373,17 @@ wss.on('connection', async (ws, req, url) => {
         const encoded = parts[3];
         if (encoded.length > Math.ceil(BUS_MAX_PAYLOAD * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
         // Reject replayed event IDs from the same authenticated Host connection.
-        const seen = ws._afpBusSeenIds || (ws._afpBusSeenIds = new Set());
-        if (seen.has(parts[1])) return;
+        const seen = ws._afpBusSeenIds || (ws._afpBusSeenIds = new Map());
+        const targets = seen.get(parts[1]) || new Set();
+        if (targets.has(parts[2])) return;
         const now = Date.now();
         const rate = ws._afpBusRate || (ws._afpBusRate = []);
         while (rate.length && now - rate[0] > BUS_RATE_WINDOW_MS) rate.shift();
-        if (rate.length >= BUS_RATE_LIMIT) return;
-        rate.push(now);
-        seen.add(parts[1]);
-        if (seen.size > 256) seen.delete(seen.values().next().value);
+        if (!seen.has(parts[1]) && rate.length >= BUS_RATE_LIMIT) return;
+        if (!seen.has(parts[1])) rate.push(now);
+        targets.add(parts[2]);
+        seen.set(parts[1], targets);
+        if (seen.size > 256) seen.delete(seen.keys().next().value);
         let decoded;
         try { decoded = Buffer.from(encoded, 'base64'); } catch (_) { return; }
         if (!decoded.length || decoded.length > BUS_MAX_PAYLOAD || decoded.toString('base64') !== encoded) return;
