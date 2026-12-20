@@ -672,7 +672,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String[] parts = line.split("\\|");
                     if (parts.length == 4) {
                         BlockPos pos = new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
-                        peer.stasis = pos; feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
+                        peer.stasis = pos;
+                        peer.remotePearlStatus = "UNKNOWN"; peer.lastRemotePearlAt = 0L;
+                        feedback(name + " назначил точку спасения " + pos.toShortString(), "light_purple");
                     }
                 } else if (line.startsWith("PONG|")) {
                     String[] pong = line.split("\\|", 3);
