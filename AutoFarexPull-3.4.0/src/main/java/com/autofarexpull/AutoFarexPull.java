@@ -4146,8 +4146,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("[Minecraft Reconnect] Сохранённый маршрут селектора сброшен после подтверждённого несовпадения адреса сервера.", "yellow");
         }
 
-        if (sameServer && lobbyMenuEntryCurrentKey != null && !lobbyMenuEntryCurrentExact) {
-            // A generic mode/server entry did not restore the expected server location.
+        if (sameServer && lobbyMenuEntryCurrentKey != null) {
+            // The selected entry, even an exact remembered match, did not restore the expected location.
             // If the server keeps its selector open, inspect it again immediately and
             // choose the next untested safe entry. Otherwise reopen discovery via inventory.
             String failedEntry = pendingLobbyRouteLabel == null ? "неизвестный пункт" : pendingLobbyRouteLabel;
