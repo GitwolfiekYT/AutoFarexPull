@@ -252,12 +252,12 @@ public final class HubSessionRecorder {
         addEvent(event);
     }
 
-    public static void recordEntityUse(Entity entity, Hand hand, Vec3d hitPosition,
-                                        PlayerEntity player, boolean atLocation) {
-        if (!recording || playback || entity == null || hand == null || player == null) return;
+    public static Capture beginEntityUse(Entity entity, Hand hand, Vec3d hitPosition,
+                                         PlayerEntity player, boolean atLocation) {
+        if (!recording || playback || entity == null || hand == null || player == null) return null;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || mc.world == null
-                || !mc.player.getUuid().equals(player.getUuid())) return;
+                || !mc.player.getUuid().equals(player.getUuid())) return null;
         Event event = actionEvent(ENTITY_USE, mc);
         Vec3d entityPos = entity.getEntityPos();
         event.x = entityPos.x; event.y = entityPos.y; event.z = entityPos.z;
@@ -267,34 +267,36 @@ public final class HubSessionRecorder {
         event.hand = hand.name();
         event.item = itemId(player.getStackInHand(hand));
         event.button = atLocation ? 1 : 0;
-        addEvent(event);
+        return new Capture(event);
     }
 
-    public static void recordBlockAttack(BlockPos pos, Direction direction, PlayerEntity player) {
-        if (!recording || playback || player == null || pos == null || direction == null) return;
+    public static Capture beginBlockAttack(BlockPos pos, Direction direction, PlayerEntity player) {
+        if (!recording || playback || player == null || pos == null || direction == null) return null;
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
+        if (mc == null || mc.player == null || mc.world == null
+                || !mc.player.getUuid().equals(player.getUuid())) return null;
         Event event = actionEvent(BLOCK_ATTACK, mc);
         event.x = pos.getX(); event.y = pos.getY(); event.z = pos.getZ();
         event.face = direction.name();
         event.block = Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString();
-        addEvent(event);
+        return new Capture(event);
     }
 
-    public static void recordItemUse(Hand hand, PlayerEntity player) {
-        if (!recording || playback || player == null) return;
+    public static Capture beginItemUse(Hand hand, PlayerEntity player) {
+        if (!recording || playback || player == null || hand == null) return null;
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
+        if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return null;
         Event event = actionEvent(ITEM_USE, mc);
         event.hand = hand.name();
         event.item = itemId(player.getStackInHand(hand));
-        addEvent(event);
+        return new Capture(event);
     }
 
-    public static void recordBlockUse(Hand hand, BlockHitResult hit, PlayerEntity player) {
-        if (!recording || playback || player == null || hit == null) return;
+    public static Capture beginBlockUse(Hand hand, BlockHitResult hit, PlayerEntity player) {
+        if (!recording || playback || player == null || hit == null || hand == null) return null;
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
+        if (mc == null || mc.player == null || mc.world == null
+                || !mc.player.getUuid().equals(player.getUuid())) return null;
         Event event = actionEvent(BLOCK_USE, mc);
         event.hand = hand.name();
         BlockPos pos = hit.getBlockPos();
@@ -304,7 +306,11 @@ public final class HubSessionRecorder {
         event.face = hit.getSide().name();
         event.block = Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString();
         event.item = itemId(player.getStackInHand(hand));
-        addEvent(event);
+        return new Capture(event);
+    }
+
+    public static void finishCapture(Capture capture, boolean accepted) {
+        if (capture != null && accepted && recording && !playback) addEvent(capture.event);
     }
 
     private static void beginRecording() {
@@ -710,6 +716,11 @@ public final class HubSessionRecorder {
             if (mc.player != null) mc.player.sendMessage(net.minecraft.text.Text.literal("[AFP] " + message)
                     .styled(style -> style.withColor(net.minecraft.util.Formatting.byName(color))), false);
         });
+    }
+
+    public static final class Capture {
+        private final Event event;
+        private Capture(Event event) { this.event = event; }
     }
 
     private static final class Event {
