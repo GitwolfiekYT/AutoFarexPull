@@ -176,6 +176,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
+    private static volatile boolean hubActionReplayEnabled = true;
     private static volatile boolean postPullCreativeRefillEnabled = true;
     private static volatile int postPullCreativeRefillCount = 8;
     private static volatile long postPullHealingTimeoutMillis = 25_000L;
@@ -1937,7 +1938,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
-        HubSessionRecorder.tick(mc, HOST_RUNNING.get(), homeRecoveryActive);
+        HubSessionRecorder.tick(mc, HOST_RUNNING.get(), homeRecoveryActive, hubActionReplayEnabled);
         if (HubSessionRecorder.consumePlaybackFailure()) {
             startHubHomeFallback(mc);
             return;
@@ -5015,6 +5016,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
+            hubActionReplayEnabled = Boolean.parseBoolean(p.getProperty("host.hubActionReplay", "true"));
             postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill.v2", "true"));
             creativeCommandHint = p.getProperty("host.command.creative.root");
             creativeCommandHintServerHash = p.getProperty("host.command.creative.serverHash");
@@ -5144,6 +5146,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty("pearl.last.timestamp", Long.toString(lastPearlStasisAt));
             }
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
+            p.setProperty("host.hubActionReplay", Boolean.toString(hubActionReplayEnabled));
             p.setProperty("host.postPullCreativeRefill.v2", Boolean.toString(postPullCreativeRefillEnabled));
             put(p, "host.command.creative.root", creativeCommandHint);
             put(p, "host.command.creative.serverHash", creativeCommandHintServerHash);
@@ -5403,6 +5406,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     panicDamageAlertsEnabled = true;
                     panicBlockBreakAlertsEnabled = true;
                     postPullHealingEnabled = true;
+                    hubActionReplayEnabled = true;
                     postPullCreativeRefillEnabled = true;
                     postPullCreativeRefillCount = 8;
                     postPullHealingTimeoutMillis = 25_000L;
@@ -5814,6 +5818,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
                 savePersistentSettings();
             }).dimensions(center - 145, 282, 290, 20).build());
+            addScrollable(ButtonWidget.builder(Text.literal("Hub Action Replay: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                hubActionReplayEnabled = !hubActionReplayEnabled;
+                button.setMessage(Text.literal("Hub Action Replay: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 306, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
