@@ -7777,7 +7777,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.nextActionAt = now + 2200L;
         } else {
             task.nextActionAt = now + 900L;
-            if (task.throwsUsed == 0 && now - task.startedAt > 7000L)
+            if (task.throwsUsed == 0 && task.treatmentStartedAt > 0L
+                    && now - task.treatmentStartedAt > 7000L)
                 finishPostRescueHealing(mc, "Сервер отклонил бросок лечебного зелья для " + task.targetName + ".");
         }
         return healingTask == null;
