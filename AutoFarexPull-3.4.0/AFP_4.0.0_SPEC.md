@@ -357,3 +357,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Client-side armor telemetry now marks a piece as broken only when a previously equipped, damageable armor item disappears at its final durability point. The `Сломана` category persists while the broken slot remains empty, clears when that slot is re-equipped, and expires after three minutes.
 - The Host's offline Squad Status view also stops presenting an old `Сломана` report after three minutes without fresh telemetry; the stale armor condition becomes UNKNOWN while the player remains clearly labelled OFFLINE.
 - Manual armor removal before break does not create a broken marker. Not compiled or tested in-game; validate all four armor slots, replacement detection, death/rejoin, and telemetry timing.
+
+
+### Settings per-tab reset controls (implementation added; uncompiled)
+
+- Added a two-step confirmation control to each `/afp settings` tab: Общие, Клиент, Хост, Восст. and Звуки. It restores that tab's documented defaults, persists the changes and recreates the screen so every label/control reflects the reset value.
+- Resetting the Client tab re-enables squad telemetry sharing for an authenticated session; resetting Host clears active watchdog failure/backoff state and releases SpyMode sneak input. Existing Relay address reset remains its own explicit control, and reconnect attempts/interval retain their existing dedicated reset.
+- Room codes, passwords, saved server identity, trusted coordinates, and other session credentials are intentionally not erased by a settings reset. Not compiled or visually tested at different GUI scales.
