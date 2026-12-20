@@ -74,7 +74,7 @@ public final class HubSessionRecorder {
 
     private HubSessionRecorder() { }
 
-    public static void tick(MinecraftClient mc, boolean hostRunning) {
+    public static void tick(MinecraftClient mc, boolean hostRunning, boolean homeRecoveryActive) {
         if (mc == null || mc.player == null || mc.world == null || mc.getNetworkHandler() == null) {
             if (connected) {
                 connected = false;
@@ -117,7 +117,7 @@ public final class HubSessionRecorder {
         }
 
         String currentDimension = dimension(mc);
-        if (!playback && lastDimension != null && !lastDimension.equals(currentDimension)) {
+        if (!playback && !homeRecoveryActive && lastDimension != null && !lastDimension.equals(currentDimension)) {
             reconnectDecisionPending = true;
             reconnectDecisionConsumed = false;
             recoveryHandledForConnection = false;
