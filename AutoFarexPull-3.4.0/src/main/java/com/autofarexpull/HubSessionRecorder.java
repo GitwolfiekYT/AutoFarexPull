@@ -7,6 +7,7 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
@@ -456,7 +457,9 @@ public final class HubSessionRecorder {
             String current = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                     ? "none" : mc.currentScreen.getClass().getName();
             if ("none".equals(event.screen) && !"none".equals(current)) {
-                mc.player.closeHandledScreen();
+                if (mc.currentScreen instanceof HandledScreen<?>
+                        && mc.player.currentScreenHandler != mc.player.playerScreenHandler)
+                    mc.player.closeHandledScreen();
                 mc.setScreen(null);
                 return true;
             }
