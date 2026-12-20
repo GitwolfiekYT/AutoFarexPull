@@ -2242,6 +2242,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && canStandAt(mc.world, mc.player.getBlockPos());
         if (sameDimension && exactPosition) {
             rememberPendingLobbyRoute();
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
+            lobbySelectorRetryPending = false;
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
             hostAnchorDimension = mc.world.getRegistryKey();
