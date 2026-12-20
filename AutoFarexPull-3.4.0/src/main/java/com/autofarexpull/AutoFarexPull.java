@@ -4035,7 +4035,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickHubReplay(MinecraftClient mc) {
         if(!hubReplayActive||mc==null||mc.player==null||mc.world==null)return;
         if(hubAtTarget(mc)){finishHubRecovery(mc);return;}
-        if(hubRoute.isEmpty()){startHubHomeFallback(mc,new Vec3d(hubTargetX,hubTargetY,hubTargetZ),RegistryKey.of(RegistryKeys.WORLD,Identifier.of(hubTargetDimension)));return;}
+        if(hubRoute.isEmpty()){startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);return;}
         if(hubReplayIndex>=hubRoute.size()){releaseHubReplayKeys(mc);hubReplayIndex=0;hubReplayTicksLeft=0;return;}
         HubAction a=hubRoute.get(hubReplayIndex);
         if(a.menuSlot>=0){
