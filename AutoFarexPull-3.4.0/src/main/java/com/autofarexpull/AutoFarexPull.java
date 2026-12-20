@@ -5292,11 +5292,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         watchdogNavigation = null;
         watchdogNavigationTarget = null;
         if (++watchdogReplans >= 3) {
-            broadcastHostAlert("Location Watchdog: Farex не смог безопасно вернуться к доверенной XYZ-позиции после трёх попыток. Причина: "
-                    + reason + ". Возможное принудительное смещение или препятствие; атакующий не установлен.");
+            long now = System.currentTimeMillis();
             watchdogReplans = 0;
             watchdogBlockedDoors.clear();
-            locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
+            if (now < locationWatchdogNextRecoveryAt) {
+                watchdogNextPlanAt = locationWatchdogNextRecoveryAt;
+                feedback("Location Watchdog: ожидание безопасного интервала перед повторным Home Recovery.", "yellow");
+                return;
+            }
+            broadcastHostAlert("Location Watchdog: Farex не смог безопасно вернуться к доверенной XYZ-позиции после трёх попыток. Причина: "
+                    + reason + ". Возможное принудительное смещение или препятствие; атакующий не установлен.");
+            locationWatchdogNextRecoveryAt = now + 10_000L;
             startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
         } else {
             watchdogNextPlanAt = System.currentTimeMillis() + 750L;
