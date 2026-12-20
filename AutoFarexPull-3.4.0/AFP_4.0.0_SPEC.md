@@ -350,3 +350,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - When opt-in Creative refill is enabled and no Regeneration II splash potions remain, AFP first requests the server's root command suggestions. It considers only explicitly suggested `gamemode` or `gm` roots, then requests that command's argument suggestions and proceeds only if `creative` is explicitly offered.
 - The selected command is still only a candidate: AFP sends it only after the user-enabled refill path is entered, then waits for the actual client gamemode state to change before issuing `/give`. Potion inventory count is checked after the give request, and Survival restoration is verified before any potion is thrown. Failure to receive suggestions, a missing command, a missing `creative` argument, or an unconfirmed mode change safely skips refill.
 - Suggestion request IDs share the existing global completion sequence with Home Recovery and Reconnect, preventing TAB response collisions. No command alias is trusted merely because another Host reported it; cross-Host untrusted hint sharing remains outstanding. Not compiled or tested against server-specific command completion behavior.
+
+
+### Squad Status broken-armor persistence (implementation added; uncompiled)
+
+- Client-side armor telemetry now marks a piece as broken only when a previously equipped, damageable armor item disappears at its final durability point. The `Сломана` category persists while the broken slot remains empty, clears when that slot is re-equipped, and expires after three minutes.
+- The Host's offline Squad Status view also stops presenting an old `Сломана` report after three minutes without fresh telemetry; the stale armor condition becomes UNKNOWN while the player remains clearly labelled OFFLINE.
+- Manual armor removal before break does not create a broken marker. Not compiled or tested in-game; validate all four armor slots, replacement detection, death/rejoin, and telemetry timing.
