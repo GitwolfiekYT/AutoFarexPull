@@ -264,6 +264,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static Vec3d lobbySelectorProbePosition;
     private static boolean lobbySelectorMenuDetected;
     private static String inspectedLobbyMenuSignature = "";
+    private static String lobbyMenuEntryCurrentKey;
+    private static boolean lobbyMenuEntryCurrentExact;
     private static boolean lobbySelectorRouteClickIssued;
     private static long lobbySelectorRouteClickAt;
     private static long lobbyRouteVerificationStartedAt;
@@ -3718,6 +3720,20 @@ public final class AutoFarexPull implements ClientModInitializer {
         return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) <= 1.0;
     }
 
+    private static boolean isSafeLobbyEntry(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        String label = stack.getName().getString().toLowerCase(Locale.ROOT);
+        String itemId = Registries.ITEM.getId(stack.getItem()).toString().toLowerCase(Locale.ROOT);
+        if (itemId.contains("glass_pane") || itemId.endsWith(":barrier") || itemId.endsWith(":arrow")) return false;
+        for (String excluded : List.of("назад", "back", "close", "закрыть", "cancel", "отмена",
+                "exit", "выход", "донат", "donate", "shop", "магазин", "cosmetic", "косметик",
+                "settings", "настройк", "help", "помощ", "info", "инфо", "next", "следующ",
+                "previous", "предыдущ", "page", "страница")) {
+            if (label.contains(excluded)) return false;
+        }
+        return true;
+    }
+
     private static boolean isExplicitSelectorName(String name) {
         String value = name.toLowerCase(Locale.ROOT);
         return value.contains("server selector") || value.contains("game selector") || value.contains("server menu")
@@ -3788,7 +3804,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         String savedAddressProbe = normalizeReconnectLabel(lastMinecraftServerAddress);
         boolean savedTargetListed = !savedNameProbe.isBlank() && menuContext.contains(savedNameProbe)
                 || !savedAddressProbe.isBlank() && menuContext.contains(savedAddressProbe);
-        boolean selectorTitle = menuTitle.toLowerCase(Locale.ROOT).matches("(?s).*(server|сервер|lobby|лобби|выбор игры|select game).*");
+        boolean selectorTitle = menuTitle.toLowerCase(Locale.ROOT).matches(
+                "(?s).*(server|сервер|lobby|лобби|выбор игры|выбор режима|режим|играть|мини.?игр|select game|game selector).*");
         if (donationMenu || (!selectorTitle && !savedTargetListed)) {
             String itemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
             if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(itemKey);
