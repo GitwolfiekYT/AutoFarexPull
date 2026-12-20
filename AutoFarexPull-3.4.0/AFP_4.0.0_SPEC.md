@@ -231,6 +231,16 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Host-side peer verification now also checks that the exact saved stasis mechanism remains valid and that a READY candidate is within the bounded chamber radius before looking for the exact owner/entity near the reported coordinates.
 - This is a conservative detection improvement only. It has not been compiled or validated against live server pearl physics; threshold tuning and logout/chunk-visibility behavior remain part of in-game acceptance.
 
+### Guarded hub/lobby command fallback (implementation added; uncompiled)
+
+- If a uniquely matched saved-server menu route fails its 12-second trusted-location verification, AFP requests the server's root command completions using a unique completion request ID.
+- The response is accepted only for the matching outstanding request. Command completion IDs are shared across Home Recovery and reconnect requests so concurrent TAB requests cannot consume each other's responses.
+- AFP recognizes only exact root suggestions `hub` or `lobby`; it prefers `hub`. It does not infer aliases, parse arbitrary server commands, or try `spawn`, `server`, or other guessed commands.
+- At most one command is sent for the current lobby episode. After sending, AFP waits up to 12 seconds and requires the original trusted server address, dimension and position before marking CONNECTED.
+- If the command does not restore the trusted location, no second command is sent. On the same trusted server in Host mode, the existing Home Recovery may be started; otherwise AFP stops for manual recovery. A missing TAB response or missing exact command suggestion also stops safely without sending chat commands.
+- The command-suggestion mixin routes each packet to both Home Recovery and reconnect handlers; each handler validates its own request ID and pending state.
+- This remains uncompiled and untested in-game. Server-specific completion behavior and command permissions must be validated during the final manual test pass.
+
 ### Post-selection route verification progress (implementation added; uncompiled)
 
 - After the unique saved-server menu entry is clicked, AFP starts a bounded 12-second verification window.
