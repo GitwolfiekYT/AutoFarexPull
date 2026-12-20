@@ -226,7 +226,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 - A locally configured stasis point is considered observable only while its chunk is loaded and the saved trapdoor/button/lever block is still present. A missing or replaced mechanism produces UNKNOWN rather than a false EMPTY warning.
 - Candidate pearl recognition still requires the configured stasis area, descent and bubble-column evidence, and stable horizontal position; it now additionally requires at least two vertical-velocity direction changes while inside/adjacent to the bubble column before reporting READY.
-- Candidate identity changes, horizontal displacement and confirmed disappearance reset the bounce evidence so a previous pearl cannot lend evidence to a new entity.
+- Candidate identity changes, horizontal displacement and confirmed disappearance reset the bounce evidence so a previous pearl cannot lend evidence to a new entity. Changing `/afp stasisat` also clears the previous candidate, bounce history and warning timer, so evidence from an old chamber cannot carry over.
 - Host-side peer verification now also checks that the exact saved stasis mechanism remains valid and that a READY candidate is within the bounded chamber radius before looking for the exact owner/entity near the reported coordinates.
 - This is a conservative detection improvement only. It has not been compiled or validated against live server pearl physics; threshold tuning and logout/chunk-visibility behavior remain part of in-game acceptance.
 
