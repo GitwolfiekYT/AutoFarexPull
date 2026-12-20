@@ -1094,7 +1094,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
-            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
+            return unresolvedOwner || !hasStasisBubbleColumn(mc.world, localStasis, 4) ? "UNKNOWN" : "EMPTY";
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) return "UNKNOWN";
@@ -1196,7 +1196,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
-            if (mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 256.0)
+            if (!hasStasisBubbleColumn(mc.world, peer.stasis, 4)
+                    || mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 256.0)
                 return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
             List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
@@ -1211,6 +1212,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!"READY".equals(peer.pearlStatus) || peer.pearlPos == null) return "UNKNOWN";
         if (peer.pearlPos.squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 64.0) return "UNKNOWN";
         BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
+        if (!hasStasisBubbleColumn(mc.world, candidate, 1)) return "UNKNOWN";
         Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
@@ -2769,8 +2771,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                         && ownerName.matches("[A-Za-z0-9_.-]{1,16}")
                         && event[7].equals(mc.world.getRegistryKey().getValue().toString())
                         && safeCoordinates && mc.world.isChunkLoaded(sx >> 4, sz >> 4)
-                        && isValidStasisBlock(mc.world.getBlockState(stasis))) {
+                        && isValidStasisBlock(mc.world.getBlockState(stasis))
+                        && hasStasisBubbleColumn(mc.world, stasis, 4)) {
                     if (hasCandidate && candidate.squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 64.0
+                            && hasStasisBubbleColumn(mc.world, BlockPos.ofFloored(candidate), 1)
                             && mc.world.isChunkLoaded(BlockPos.ofFloored(candidate).getX() >> 4,
                             BlockPos.ofFloored(candidate).getZ() >> 4)) {
                         Box exact = Box.of(candidate, 1.5, 1.5, 1.5);
@@ -5478,6 +5482,15 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static boolean isValidStasisBlock(BlockState state) {
         return state != null && (state.isIn(BlockTags.TRAPDOORS) || state.isIn(BlockTags.BUTTONS) || state.isOf(Blocks.LEVER));
+    }
+
+    private static boolean hasStasisBubbleColumn(World world, BlockPos center, int verticalRadius) {
+        if (world == null || center == null) return false;
+        int radius = Math.max(0, Math.min(8, verticalRadius));
+        for (int dy = -radius; dy <= radius; dy++) {
+            if (world.getBlockState(center.add(0, dy, 0)).isOf(Blocks.BUBBLE_COLUMN)) return true;
+        }
+        return false;
     }
 
     private static String stasisType(BlockState state) {
