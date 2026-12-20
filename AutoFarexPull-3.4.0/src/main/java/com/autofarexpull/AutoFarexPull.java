@@ -2224,9 +2224,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             setMinecraftReconnectState("CONNECTED", "Home Recovery восстановил и подтвердил сохранённую игровую локацию.");
             homeRecoveryCommandStartPosition = null;
             homeRecoveryCommandStartDimension = null;
-            feedback(knownHomeMoved
-                    ? "Проверенный дом /home " + preferredRecoveryHome + " успешно восстановил позицию. Использую его первым."
-                    : "Найдена исходная точка! Запомнил дом /home " + preferredRecoveryHome + " и буду использовать его первым.", "green");
+            feedback("Дом /home " + preferredRecoveryHome
+                    + " подтвердил доверенные XYZ и измерение. Сохранил его как первый вариант восстановления.", "green");
             return;
         }
         if (now < homeRecoveryNextActionAt) return;
