@@ -42,6 +42,8 @@ Clients that do not send a `protocol` query parameter are treated as protocol v1
 
 The application layer must authenticate/validate event contents before acting on them. Relay treats bus payloads as opaque transport data; it does not interpret player coordinates, home cooldowns, inventory, or panic reports.
 
+The current X25519 public-key exchange relies on the authenticated TLS Relay to associate each ephemeral public key with its authenticated Host room. AES-GCM protects event confidentiality and integrity from passive Relay inspection and in-transit modification; this design does not claim protection against an actively malicious Relay that substitutes public keys. A future pinned/signature-backed Host identity layer would be required to remove that trust assumption.
+
 ## Privacy and trust
 
 - Scope IDs should be derived client-side from a canonical server identity and hashed before sending.
