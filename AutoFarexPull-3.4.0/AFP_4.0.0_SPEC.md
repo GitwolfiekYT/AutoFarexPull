@@ -294,12 +294,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 ### Location Watchdog failure debounce (implementation added; uncompiled)
 
-- Hardened the shared failure counter so repeated dimension/world-state callbacks cannot count the same recovery failure every client tick.
-- Failure observations are now rate-limited to one per 8-second window before contributing to the three-failure escalation alert. The existing successful return-to-anchor path still resets the consecutive failure counter.
-- This is a false-positive/spam guard only; it does not yet constitute runtime verification of teleport detection or recovery. The watchdog and Home Recovery flow still require an in-game test after compilation.
+- Hardened Home Recovery failure observations so repeated dimension/world-state callbacks cannot count the same failed recovery every client tick. Those observations are rate-limited to one per 8-second window.
+- Sudden displacement and dimension changes are detected by the separate last-observed-position/dimension trigger. Gradual movement away from the Host anchor is not treated as an instant teleport; it enters the bounded A* return path documented below.
+- This debounce is a false-positive/spam guard only; teleport detection and recovery still require an in-game test after compilation.
 - Not compiled or tested.
-
-- Added a large-displacement branch to Host anchor monitoring: when the player is at least 16 blocks from the trusted Host anchor in the same dimension, AFP stops direct return steering and starts the existing verified Home Recovery flow. Smaller drift continues through the normal return-to-anchor behavior; the distance threshold itself does not emit a panic/attack alert.
 
 
 ### Host settings heading alignment (implementation added; uncompiled)
@@ -328,9 +326,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 ### Location Watchdog recovery retry backoff (implementation added; uncompiled)
 
-- Added a 10-second retry backoff after a failed recovery observation and after the three-stage no-progress escalation starts Home Recovery.
-- Large displacements and dimension mismatches no longer restart Home Recovery every client tick while the previous attempt is unresolved or has just failed. Normal small-drift return steering remains available.
-- Reaching the trusted anchor clears the failure count and backoff. Not compiled or tested in-game; validate repeated failed /home recovery and recovery after the backoff expires.
+- Added a 10-second retry backoff after a failed Home Recovery. Dimension mismatches wait for the backoff before starting another Home Recovery; successful trusted-home verification clears it.
+- Gradual anchor drift now uses the existing bounded A* pathfinder with 18/12/6-block waypoint fallback, existing door handling and no block breaking. It pauses for GUIs/vehicles, uses a conservative swim fallback in water, and escalates after three consecutive path failures to a non-attributing alert plus verified Home Recovery.
+- Sudden teleports remain handled by the last-observed-position detector, so ordinary walking away from the anchor is not mistaken for an instantaneous teleport. Reaching the trusted anchor clears path failures and backoff.
+- Not compiled or tested in-game; validate doors, stairs, water, blocked routes, intentional walking, sudden teleports, dimension changes and repeated Home Recovery failures.
 
 - Follow-up correctness adjustment: a dimension mismatch is treated as the trigger for recovery, not counted as a failed recovery cycle. The backoff is applied only after an actual failed Home Recovery. When a saved home is verified, its observed XYZ and dimension become the new trusted Host anchor and the retry backoff is cleared, preventing immediate re-triggering against the stale pre-teleport anchor.
 
