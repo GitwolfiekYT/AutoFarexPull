@@ -160,7 +160,7 @@ public final class HubSessionRecorder {
 
         // HUB is identified by the original server spawn coordinates after a dimension
         // transition away from the saved Host dimension, not by command names or GUI text.
-        if (!sameHostDimension && isSpawnPosition(current)) {
+        if (!sameHostDimension && spawnDimension != null && spawnDimension.equals(dimension(mc)) && isSpawnPosition(current)) {
             if (events.isEmpty()) {
                 notify(mc, "Hub Recovery: точка HUB распознана, но сохранённого маршрута нет. Перехожу к Home Recovery.", "yellow");
                 return 3;
@@ -185,6 +185,12 @@ public final class HubSessionRecorder {
     public static boolean isPlaybackActive() { return playback; }
 
     public static boolean playbackFailed() { return playbackFailed; }
+
+    public static boolean consumePlaybackFailure() {
+        boolean failed = playbackFailed;
+        playbackFailed = false;
+        return failed;
+    }
 
     public static void recordSlotClick(int syncId, int slotId, int button, SlotActionType action, PlayerEntity player) {
         if (!recording || playback || player == null || slotId < 0 || slotId >= player.currentScreenHandler.slots.size()) return;
