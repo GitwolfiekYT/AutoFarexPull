@@ -6939,14 +6939,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             } else return false;
         }
-        if (!task.initialSurvivalModeChecked) {
-            if ("survival".equals(currentGameModeCommand(host))) task.initialSurvivalModeChecked = true;
-            else {
-                if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
-                if (tickHealingModeSwitch(mc, task, now)) return false;
-                if (healingTask != task) return true;
-            }
-        }
         if (task.modeSwitchTarget != null) {
             if (tickHealingModeSwitch(mc, task, now)) return false;
             if (healingTask != task) return true;
@@ -7117,14 +7109,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return healingTask == null;
             }
         }
-        // Never throw from Creative/Adventure: verify Survival immediately before
-        // selecting and using a splash potion, including after any refill transition.
-        if (!"survival".equals(currentGameModeCommand(host))) {
-            if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
-            if (task.modeSwitchTarget != null && tickHealingModeSwitch(mc, task, now)) return false;
-            if (healingTask != task) return true;
-            if (!"survival".equals(currentGameModeCommand(host))) return false;
-        }
         int potionSlot = findRegenerationThrowPotion(host);
         if (potionSlot < 0 && postPullCreativeRefillEnabled && !task.creativeProbeAttempted) {
             task.creativeProbeAttempted = true;
@@ -7166,6 +7150,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.aimSyncTicks = 0;
         }
         if (++task.aimSyncTicks < 2) return false;
+        // Hold the potion in the main hand for the mode transition, but do not
+        // throw until the server has actually confirmed Survival.
+        if (!"survival".equals(currentGameModeCommand(host))) {
+            task.aimSyncTicks = 0;
+            beginHealingModeSwitch(mc, task, "survival");
+            if (task.modeSwitchTarget != null) tickHealingModeSwitch(mc, task, now);
+            return false;
+        }
         var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
         task.aimSyncTicks = 0;
         // Splash potions require a brief main-hand action in vanilla. Return immediately
