@@ -215,7 +215,9 @@ public final class HubSessionRecorder {
     public static void recordButtonClick(int syncId, int buttonId) {
         if (!recording || playback) return;
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || mc.world == null\n                || mc.player.currentScreenHandler.syncId != syncId) return;\n        Event event = actionEvent(BUTTON_CLICK, mc);
+        if (mc == null || mc.player == null || mc.world == null
+                || mc.player.currentScreenHandler.syncId != syncId) return;
+        Event event = actionEvent(BUTTON_CLICK, mc);
         event.screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                 ? "none" : mc.currentScreen.getClass().getName();
         event.handler = mc.player.currentScreenHandler.getClass().getName();
@@ -224,7 +226,8 @@ public final class HubSessionRecorder {
     }
 
     public static void recordSlotClick(int syncId, int slotId, int button, SlotActionType action, PlayerEntity player) {
-        if (!recording || playback || player == null || slotId < 0 || slotId >= player.currentScreenHandler.slots.size()\n                || player.currentScreenHandler.syncId != syncId) return;
+        if (!recording || playback || player == null || slotId < 0 || slotId >= player.currentScreenHandler.slots.size()
+                || player.currentScreenHandler.syncId != syncId) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
         ItemStack stack = player.currentScreenHandler.getSlot(slotId).getStack();
@@ -337,7 +340,8 @@ public final class HubSessionRecorder {
         frame.slot = player.getInventory().getSelectedSlot();
         frame.item = itemId(player.getMainHandStack());
         frame.count = player.getMainHandStack().getCount();
-        String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen\n                ? "none" : mc.currentScreen.getClass().getName();
+        String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                ? "none" : mc.currentScreen.getClass().getName();
         if (!currentScreen.equals(lastScreen)) {
             Event screenEvent = actionEvent(SCREEN_CHANGE, mc);
             screenEvent.screen = currentScreen;
@@ -459,12 +463,17 @@ public final class HubSessionRecorder {
             return true;
         }
         if (event.type == SLOT_CLICK) {
-            String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen\n                    ? "none" : mc.currentScreen.getClass().getName();
+            String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                    ? "none" : mc.currentScreen.getClass().getName();
             if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
                 return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
-            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()\n                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;\n            ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();\n            if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()\n                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())) return false;
+            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()
+                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;
+            ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();
+            if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()
+                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())) return false;
             SlotActionType action;
             try { action = SlotActionType.valueOf(event.action); }
             catch (Exception ignored) { return false; }
@@ -663,7 +672,8 @@ public final class HubSessionRecorder {
         out.writeByte(e.type); out.writeInt(e.tick); out.writeInt(e.mask);
         out.writeFloat(e.yaw); out.writeFloat(e.pitch);
         out.writeDouble(e.x); out.writeDouble(e.y); out.writeDouble(e.z);
-        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));\n        out.writeUTF(n(e.cursorItem)); out.writeInt(e.cursorCount); out.writeUTF(n(e.cursorLabel));
+        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));
+        out.writeUTF(n(e.cursorItem)); out.writeInt(e.cursorCount); out.writeUTF(n(e.cursorLabel));
         out.writeInt(e.slot); out.writeInt(e.button); out.writeUTF(n(e.action));
         out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.hand));
         out.writeUTF(n(e.face)); out.writeUTF(n(e.block));
@@ -675,7 +685,8 @@ public final class HubSessionRecorder {
         e.type = in.readByte(); e.tick = in.readInt(); e.mask = in.readInt();
         e.yaw = in.readFloat(); e.pitch = in.readFloat();
         e.x = in.readDouble(); e.y = in.readDouble(); e.z = in.readDouble();
-        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();\n        e.cursorItem = in.readUTF(); e.cursorCount = in.readInt(); e.cursorLabel = in.readUTF();
+        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();
+        e.cursorItem = in.readUTF(); e.cursorCount = in.readInt(); e.cursorLabel = in.readUTF();
         e.slot = in.readInt(); e.button = in.readInt(); e.action = in.readUTF();
         e.item = in.readUTF(); e.count = in.readInt(); e.hand = in.readUTF();
         e.face = in.readUTF(); e.block = in.readUTF();
