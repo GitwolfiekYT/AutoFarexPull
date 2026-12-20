@@ -1161,7 +1161,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (outcome != null) {
             if (outcome.startsWith("START")) playAfpSound("PULL");
             else if (outcome.startsWith("SUCCESS")) playAfpSound("SUCCESS");
-            else if (outcome.startsWith("FAILED")) playAfpSound("FAILURE");
+            else if (outcome.startsWith("FAILED") || outcome.startsWith("PARTIAL")) playAfpSound("FAILURE");
         }
         if (!rescueHistoryEnabled) return;
         try {
