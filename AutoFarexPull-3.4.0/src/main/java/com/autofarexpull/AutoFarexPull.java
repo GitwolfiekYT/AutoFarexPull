@@ -1229,7 +1229,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
                 }
                 tickLobbyRouteVerification(mc);
-                if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState)) && lobbySelectorDiscoveryEnabled)
+                if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                        && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L)
                     tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
@@ -2612,6 +2613,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean changed = !state.equals(minecraftReconnectState);
         if (!changed && now - lastReconnectStateNoticeAt < 30_000L) return;
         if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
+            if ("LOBBY".equals(state)) {
+                lobbyRouteVerificationStartedAt = 0L;
+                lobbyRouteVerificationHandled = false;
+            }
             lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
             // Do not discard an in-flight route verification when the normal trusted-
@@ -2623,6 +2628,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastLobbySelectorSignature = "";
         }
         if (changed && "CONNECTED".equals(state)) {
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
             lobbySelectorMenuDetected = false;
             lobbySelectorRouteClickIssued = false;
             inspectedLobbyMenuSignature = "";
