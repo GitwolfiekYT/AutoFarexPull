@@ -3842,6 +3842,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             reconnectHubSuggestionsPending = false;
             reconnectHubFallbackAttempted = false;
             reconnectHubRetryUsed = false;
+            lobbySelectorDirectMenu = false;
+            lobbyMenuReopenAttempts = 0;
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
             reconnectHubSawLobbyConfirmation = false;
             reconnectHubSuggestionsStartedAt = 0L;
             reconnectHubVerificationDeadline = 0L;
