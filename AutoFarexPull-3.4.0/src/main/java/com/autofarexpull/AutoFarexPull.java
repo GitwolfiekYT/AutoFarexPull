@@ -6564,14 +6564,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         lastDoctorResult = null;
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) {
             lastDoctorResult = "Doctor не запущен: отсутствует Host или имя спасённого игрока.";
-            doctorAutoRescueSuppressed = true;
+            if ("HOST".equalsIgnoreCase(doctorLastRescuedOwner)) doctorAutoRescueSuppressed = true;
             doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
             return;
         }
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
         if (!reserveEmptyHealingHand(mc, false)) {
             lastDoctorResult = "Doctor не запущен: не удалось безопасно освободить ведущую руку.";
-            doctorAutoRescueSuppressed = true;
+            if ("HOST".equalsIgnoreCase(doctorLastRescuedOwner)) doctorAutoRescueSuppressed = true;
             doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
             feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
             return;
@@ -7157,7 +7157,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         healingTask = null;
         if (task != null) {
             lastDoctorResult = message == null ? "Doctor завершил работу без итогового сообщения." : message;
-            doctorAutoRescueSuppressed = true;
+            if ("HOST".equalsIgnoreCase(doctorLastRescuedOwner)) doctorAutoRescueSuppressed = true;
             doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
         }
         if (task != null && mc != null) {
