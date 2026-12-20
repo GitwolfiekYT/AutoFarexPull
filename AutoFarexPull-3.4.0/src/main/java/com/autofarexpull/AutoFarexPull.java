@@ -3594,6 +3594,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (dimensionId != null) {
                 Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
                 RegistryKey<World> targetDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
+                if (homeRecoveryActive) return;
                 if (!homeRecoveryActive) {
                     trustedRejoinCheckPending = true;
                     setMinecraftReconnectState("LOCATION_MISMATCH",
