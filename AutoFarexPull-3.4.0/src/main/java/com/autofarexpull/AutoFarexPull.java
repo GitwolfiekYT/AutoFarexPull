@@ -4178,6 +4178,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorNextProbeAt = now + 1200L;
         }
 
+        // Some servers open the selector GUI directly after /hub without requiring
+        // an inventory item click. Inspect that already-open GUI as part of recovery.
+        if (!lobbySelectorMenuDetected && mc.currentScreen instanceof HandledScreen<?> openedMenu) {
+            lobbySelectorMenuDetected = true;
+            inspectLobbySelectorMenu(mc, openedMenu);
+            return;
+        }
+
         if (lobbySelectorMenuDetected) {
             if (mc.currentScreen instanceof HandledScreen<?> handledScreen) {
                 inspectLobbySelectorMenu(mc, handledScreen);
@@ -4215,6 +4223,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (candidateSlots.isEmpty()) {
             lobbySelectorRetryPending = false;
+            lobbySelectorNextProbeAt = now + 2500L;
             return;
         }
 
@@ -4274,6 +4283,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorTried.add(key);
         }
         lobbySelectorRetryPending = false;
+        lobbySelectorNextProbeAt = now + 2500L;
     }
 
     private static void recordReconnectStateMessage(String rawMessage) {
