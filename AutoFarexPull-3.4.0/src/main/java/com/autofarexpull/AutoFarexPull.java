@@ -4188,6 +4188,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubReplayWaitStartedAt = 0L;
         feedback("Обнаружен HUB. Воспроизвожу сохранённые действия и GUI-клики до точки Host...", "aqua");
     }
+    private static void failHubReplay(MinecraftClient mc, String reason) {
+        releaseHubReplayKeys(mc);
+        hubReplayActive = false;
+        hubRecoveryTriggered = false;
+        hubReplayIndex = 0;
+        hubReplayTicksLeft = 0;
+        hubReplayWaitStartedAt = 0L;
+        feedback("Воспроизведение HUB остановлено: " + reason + ". Маршрут не заменён и /home не вызывается.", "red");
+    }
+
     private static void tickHubReplay(MinecraftClient mc) {
         if (!hubReplayActive || mc == null || mc.player == null || mc.world == null) return;
         if (hubAtTarget(mc)) { finishHubRecovery(mc); return; }
@@ -4204,18 +4214,35 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (a.menuSlot == -2) {
             releaseHubReplayKeys(mc);
             if (mc.currentScreen instanceof HandledScreen<?> menu
-                    && menu.getTitle().getString().equals(a.menuTitle)) hubReplayIndex++;
+                    && menu.getTitle().getString().equals(a.menuTitle)) {
+                hubReplayIndex++; hubReplayWaitStartedAt = 0L;
+            } else {
+                if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - hubReplayWaitStartedAt > 20000L)
+                    failHubReplay(mc, "ожидание открытия меню «" + a.menuTitle + "» превысило 20 секунд");
+            }
             return;
         }
         if (a.menuSlot == -3) {
             releaseHubReplayKeys(mc);
-            if (!(mc.currentScreen instanceof HandledScreen<?>)) hubReplayIndex++;
+            if (!(mc.currentScreen instanceof HandledScreen<?>)) {
+                hubReplayIndex++; hubReplayWaitStartedAt = 0L;
+            } else {
+                if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - hubReplayWaitStartedAt > 20000L)
+                    failHubReplay(mc, "меню «" + a.menuTitle + "» не закрылось");
+            }
             return;
         }
         if (a.menuSlot >= 0) {
             releaseHubReplayKeys(mc);
             if (!(mc.currentScreen instanceof HandledScreen<?> menu)
-                    || !menu.getTitle().getString().equals(a.menuTitle)) return;
+                    || !menu.getTitle().getString().equals(a.menuTitle)) {
+                if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - hubReplayWaitStartedAt > 20000L)
+                    failHubReplay(mc, "ожидание меню для клика превысило 20 секунд");
+                return;
+            }
             net.minecraft.screen.slot.Slot target = null;
             for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
                 if (slot.id != a.menuSlot) continue;
@@ -4236,7 +4263,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 || stack.getName().getString().equals(a.menuItemName))) { target = slot; break; }
                 }
             }
-            if (target == null) return;
+            if (target == null) {
+                if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - hubReplayWaitStartedAt > 20000L)
+                    failHubReplay(mc, "в меню не найден записанный слот " + a.menuSlot);
+                return;
+            }
+            hubReplayWaitStartedAt = 0L;
             mc.interactionManager.clickSlot(menu.getScreenHandler().syncId, target.id,
                     Math.max(0, Math.min(1, a.menuButton)), SlotActionType.PICKUP, mc.player);
             hubReplayIndex++;
@@ -7719,7 +7752,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                              boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
                              String menuItemName,int menuButton) {
         HubAction withDuration(int d){return new HubAction(d,yaw,pitch,selectedSlot,heldItemId,forward,back,left,right,jump,sneak,sprint,use,attack,menuTitle,menuSlot,menuItemId,menuItemName,menuButton);}
-        boolean sameInput(HubAction o){return o!=null&&menuSlot<0&&o.menuSlot<0&&Float.compare(yaw,o.yaw)==0&&Float.compare(pitch,o.pitch)==0
+        boolean sameInput(HubAction o){return o!=null&&menuSlot==-1&&o.menuSlot==-1&&Float.compare(yaw,o.yaw)==0&&Float.compare(pitch,o.pitch)==0
                 &&selectedSlot==o.selectedSlot&&Objects.equals(heldItemId,o.heldItemId)&&forward==o.forward&&back==o.back&&left==o.left
                 &&right==o.right&&jump==o.jump&&sneak==o.sneak&&sprint==o.sprint&&use==o.use&&attack==o.attack;}
     }
