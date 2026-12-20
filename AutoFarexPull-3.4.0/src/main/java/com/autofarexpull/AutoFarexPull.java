@@ -4716,6 +4716,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         double dx = hostAnchor.x - p.getX(), dy = hostAnchor.y - p.getY(), dz = hostAnchor.z - p.getZ();
         double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // A large displacement is treated as a likely teleport, not ordinary walking drift.
+        // Avoid trying to walk a potentially enormous distance directly back to the anchor.
+        if (distance >= 16.0) {
+            if (returningToAnchor) abortReturn(mc);
+            feedback("Location Watchdog: обнаружено крупное смещение от Host-якоря. Запускаю проверенное восстановление...", "yellow");
+            startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+            return;
+        }
         if (distance <= 0.65) {
             if (returningToAnchor) {
                 releaseReturnKeys(mc);
