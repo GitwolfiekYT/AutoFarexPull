@@ -2243,6 +2243,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         Vec3d current = player.getEntityPos();
         RegistryKey<World> dimension = mc.world.getRegistryKey();
+        // Doctor may deliberately approach a teammate or continue healing after a
+        // server-side pull teleport. Do not mistake that controlled movement for a
+        // fresh death/teleport event and launch a competing /home recovery.
+        if (healingTask != null) {
+            lastObservedPosition = current;
+            lastObservedDimension = dimension;
+            lastObservedAlive = player.isAlive();
+            return;
+        }
         if (!homeRecoveryActive && lastObservedPosition != null && lastObservedDimension != null) {
             boolean died = lastObservedAlive && !player.isAlive();
             boolean changedDimension = lastObservedAlive && player.isAlive() && !dimension.equals(lastObservedDimension);
