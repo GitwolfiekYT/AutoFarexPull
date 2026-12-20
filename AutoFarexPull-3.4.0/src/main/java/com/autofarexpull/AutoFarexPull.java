@@ -3902,8 +3902,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean lobbyTransitionFromOurHubCommand = "LOBBY".equals(state)
                     && "LOCATION_MISMATCH".equals(minecraftReconnectState)
                     && reconnectHubCommandInFlight != null;
-            boolean sameLobbyRecovery = "LOBBY".equals(minecraftReconnectState)
-                    && "LOCATION_MISMATCH".equals(state);
+            boolean sameLobbyRecovery = ("LOBBY".equals(minecraftReconnectState)
+                    || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                    && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state));
             if (!reconnectHubRetryUsed && !lobbyTransitionFromOurHubCommand && !sameLobbyRecovery)
                 lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
