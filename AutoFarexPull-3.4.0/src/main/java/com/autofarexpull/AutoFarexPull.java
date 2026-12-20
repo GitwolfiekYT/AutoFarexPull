@@ -1745,6 +1745,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (!autoReconnectMinecraftEnabled || lastMinecraftServerAddress == null || lastMinecraftServerAddress.isBlank()
+                || Set.of("CAPTCHA", "QUEUE", "MAINTENANCE", "JAIL").contains(minecraftReconnectState)
                 || !(mc.currentScreen instanceof DisconnectedScreen)) return;
         long now = System.currentTimeMillis();
         if (lastMinecraftReconnectAttemptAt != 0L && now - lastMinecraftReconnectAttemptAt < 10_000L) return;
@@ -5022,6 +5023,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             addScrollable(ButtonWidget.builder(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 autoReconnectMinecraftEnabled = !autoReconnectMinecraftEnabled;
                 lastMinecraftReconnectAttemptAt = 0L;
+                if (autoReconnectMinecraftEnabled) {
+                    minecraftReconnectState = "DISCONNECTED";
+                    reconnectHubFallbackAttempted = false;
+                    reconnectHubRetryUsed = false;
+                    feedback("Minecraft Reconnect возобновлён вручную.", "aqua");
+                }
                 button.setMessage(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 150, 290, 20).build());
