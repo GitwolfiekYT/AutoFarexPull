@@ -3920,6 +3920,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (isTrustedReconnectLocation(mc)) {
             lobbyRouteVerificationHandled = true;
             trustedRejoinCheckPending = false;
+            if (mc.currentScreen != null) mc.setScreen(null);
+            restoreLobbyProbeSlot(mc);
             lobbySelectorMenuDetected = false;
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
@@ -3935,6 +3937,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (elapsed < 12_000L) return;
 
         lobbyRouteVerificationHandled = true;
+        if (mc.currentScreen != null) mc.setScreen(null);
+        restoreLobbyProbeSlot(mc);
         boolean sameServer = false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (current != null && current.address != null && lastTrustedServerAddress != null)
