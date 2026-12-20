@@ -2269,6 +2269,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 1.0
                 && canStandAt(mc.world, mc.player.getBlockPos());
         if (sameDimension && exactPosition) {
+            homeRecoveryWalkPending = false;
             rememberPendingLobbyRoute();
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
@@ -6137,6 +6138,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             watchdogWaterStuckTicks = 0;
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
+            homeRecoveryWalkPending = false;
             return;
         }
         if (!returningToAnchor) {
