@@ -1221,8 +1221,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .map(Map.Entry::getKey).orElse(null);
                 if (oldest != null) PENDING_PANIC_BLOCK_BREAKS.remove(oldest);
             }
-            PENDING_PANIC_BLOCK_BREAKS.put(pos.toImmutable(),
-                    new PendingBlockBreak(name, teammate, now));
+            BlockPos immutablePos = pos.toImmutable();
+            PendingBlockBreak existing = PENDING_PANIC_BLOCK_BREAKS.get(immutablePos);
+            if (existing != null && !existing.playerName.equalsIgnoreCase(name)) {
+                PENDING_PANIC_BLOCK_BREAKS.put(immutablePos,
+                        new PendingBlockBreak("unknown", false, now, true));
+            } else if (existing == null || !existing.ambiguous) {
+                PENDING_PANIC_BLOCK_BREAKS.put(immutablePos,
+                        new PendingBlockBreak(name, teammate, now, false));
+            }
         });
     }
 
@@ -1233,7 +1240,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.execute(() -> {
             PendingBlockBreak pending = PENDING_PANIC_BLOCK_BREAKS.remove(pos);
             if (pending == null || !isAir || !HOST_RUNNING.get() || !panicLockdownEnabled
-                    || !panicBlockBreakAlertsEnabled || pending.teammate || mc.player == null || mc.world == null) return;
+                    || !panicBlockBreakAlertsEnabled || pending.teammate || pending.ambiguous
+                    || mc.player == null || mc.world == null) return;
             long now = System.currentTimeMillis();
             if (now - pending.observedAt > 2500L || now - lastPanicBlockAlertAt < 2000L) return;
             String dedupeKey = pending.playerName.toLowerCase(Locale.ROOT) + "|" + pos.asLong();
@@ -5399,7 +5407,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], parts[4].startsWith("rescued=") ? parts[4].substring(8) : parts[4], parts[5].startsWith("stasis=") ? parts[5].substring(7) : parts[5], parts[6], parts[7]);
         }
     }
-    private record PendingBlockBreak(String playerName, boolean teammate, long observedAt) { }
+    private record PendingBlockBreak(String playerName, boolean teammate, long observedAt, boolean ambiguous) { }
     private record RestoreView(float yaw, float pitch) { }
     private static final class ClientPeer {
         final String id; final String name; final LineConnection connection; volatile BlockPos stasis;
