@@ -226,6 +226,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String localPearlStatus = "UNKNOWN";
     private static UUID localPearlCandidateId;
     private static Vec3d localPearlCandidatePos;
+    private static String localPearlCandidateServerHash, localPearlCandidateDimension;
+    private static BlockPos localPearlCandidateStasis;
     // Last confirmed stable stasis-pearl location survives entity unloads and game restarts.
     private static Vec3d lastPearlStasisPosition;
     private static String lastPearlStasisDimension;
@@ -1189,6 +1191,25 @@ public final class AutoFarexPull implements ClientModInitializer {
         // A loaded chunk alone does not guarantee that the server is tracking entities
         // this far from the player; absence is only evidence when the chamber is nearby.
         if (player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(localStasis)) > 256.0) return "UNKNOWN";
+        String currentServerHash = pearlServerFingerprint(mc);
+        String currentDimension = mc.world.getRegistryKey().getValue().toString();
+        if (localPearlCandidateId != null
+                && (!Objects.equals(localPearlCandidateServerHash, currentServerHash)
+                || !Objects.equals(localPearlCandidateDimension, currentDimension)
+                || !Objects.equals(localPearlCandidateStasis, localStasis))) {
+            localPearlCandidateId = null;
+            localPearlCandidatePos = null;
+            localPearlCandidateServerHash = null;
+            localPearlCandidateDimension = null;
+            localPearlCandidateStasis = null;
+            localPearlStableSince = 0L;
+            localPearlSawDescent = false;
+            localPearlSawBubble = false;
+            localPearlThrowDirectionValid = false;
+            localPearlBounceCount = 0;
+            localPearlPreviousVelocityY = 0.0;
+            return "UNKNOWN";
+        }
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
         List<EnderPearlEntity> allPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> true);
         boolean unresolvedOwner = false;
@@ -1213,6 +1234,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!inFlight.getUuid().equals(localPearlCandidateId)) {
                         localPearlCandidateId = inFlight.getUuid();
                         localPearlCandidatePos = inFlight.getEntityPos();
+                        localPearlCandidateServerHash = currentServerHash;
+                        localPearlCandidateDimension = currentDimension;
+                        localPearlCandidateStasis = localStasis.toImmutable();
                         localPearlStableSince = System.currentTimeMillis();
                         localPearlSawDescent = false;
                         localPearlSawBubble = false;
@@ -1238,14 +1262,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                     return "UNKNOWN";
                 }
             }
-            if (localPearlCandidatePos != null && localPearlCandidateId != null) {
+            if (localPearlCandidatePos != null && localPearlCandidateId != null
+                    && Objects.equals(localPearlCandidateServerHash, currentServerHash)
+                    && Objects.equals(localPearlCandidateDimension, currentDimension)
+                    && Objects.equals(localPearlCandidateStasis, localStasis)) {
                 lastPearlStasisPosition = localPearlCandidatePos;
-                lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
-                lastPearlStasisServerHash = pearlServerFingerprint(mc);
+                lastPearlStasisDimension = currentDimension;
+                lastPearlStasisServerHash = currentServerHash;
                 lastPearlStasisAt = System.currentTimeMillis();
                 savePersistentSettings();
             }
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
+            localPearlCandidateServerHash = null; localPearlCandidateDimension = null; localPearlCandidateStasis = null;
             localPearlSawDescent = false; localPearlSawBubble = false; localPearlThrowDirectionValid = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
             // EMPTY is only valid when the exact stasis column still has its bubble
@@ -1258,6 +1286,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         long now = System.currentTimeMillis();
         if (!pearl.getUuid().equals(localPearlCandidateId)) {
             localPearlCandidateId = pearl.getUuid(); localPearlCandidatePos = pos;
+            localPearlCandidateServerHash = currentServerHash;
+            localPearlCandidateDimension = currentDimension;
+            localPearlCandidateStasis = localStasis.toImmutable();
             localPearlStableSince = now; localPearlSawDescent = false; localPearlSawBubble = false;
             // A pearl first observed inside the exact chamber is already localized;
             // the following descent/bubble/bounce/stability checks still gate READY.
