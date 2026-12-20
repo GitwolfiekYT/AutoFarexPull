@@ -364,3 +364,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added a two-step confirmation control to each `/afp settings` tab: Общие, Клиент, Хост, Восст. and Звуки. It restores that tab's documented defaults, persists the changes and recreates the screen so every label/control reflects the reset value.
 - Resetting the Client tab re-enables squad telemetry sharing for an authenticated session; resetting Host clears active watchdog failure/backoff state and releases SpyMode sneak input. Existing Relay address reset remains its own explicit control, and reconnect attempts/interval retain their existing dedicated reset.
 - Room codes, passwords, saved server identity, trusted coordinates, and other session credentials are intentionally not erased by a settings reset. Not compiled or visually tested at different GUI scales.
+
+
+### Squad Status live refresh (implementation added; uncompiled)
+
+- The `/afp playersinfo` screen now refreshes while it remains open: Host mode rebuilds the view from current peer telemetry once per second, while Client mode requests an updated snapshot from its authenticated Host once per second.
+- The Host schedules `PLAYERSINFO` responses onto the Minecraft client thread before reading world/entity state, avoiding direct world access from the encrypted peer reader thread. Online/offline state, freshness labels, armor condition and locally verifiable pearl state are refreshed together.
+- Closing the screen stops periodic requests. Not compiled or tested with multiple clients or high-latency Relay connections.
