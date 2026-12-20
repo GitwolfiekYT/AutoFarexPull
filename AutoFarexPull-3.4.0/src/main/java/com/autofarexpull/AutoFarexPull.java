@@ -279,9 +279,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int reconnectHubCompletionId = -1;
     private static boolean reconnectHubSuggestionsPending;
     private static boolean reconnectHubFallbackAttempted;
+    private static boolean reconnectHubRetryUsed;
+    private static boolean reconnectHubSawLobbyConfirmation;
     private static long reconnectHubSuggestionsStartedAt;
     private static long reconnectHubVerificationDeadline;
     private static String reconnectHubCommandInFlight;
+    private static Vec3d reconnectHubCommandStartPosition;
+    private static String reconnectHubCommandStartDimension;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
@@ -2663,8 +2667,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lobbyRouteVerificationStartedAt = 0L;
                 lobbyRouteVerificationHandled = false;
                 reconnectHubSuggestionsPending = false;
-                reconnectHubFallbackAttempted = false;
-                reconnectHubSuggestionsStartedAt = 0L;
+                if (!reconnectHubFallbackAttempted) reconnectHubRetryUsed = false;
+                if (!reconnectHubFallbackAttempted) reconnectHubSuggestionsStartedAt = 0L;
                 reconnectHubVerificationDeadline = 0L;
                 reconnectHubCommandInFlight = null;
                 reconnectHubCompletionId = -1;
@@ -2682,9 +2686,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (changed && "CONNECTED".equals(state)) {
             reconnectHubSuggestionsPending = false;
             reconnectHubFallbackAttempted = false;
+            reconnectHubRetryUsed = false;
+            reconnectHubSawLobbyConfirmation = false;
             reconnectHubSuggestionsStartedAt = 0L;
             reconnectHubVerificationDeadline = 0L;
             reconnectHubCommandInFlight = null;
+            reconnectHubCommandStartPosition = null;
+            reconnectHubCommandStartDimension = null;
             reconnectHubCompletionId = -1;
             lobbyRouteVerificationStartedAt = 0L;
             lobbyRouteVerificationHandled = false;
@@ -2885,6 +2893,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             reconnectHubCommandInFlight = selected;
+            reconnectHubCommandStartPosition = mc.player.getEntityPos();
+            reconnectHubCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey().getValue().toString();
+            reconnectHubSawLobbyConfirmation = false;
             reconnectHubVerificationDeadline = System.currentTimeMillis() + 12_000L;
             mc.getNetworkHandler().sendChatCommand(selected);
             feedback("[Minecraft Reconnect] Сервер явно предложил /" + selected + ". Отправляю один раз и проверяю возвращение на сохранённую позицию.", "yellow");
@@ -2909,8 +2920,33 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (System.currentTimeMillis() < reconnectHubVerificationDeadline) return;
         String attempted = reconnectHubCommandInFlight;
+        boolean locationChanged = reconnectHubCommandStartPosition != null
+                && mc.player.getEntityPos().squaredDistanceTo(reconnectHubCommandStartPosition) >= 16.0;
+        boolean dimensionChanged = reconnectHubCommandStartDimension != null
+                && !reconnectHubCommandStartDimension.equals(mc.world.getRegistryKey().getValue().toString());
+        boolean hubTransitionConfirmed = reconnectHubSawLobbyConfirmation || locationChanged || dimensionChanged;
         reconnectHubCommandInFlight = null;
         reconnectHubVerificationDeadline = 0L;
+        if (hubTransitionConfirmed && !reconnectHubRetryUsed && mc.player.isAlive()
+                && ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) {
+            reconnectHubRetryUsed = true;
+            reconnectHubCommandStartPosition = null;
+            reconnectHubCommandStartDimension = null;
+            reconnectHubSawLobbyConfirmation = false;
+            lobbySelectorRouteClickIssued = false;
+            lobbySelectorRouteClickAt = 0L;
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
+            lobbySelectorMenuDetected = false;
+            inspectedLobbyMenuSignature = "";
+            lobbySelectorTried.clear();
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
+            setMinecraftReconnectState("LOBBY", "Возврат в лобби подтверждён. Разрешаю одну повторную попытку выбора сохранённого сервера.");
+            feedback("[Minecraft Reconnect] Подтверждён переход в хаб. Повторно открываю сохранённый селектор — только одна попытка.", "yellow");
+            return;
+        }
+        reconnectHubCommandStartPosition = null;
+        reconnectHubCommandStartDimension = null;
         boolean sameServer = false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (current != null && current.address != null && lastTrustedServerAddress != null)
@@ -3019,6 +3055,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void recordReconnectStateMessage(String rawMessage) {
         if (!reconnectStateDetectionEnabled || rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
+        if (reconnectHubCommandInFlight != null
+                && (lower.contains("lobby") || lower.contains("hub") || lower.contains("лобби") || lower.contains("хаб")))
+            reconnectHubSawLobbyConfirmation = true;
         if (lower.contains("captcha") || lower.contains("капч") || lower.contains("verify that you") || lower.contains("подтвердите, что вы")) {
             setMinecraftReconnectState("CAPTCHA", "Сервер требует капчу или проверку. Автоматические действия остановлены.");
         } else if (lower.contains("queue") || lower.contains("очеред") || lower.contains("в очереди")) {
