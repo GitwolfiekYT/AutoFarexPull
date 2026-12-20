@@ -5757,6 +5757,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         double dz = waypointCenter.z - host.getZ();
         if (dx * dx + dz * dz < 0.01 && Math.abs(waypointCenter.y - host.getY()) < 0.25) {
             nav.pathIndex++;
+            task.approachReplans = 0;
             releaseReturnKeys(mc);
             if (nav.pathIndex >= nav.path.size()) task.approachNavigation = null;
             return true;
@@ -5766,15 +5767,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.sprintKey.setPressed(false);
         mc.options.jumpKey.setPressed(waypoint.getY() > host.getBlockPos().getY()
                 || host.horizontalCollision || (host.isTouchingWater() && waypoint.getY() > host.getBlockPos().getY()));
-        if (host.horizontalCollision) {
-            task.approachBlockedDoors.addAll(nav.blockedDoors);
-            task.approachNavigation = null;
-            releaseReturnKeys(mc);
-            if (++task.approachReplans >= 3) {
-                finishPostRescueHealing(mc, "Безопасный маршрут к игроку " + task.targetName + " заблокирован.");
-                return true;
-            }
-        }
         return true;
     }
 
