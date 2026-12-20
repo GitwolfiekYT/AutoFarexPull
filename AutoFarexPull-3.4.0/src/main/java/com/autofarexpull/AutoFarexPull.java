@@ -326,6 +326,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastCooldownQuorumQueryAt;
     private static String lastCooldownQuorumServerHash;
     private static volatile String creativeCommandHint, creativeCommandHintServerHash;
+    private static volatile String creativeModeCommandHint, creativeModeCommandHintServerHash;
     private static volatile String survivalCommandHint, survivalCommandHintServerHash;
     private static volatile boolean creativeModePreviouslyObserved;
     private static volatile String creativeModeKnownServerHash;
@@ -4801,6 +4802,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill.v2", "true"));
             creativeCommandHint = p.getProperty("host.command.creative.root");
             creativeCommandHintServerHash = p.getProperty("host.command.creative.serverHash");
+            creativeModeCommandHint = p.getProperty("host.command.creative.exact");
+            creativeModeCommandHintServerHash = p.getProperty("host.command.creative.exactServerHash");
             survivalCommandHint = p.getProperty("host.command.survival");
             survivalCommandHintServerHash = p.getProperty("host.command.survival.serverHash");
             creativeModePreviouslyObserved = Boolean.parseBoolean(p.getProperty("host.creativePreviouslyObserved", "false"));
@@ -4928,6 +4931,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("host.postPullCreativeRefill.v2", Boolean.toString(postPullCreativeRefillEnabled));
             put(p, "host.command.creative.root", creativeCommandHint);
             put(p, "host.command.creative.serverHash", creativeCommandHintServerHash);
+            put(p, "host.command.creative.exact", creativeModeCommandHint);
+            put(p, "host.command.creative.exactServerHash", creativeModeCommandHintServerHash);
             put(p, "host.command.survival", survivalCommandHint);
             put(p, "host.command.survival.serverHash", survivalCommandHintServerHash);
             p.setProperty("host.creativePreviouslyObserved", Boolean.toString(creativeModePreviouslyObserved));
@@ -6790,11 +6795,15 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static String creativeModeCommand(HealingTask task, String mode) {
+        String serverHash = pearlServerFingerprint(MinecraftClient.getInstance());
+        if ("creative".equals(mode) && creativeModeCommandHint != null
+                && Objects.equals(creativeModeCommandHintServerHash, serverHash))
+            return creativeModeCommandHint;
         String root = task != null && task.creativeCommandUsed != null
                 && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
                 ? task.creativeCommandUsed
                 : creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
-                    && Objects.equals(creativeCommandHintServerHash, pearlServerFingerprint(MinecraftClient.getInstance()))
+                    && Objects.equals(creativeCommandHintServerHash, serverHash)
                     ? creativeCommandHint : "gamemode";
         return root + " " + mode;
     }
@@ -6820,6 +6829,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             addUniqueModeCommand(task, "gm 0");
             addUniqueModeCommand(task, "gm survival");
         } else if ("creative".equals(targetMode)) {
+            if (creativeModeCommandHint != null && Objects.equals(creativeModeCommandHintServerHash, serverHash))
+                addUniqueModeCommand(task, creativeModeCommandHint);
             if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed))
                 addUniqueModeCommand(task, task.creativeCommandUsed + " creative");
             if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
@@ -6861,7 +6872,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                     task.creativeCommandUsed = root;
                     creativeCommandHint = root;
                     creativeCommandHintServerHash = serverHash;
-                    if ("survival".equals(targetMode)) {
+                    if ("creative".equals(targetMode)) {
+                        creativeModeCommandHint = successfulCommand;
+                        creativeModeCommandHintServerHash = serverHash;
+                    } else if ("survival".equals(targetMode)) {
                         survivalCommandHint = successfulCommand;
                         survivalCommandHintServerHash = serverHash;
                     }
@@ -7438,6 +7452,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 task.creativeCommandUsed = command;
                 creativeCommandHint = command;
                 creativeCommandHintServerHash = pearlServerFingerprint(mc);
+                creativeModeCommandHint = command + " creative";
+                creativeModeCommandHintServerHash = creativeCommandHintServerHash;
                 savePersistentSettings();
                 task.creativePhase = 1;
                 task.creativePhaseStartedAt = System.currentTimeMillis();
