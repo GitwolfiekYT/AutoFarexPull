@@ -64,6 +64,7 @@ public final class HubSessionRecorder {
     private static int playbackTick;
     private static int playbackIndex;
     private static int replayWaitTicks;
+    private static int playbackEndWaitTicks;
     private static int lastMovementMask;
     private static long lastCheckpointTick;
     private static String lastDimension;
@@ -332,6 +333,7 @@ public final class HubSessionRecorder {
         playbackTick = 0;
         playbackIndex = 0;
         replayWaitTicks = 0;
+        playbackEndWaitTicks = 0;
         lastDimension = dimension(mc);
         releaseKeys(mc);
         notify(mc, "Hub Recovery: точка HUB подтверждена. Воспроизвожу записанные действия...", "aqua");
@@ -347,9 +349,11 @@ public final class HubSessionRecorder {
                     && mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hostX, hostY, hostZ)) <= 2.25;
             if (reached) {
                 stopPlayback(mc, false, "Hub Recovery: Host Anchor достигнут. Воспроизведение завершено.");
-            } else {
-                stopPlayback(mc, true, "Маршрут закончился, но Host Anchor не достигнут. Нужен Home Recovery.");
+            } else if (++playbackEndWaitTicks > 200) {
+                stopPlayback(mc, true, "Маршрут закончился, но Host Anchor не достигнут за 10 секунд. Нужен Home Recovery.");
             }
+            // Keep the final recorded movement state active briefly so Farex can settle
+            // onto the Host Anchor instead of failing on the tick after the last frame.
             return;
         }
 
