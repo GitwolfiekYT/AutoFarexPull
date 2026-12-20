@@ -5822,7 +5822,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 hubActionReplayEnabled = !hubActionReplayEnabled;
                 button.setMessage(Text.literal("Hub Action Replay: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 306, 290, 20).build());
+            }).dimensions(center - 145, 450, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
