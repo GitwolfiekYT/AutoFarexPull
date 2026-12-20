@@ -210,6 +210,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autoHostEnabled = true;
     private static volatile boolean autoResumeClient = true;
     private static volatile boolean autoReconnectMinecraftEnabled = true;
+    private static volatile boolean reconnectStateDetectionEnabled = true;
+    private static volatile String minecraftReconnectState = "CONNECTED";
+    private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
     private static volatile String lastTrustedServerAddress, lastTrustedDimension;
     private static volatile int lastTrustedX, lastTrustedY, lastTrustedZ;
@@ -482,8 +485,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()) + ". Поддерживаются люки, кнопки и рычаги.", "gray"); return 1;
                         }))
         ));
-        ClientReceiveMessageEvents.GAME.register((message, overlay) -> recordHomeCooldownMessage(message.getString()));
-        ClientReceiveMessageEvents.CHAT.register((message, signedMessage, sender, params, timestamp) -> recordHomeCooldownMessage(message.getString()));
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            recordHomeCooldownMessage(message.getString());
+            recordReconnectStateMessage(message.getString());
+        });
+        ClientReceiveMessageEvents.CHAT.register((message, signedMessage, sender, params, timestamp) -> {
+            recordHomeCooldownMessage(message.getString());
+            recordReconnectStateMessage(message.getString());
+        });
         ClientTickEvents.END_CLIENT_TICK.register(AutoFarexPull::tick);
         HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "tactical_status"), (drawContext, deltaTracker) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
@@ -1197,6 +1206,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     boolean displaced = !Objects.equals(lastTrustedDimension, currentDimension)
                             || mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition) >= 256.0;
                     if (!displaced && !homeRecoveryActive) trustedRejoinCheckPending = false;
+                    else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
+                            "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
                 }
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
@@ -2569,6 +2580,34 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (NumberFormatException ignored) { }
     }
 
+    private static void setMinecraftReconnectState(String state, String notice) {
+        if (!reconnectStateDetectionEnabled || state == null || state.isBlank()) return;
+        long now = System.currentTimeMillis();
+        boolean changed = !state.equals(minecraftReconnectState);
+        if (!changed && now - lastReconnectStateNoticeAt < 30_000L) return;
+        minecraftReconnectState = state;
+        lastReconnectStateNoticeAt = now;
+        feedback("[Minecraft Reconnect] " + notice, "yellow");
+    }
+
+    private static void recordReconnectStateMessage(String rawMessage) {
+        if (!reconnectStateDetectionEnabled || rawMessage == null || rawMessage.isBlank()) return;
+        String lower = rawMessage.toLowerCase(Locale.ROOT);
+        if (lower.contains("captcha") || lower.contains("капч") || lower.contains("verify that you") || lower.contains("подтвердите, что вы")) {
+            setMinecraftReconnectState("CAPTCHA", "Сервер требует капчу или проверку. Автоматические действия остановлены.");
+        } else if (lower.contains("queue") || lower.contains("очеред") || lower.contains("в очереди")) {
+            setMinecraftReconnectState("QUEUE", "Сервер поместил подключение в очередь. Ожидаю без повторных попыток входа.");
+        } else if (lower.contains("maintenance") || lower.contains("техработ") || lower.contains("технические работы") || lower.contains("server is restarting") || lower.contains("сервер перезапускается")) {
+            setMinecraftReconnectState("MAINTENANCE", "Сервер сообщил о технических работах или перезапуске.");
+        } else if (lower.contains("jail") || lower.contains("jailed") || lower.contains("prison") || lower.contains("тюрьм") || lower.contains("изолятор")) {
+            setMinecraftReconnectState("JAIL", "Обнаружено сообщение о тюрьме или ограничении. Автоматические действия остановлены.");
+        } else if (lower.contains("lobby") || lower.contains("hub") || lower.contains("лобби") || lower.contains("хаб")) {
+            setMinecraftReconnectState("LOBBY", "Похоже, сервер вернул игрока в лобби или хаб. Требуется выбор целевого режима.");
+        } else if (lower.contains("welcome") || lower.contains("добро пожаловать") || lower.contains("joined the game") || lower.contains("вы вошли на сервер")) {
+            setMinecraftReconnectState("CONNECTED", "Сообщение о входе на сервер получено.");
+        }
+    }
+
     private static void recordHomeCooldownMessage(String rawMessage) {
         if (rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
@@ -2739,6 +2778,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientMode = p.getProperty("client.mode", "RELAY");
             savedClientAddress = p.getProperty("client.address");
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
+            reconnectStateDetectionEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.stateDetection", "true"));
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -2807,6 +2847,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             put(p, "discover.last.address", lastConnectedAddress);
             put(p, "discover.last.relay", lastConnectedRelayUrl);
             p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
+            p.setProperty("minecraft.reconnect.stateDetection", Boolean.toString(reconnectStateDetectionEnabled));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
             put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
@@ -2959,10 +3000,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .dimensions(center + 2, 34, 72, 22).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Звуки"), b -> openTab("sounds"))
                     .dimensions(center + 78, 34, 72, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Восст."), b -> openTab("recovery"))
+                    .dimensions(center + 154, 34, 72, 22).build());
 
             if ("general".equals(tab)) initGeneral(center);
             else if ("client".equals(tab)) initClient(center);
             else if ("host".equals(tab)) initHost(center);
+            else if ("recovery".equals(tab)) initRecovery(center);
             else initSounds(center);
 
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
@@ -2972,6 +3016,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void openTab(String next) { playAfpSound("UI"); client.setScreen(new RelaySettingsScreen(parent, next)); }
 
         @Override public void close() { client.setScreen(parent); }
+
+        private void initRecovery(int center) {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                reconnectStateDetectionEnabled = !reconnectStateDetectionEnabled;
+                if (!reconnectStateDetectionEnabled) minecraftReconnectState = "CONNECTED";
+                button.setMessage(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 66, 290, 20).build());
+        }
 
         private void initSounds(int center) {
             addDrawableChild(ButtonWidget.builder(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), b -> {
