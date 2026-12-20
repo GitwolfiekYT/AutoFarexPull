@@ -388,7 +388,7 @@ wss.on('connection', async (ws, req, url) => {
         // Reject replayed event IDs from the same authenticated Host connection.
         const seen = ws._afpBusSeenIds || (ws._afpBusSeenIds = new Map());
         const targets = seen.get(parts[1]) || new Set();
-        if (targets.has(parts[2])) return;
+        if (targets.has(parts[2]) || targets.size >= 64) return;
         const now = Date.now();
         const rate = ws._afpBusRate || (ws._afpBusRate = []);
         while (rate.length && now - rate[0] > BUS_RATE_WINDOW_MS) rate.shift();
