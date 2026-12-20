@@ -7046,6 +7046,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (host == null || mc.world == null || target == null) return false;
         if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5
                 && canSeePlayerFrom(mc.world, host, host.getBlockPos(), target)) {
+            task.approachStartedAt = 0L;
+            task.approachReplans = 0;
             if (task.approachNavigation != null) releaseReturnKeys(mc);
             task.approachNavigation = null;
             task.approachTargetPosition = null;
