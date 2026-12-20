@@ -520,12 +520,15 @@ public final class HubSessionRecorder {
             }
             return false;
         }
-        if (event.tick > 20 && event.tick % 20 == 0) {
+        // Server tick jitter and menu latency can shift the live position slightly.
+        // Keep periodic sanity checks, but tolerate ordinary drift instead of aborting
+        // a valid route after a small timing difference.
+        if (event.tick > 20 && event.tick % 40 == 0) {
             double dx = mc.player.getX() - event.x;
             double dy = mc.player.getY() - event.y;
             double dz = mc.player.getZ() - event.z;
-            if (dx * dx + dy * dy + dz * dz > 36.0) {
-                stopPlayback(mc, true, "Farex отклонился от контрольной точки более чем на 6 блоков.");
+            if (dx * dx + dy * dy + dz * dz > 144.0) {
+                stopPlayback(mc, true, "Farex слишком далеко отклонился от контрольной точки маршрута (более 12 блоков).");
                 return false;
             }
         }
@@ -534,7 +537,7 @@ public final class HubSessionRecorder {
         if (event.slot >= 0 && event.slot <= 8) {
             mc.player.getInventory().setSelectedSlot(event.slot);
             ItemStack held = mc.player.getMainHandStack();
-            if (!event.item.equals(itemId(held)) || event.count != held.getCount()
+            if (!event.item.equals(itemId(held))
                     || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(held)))) {
                 if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
                     stopPlayback(mc, true, "Предмет в выбранном слоте не совпал с записью.");
@@ -542,7 +545,7 @@ public final class HubSessionRecorder {
             }
         }
         ItemStack offhand = mc.player.getOffHandStack();
-        if (!event.offhandItem.equals(itemId(offhand)) || event.offhandCount != offhand.getCount()
+        if (!event.offhandItem.equals(itemId(offhand))
                 || (!event.offhandData.isEmpty() && !event.offhandData.equals(stackSignature(offhand)))) {
             if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
                 stopPlayback(mc, true, "Предмет во второй руке не совпал с записью.");
@@ -569,11 +572,11 @@ public final class HubSessionRecorder {
                     || (!event.screenTitle.isEmpty() && !event.screenTitle.equals(screenTitle(mc)))) return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
-            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()
+            if (!event.item.equals(itemId(stack))
                     || (event.itemData.isEmpty() && !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString()))
                     || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(stack)))) return false;
             ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();
-            if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()
+            if (!event.cursorItem.equals(itemId(cursor))
                     || (event.cursorData.isEmpty() && !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString()))
                     || (!event.cursorData.isEmpty() && !event.cursorData.equals(stackSignature(cursor)))) return false;
             SlotActionType action;
