@@ -739,6 +739,6 @@ public final class HubSessionRecorder {
         float yaw, pitch;
         double x, y, z, hitX, hitY, hitZ;
         String dimension = "", screen = "", handler = "", label = "", cursorItem = "minecraft:air", cursorLabel = "", action = "", item = "minecraft:air";
-        String hand = "", face = "", block = "";
+        String hand = "", face = "", block = "", offhandItem = "minecraft:air";
     }
 }
