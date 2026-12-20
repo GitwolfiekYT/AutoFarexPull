@@ -4117,7 +4117,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(homeRecoveryActive)return;
         if(hubAtTarget(mc)){
             if(hubRecoveryTriggered) finishHubRecovery(mc);
-            else if (!Objects.equals(lastTrustedServerAddress, address)
+            else if ((lastTrustedServerAddress == null || !lastTrustedServerAddress.equalsIgnoreCase(address))
                     || !Objects.equals(lastTrustedDimension, mc.world.getRegistryKey().getValue().toString())
                     || mc.player.getBlockPos().getX() != lastTrustedX
                     || mc.player.getBlockPos().getY() != lastTrustedY
