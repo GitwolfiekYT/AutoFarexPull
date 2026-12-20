@@ -31,6 +31,7 @@ import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.client.option.KeyBinding;
@@ -4293,8 +4294,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private ReconnectIntervalSlider reconnectIntervalSlider;
         private ButtonWidget reconnectUnitButton;
         private boolean resetArmed;
-        private final Map<ButtonWidget, Integer> hostScrollableButtons = new LinkedHashMap<>();
-        private int hostScrollOffset;
+        private final Map<ClickableWidget, Integer> scrollableControls = new LinkedHashMap<>();
+        private int contentScrollOffset;
 
         RelaySettingsScreen(Screen parent) { this(parent, "general"); }
         RelaySettingsScreen(Screen parent, String tab) {
@@ -4304,7 +4305,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override protected void init() {
-            hostScrollableButtons.clear();
+            scrollableControls.clear();
             int center = width / 2;
             addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> openTab("general"))
                     .dimensions(center - 150, 34, 72, 22).build());
@@ -4335,7 +4336,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }).dimensions(center - 145, height - 28, 140, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
                     .dimensions(center + 5, height - 28, 140, 20).build());
-            applyHostScroll();
+            applyContentScroll();
         }
 
         private void resetSettingsTab(String selectedTab) {
@@ -4413,38 +4414,38 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private void openTab(String next) { playAfpSound("UI"); client.setScreen(new RelaySettingsScreen(parent, next)); }
 
-        private ButtonWidget addHostScrollable(ButtonWidget button) {
-            addDrawableChild(button);
-            hostScrollableButtons.put(button, button.getY());
-            return button;
+        private <T extends ClickableWidget> T addScrollable(T widget) {
+            addDrawableChild(widget);
+            scrollableControls.put(widget, widget.getY());
+            return widget;
         }
 
-        private int maxHostScroll() {
-            int contentBottom = hostScrollableButtons.entrySet().stream()
+        private int maxContentScroll() {
+            int contentBottom = scrollableControls.entrySet().stream()
                     .mapToInt(entry -> entry.getValue() + entry.getKey().getHeight()).max().orElse(0);
             return Math.max(0, contentBottom - (height - 62));
         }
 
-        private void applyHostScroll() {
-            if (!"host".equals(tab)) return;
-            hostScrollOffset = Math.max(0, Math.min(hostScrollOffset, maxHostScroll()));
-            for (var entry : hostScrollableButtons.entrySet()) {
-                ButtonWidget button = entry.getKey();
-                int y = entry.getValue() - hostScrollOffset;
-                button.setY(y);
-                boolean visible = y >= 60 && y + button.getHeight() <= height - 62;
-                button.visible = visible;
-                button.active = visible;
+        private void applyContentScroll() {
+            contentScrollOffset = Math.max(0, Math.min(contentScrollOffset, maxContentScroll()));
+            for (var entry : scrollableControls.entrySet()) {
+                ClickableWidget widget = entry.getKey();
+                int y = entry.getValue() - contentScrollOffset;
+                widget.setY(y);
+                boolean visible = y >= 60 && y + widget.getHeight() <= height - 62;
+                widget.visible = visible;
+                widget.active = visible;
+                if (!visible) widget.setFocused(false);
             }
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            if ("host".equals(tab) && verticalAmount != 0.0 && !hostScrollableButtons.isEmpty()) {
-                int next = Math.max(0, Math.min(maxHostScroll(),
-                        hostScrollOffset + (verticalAmount < 0.0 ? 24 : -24)));
-                if (next != hostScrollOffset) {
-                    hostScrollOffset = next;
-                    applyHostScroll();
+            if (verticalAmount != 0.0 && !scrollableControls.isEmpty()) {
+                int next = Math.max(0, Math.min(maxContentScroll(),
+                        contentScrollOffset + (verticalAmount < 0.0 ? 24 : -24)));
+                if (next != contentScrollOffset) {
+                    contentScrollOffset = next;
+                    applyContentScroll();
                     return true;
                 }
             }
@@ -4454,13 +4455,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void close() { client.setScreen(parent); }
 
         private void initRecovery(int center) {
-            addDrawableChild(ButtonWidget.builder(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 reconnectStateDetectionEnabled = !reconnectStateDetectionEnabled;
                 if (!reconnectStateDetectionEnabled) minecraftReconnectState = "CONNECTED";
                 button.setMessage(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 66, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 lobbySelectorDiscoveryEnabled = !lobbySelectorDiscoveryEnabled;
                 lastLobbySelectorSignature = "";
                 if (!lobbySelectorDiscoveryEnabled) {
@@ -4473,7 +4474,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         private void initSounds(int center) {
-            addDrawableChild(ButtonWidget.builder(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), b -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), b -> {
                 afpSoundsEnabled = !afpSoundsEnabled; b.setMessage(Text.literal("Все звуки AFP: " + (afpSoundsEnabled ? "ВКЛ" : "ВЫКЛ"))); savePersistentSettings(); playAfpSound("UI");
             }).dimensions(center - 145, 62, 290, 20).build());
             String[] labels = {"Запрос спасения", "Успешное спасение", "Ошибка спасения", "Подключение", "Panic Lockdown", "Предупреждение стазиса", "Интерфейс", "Home Recovery"};
@@ -4481,7 +4482,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String[] keys = {"pull", "success", "failure", "connection", "panic", "stasis", "ui", "recovery"};
             for (int i = 0; i < labels.length; i++) {
                 final int index = i;
-                addDrawableChild(ButtonWidget.builder(Text.literal(labels[i] + ": " + (values[i] ? "ВКЛ" : "ВЫКЛ")), b -> {
+                addScrollable(ButtonWidget.builder(Text.literal(labels[i] + ": " + (values[i] ? "ВКЛ" : "ВЫКЛ")), b -> {
                     switch (keys[index]) {
                         case "pull" -> soundPullEnabled = !soundPullEnabled;
                         case "success" -> soundSuccessEnabled = !soundSuccessEnabled;
@@ -4502,12 +4503,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     playAfpSound("UI");
                 }).dimensions(center - 145, 86 + i * 22, 290, 20).build());
             }
-            addDrawableChild(ButtonWidget.builder(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"), b -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"), b -> {
                 afpSoundVolume = afpSoundVolume >= 0.95f ? 0.25f : afpSoundVolume >= 0.70f ? 1.0f : afpSoundVolume >= 0.45f ? 0.75f : 0.5f;
                 b.setMessage(Text.literal("Громкость AFP: " + Math.round(afpSoundVolume * 100) + "%"));
                 savePersistentSettings(); playAfpSound("UI");
             }).dimensions(center - 145, 262, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Высота AFP: " + Math.round(afpSoundPitchMultiplier * 100) + "%"), b -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Высота AFP: " + Math.round(afpSoundPitchMultiplier * 100) + "%"), b -> {
                 afpSoundPitchMultiplier = afpSoundPitchMultiplier >= 1.45f ? 0.75f : afpSoundPitchMultiplier >= 1.20f ? 1.5f : afpSoundPitchMultiplier >= 0.95f ? 1.25f : 1.0f;
                 b.setMessage(Text.literal("Высота AFP: " + Math.round(afpSoundPitchMultiplier * 100) + "%"));
                 savePersistentSettings(); playAfpSound("UI");
@@ -4518,8 +4519,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             relayField = new TextFieldWidget(textRenderer, center - 145, 94, 290, 20, Text.literal("Relay URL"));
             relayField.setMaxLength(200);
             relayField.setText(relayBaseUrl);
-            addDrawableChild(relayField);
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить Relay"), button -> {
+            addScrollable(relayField);
+            addScrollable(ButtonWidget.builder(Text.literal("Сохранить Relay"), button -> {
                 try {
                     relayBaseUrl = normalizeRelayBase(relayField.getText());
                     saveRelayConfig(); loadRelaySession(); savePersistentSettings();
@@ -4528,7 +4529,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     feedback("[Relay] Адрес сохранён: " + relayBaseUrl, "green");
                 } catch (Exception e) { feedback("Некорректный URL. Нужен адрес вида https://server", "red"); }
             }).dimensions(center - 145, 124, 140, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
                 relayField.setText(DEFAULT_RELAY);
                 relayBaseUrl = DEFAULT_RELAY;
                 try {
@@ -4538,7 +4539,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } catch (Exception e) { feedback("Не удалось сохранить адрес Relay.", "red"); }
             }).dimensions(center + 5, 124, 140, 20).build());
 
-            addDrawableChild(ButtonWidget.builder(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 autoReconnectMinecraftEnabled = !autoReconnectMinecraftEnabled;
                 lastMinecraftReconnectAttemptAt = 0L;
                 button.setMessage(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")));
@@ -4560,8 +4561,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     savePersistentSettings();
                 }
             });
-            addDrawableChild(reconnectAttemptsSlider);
-            addDrawableChild(reconnectAttemptsField);
+            addScrollable(reconnectAttemptsSlider);
+            addScrollable(reconnectAttemptsField);
 
             long[] units = {1000L, 60000L, 3600000L, 86400000L, 604800000L, 31557600000L};
             String[] unitNames = {"сек", "мин", "ч", "дн", "нед", "лет"};
@@ -4578,14 +4579,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             reconnectIntervalField.setMaxLength(10);
             reconnectIntervalField.setText(Long.toString(Math.max(1L, reconnectIntervalMillis / divisor)));
             reconnectIntervalField.setTextPredicate(v -> v.isEmpty() || v.matches("\\d{1,10}"));
-            addDrawableChild(reconnectIntervalField);
+            addScrollable(reconnectIntervalField);
             reconnectUnitButton = ButtonWidget.builder(Text.literal(reconnectIntervalUnit), button -> {
                 int current = Arrays.asList(unitNames).indexOf(reconnectIntervalUnit);
                 reconnectIntervalUnit = unitNames[(current + 1) % unitNames.length];
                 button.setMessage(Text.literal(reconnectIntervalUnit));
             }).dimensions(center - 20, 230, 55, 20).build();
-            addDrawableChild(reconnectUnitButton);
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить повторы"), button -> {
+            addScrollable(reconnectUnitButton);
+            addScrollable(ButtonWidget.builder(Text.literal("Сохранить повторы"), button -> {
                 try {
                     int attempts = Integer.parseInt(reconnectAttemptsField.getText());
                     long amount = Long.parseLong(reconnectIntervalField.getText());
@@ -4606,8 +4607,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 reconnectUnitButton.setMessage(Text.literal(reconnectIntervalUnit));
                 savePersistentSettings();
             });
-            addDrawableChild(reconnectIntervalSlider);
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сброс"), button -> {
+            addScrollable(reconnectIntervalSlider);
+            addScrollable(ButtonWidget.builder(Text.literal("Сброс"), button -> {
                 reconnectAttempts = 3; reconnectIntervalMillis = 10000L;
                 reconnectAttemptsField.setText("3"); reconnectAttemptsSlider.setAttempts(3);
                 reconnectIntervalUnit = "сек"; reconnectIntervalField.setText("10");
@@ -4615,44 +4616,44 @@ public final class AutoFarexPull implements ClientModInitializer {
                 reconnectIntervalSlider.setMillis(10000L);
                 savePersistentSettings();
             }).dimensions(center + 45, 282, 100, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
+            addScrollable(ButtonWidget.builder(Text.literal("HELP"), b -> client.setScreen(new HelpInfoScreen(this, false)))
                     .dimensions(center - 55, 306, 110, 20).build());
         }
 
         private void initClient(int center) {
-            addDrawableChild(ButtonWidget.builder(Text.literal("Делиться данными отряда и стазиса: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Делиться данными отряда и стазиса: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 squadTelemetrySharingEnabled = !squadTelemetrySharingEnabled;
                 button.setMessage(Text.literal("Делиться данными отряда и стазиса: " + (squadTelemetrySharingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (clientSessionAuthenticated) sendClient("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
                 savePersistentSettings();
             }).dimensions(center - 145, 460, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 tacticalHudEnabled = !tacticalHudEnabled;
                 button.setMessage(Text.literal("Тактический HUD: " + (tacticalHudEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 364, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 tacticalHudSoundsEnabled = !tacticalHudSoundsEnabled;
                 button.setMessage(Text.literal("Звуки смены статуса HUD: " + (tacticalHudSoundsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 388, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"), button -> {
                 tacticalHudRefreshMillis = switch ((int) (tacticalHudRefreshMillis / 1000L)) { case 1 -> 2_000L; case 2 -> 5_000L; case 5 -> 10_000L; default -> 1_000L; };
                 button.setMessage(Text.literal("Обновление HUD: " + (tacticalHudRefreshMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 412, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Положение HUD: " + TACTICAL_HUD_POSITION_NAMES[tacticalHudPosition]), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Положение HUD: " + TACTICAL_HUD_POSITION_NAMES[tacticalHudPosition]), button -> {
                 tacticalHudPosition = (tacticalHudPosition + 1) % 4;
                 button.setMessage(Text.literal("Положение HUD: " + TACTICAL_HUD_POSITION_NAMES[tacticalHudPosition]));
                 savePersistentSettings();
             }).dimensions(center - 145, 436, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 stasisWarningEnabled = !stasisWarningEnabled;
                 if (!stasisWarningEnabled) stasisWarningVisibleUntil = 0L;
                 button.setMessage(Text.literal("Предупреждение о стазис-жемчуге: " + (stasisWarningEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 316, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Повтор предупреждения: " + (stasisWarningRepeatMillis / 60000L) + " мин"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Повтор предупреждения: " + (stasisWarningRepeatMillis / 60000L) + " мин"), button -> {
                 stasisWarningRepeatMillis = switch ((int) (stasisWarningRepeatMillis / 60000L)) {
                     case 1 -> 2L * 60_000L;
                     case 2 -> 5L * 60_000L;
@@ -4662,12 +4663,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Повтор предупреждения: " + (stasisWarningRepeatMillis / 60000L) + " мин"));
                 savePersistentSettings();
             }).dimensions(center - 145, 340, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(autoClientLabel(), button -> {
+            addScrollable(ButtonWidget.builder(autoClientLabel(), button -> {
                 autoResumeClient = !autoResumeClient; button.setMessage(autoClientLabel());
                 if (autoResumeClient) sessionRestoreChecked = false;
                 savePersistentSettings();
             }).dimensions(center - 145, 62, 290, 20).build());
-            addDrawableChild(ButtonWidget.builder(autoRescueLabel(), button -> {
+            addScrollable(ButtonWidget.builder(autoRescueLabel(), button -> {
                 autoEnabled = !autoEnabled; button.setMessage(autoRescueLabel());
                 savePersistentSettings();
             }).dimensions(center - 145, 88, 290, 20).build());
@@ -4675,7 +4676,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             addHpSetting(center, 124, false);
             addHpSetting(center, 214, true);
 
-            addDrawableChild(ButtonWidget.builder(armorBreakLabel(), button -> {
+            addScrollable(ButtonWidget.builder(armorBreakLabel(), button -> {
                 armorBreakRescueEnabled = !armorBreakRescueEnabled;
                 button.setMessage(armorBreakLabel());
                 Arrays.fill(previousArmorPresent, false);
@@ -4705,9 +4706,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                 }
             });
-            addDrawableChild(valueField);
-            addDrawableChild(slider);
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
+            addScrollable(valueField);
+            addScrollable(slider);
+            addScrollable(ButtonWidget.builder(Text.literal("Сбросить"), button -> {
                 int reset = withTotem ? 9 : 12;
                 if (withTotem) autoRescueWithTotemHp = reset; else autoRescueNoTotemHp = reset;
                 valueField.setText(Integer.toString(reset));
@@ -4723,76 +4724,76 @@ public final class AutoFarexPull implements ClientModInitializer {
         private Text spyModeLabel() { return Text.literal("SpyMode (удержание Shift): " + (spyMode ? "ВКЛ" : "ВЫКЛ")); }
 
         private void initHost(int center) {
-            addHostScrollable(ButtonWidget.builder(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 locationWatchdogEnabled = !locationWatchdogEnabled; button.setMessage(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!locationWatchdogEnabled) abortReturn(client);
                 savePersistentSettings();
             }).dimensions(center - 145, 50, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 74, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullCreativeRefillEnabled = !postPullCreativeRefillEnabled;
                 button.setMessage(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 266, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
                 postPullCreativeRefillCount = switch (postPullCreativeRefillCount) { case 4 -> 8; case 8 -> 16; default -> 4; };
                 button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
                 savePersistentSettings();
             }).dimensions(center - 145, 290, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
                 postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
                 button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 338, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
                 postPullHealingMaxThrows = switch (postPullHealingMaxThrows) { case 4 -> 8; case 8 -> 12; default -> 4; };
                 button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
                 savePersistentSettings();
             }).dimensions(center - 145, 362, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 homeCooldownSharingEnabled = !homeCooldownSharingEnabled;
                 button.setMessage(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!homeCooldownSharingEnabled) activeCooldownQuorum = null;
                 savePersistentSettings();
             }).dimensions(center - 145, 386, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
                 button.setMessage(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 218, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
                 antiAfkReminderIntervalMillis = switch ((int) (antiAfkReminderIntervalMillis / 60000L)) { case 5 -> 10 * 60_000L; case 10 -> 15 * 60_000L; case 15 -> 30 * 60_000L; default -> 5 * 60_000L; };
                 button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
                 savePersistentSettings();
             }).dimensions(center - 145, 242, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 194, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 122, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 98, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicBlockBreakAlertsEnabled = !panicBlockBreakAlertsEnabled;
                 button.setMessage(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 314, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(autoHostLabel(), button -> {
+            addScrollable(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
                 savePersistentSettings();
             }).dimensions(center - 145, 146, 290, 20).build());
-            addHostScrollable(ButtonWidget.builder(spyModeLabel(), button -> {
+            addScrollable(ButtonWidget.builder(spyModeLabel(), button -> {
                 spyMode = !spyMode; button.setMessage(spyModeLabel());
                 savePersistentSettings();
             }).dimensions(center - 145, 170, 290, 20).build());
@@ -4801,26 +4802,28 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
+            if (maxContentScroll() > 0) context.drawTextWithShadow(textRenderer,
+                    Text.literal("Прокрутка: колесо мыши"), 12, height - 48, 0xFFAAAAAA);
             if ("general".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFFFF);
+                drawContentText(context, Text.literal("Relay-сервер для поиска и интернет-комнат:"), width / 2 - 145, 78, 0xFFFFFFFF);
                 String visibleRoom = HOST_RUNNING.get()
                         ? (hostRelayRoom == null ? relayRoomCode : hostRelayRoom)
                         : ("CLIENT".equals(savedRole) ? savedClientRoom : relayRoomCode);
                 String connectionState = HOST_RUNNING.get()
                         ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
                         : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
-                context.drawCenteredTextWithShadow(textRenderer,
+                drawContentCenteredText(context,
                         Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
                         width / 2, 154, 0xFFFFFFFF);
-                context.drawCenteredTextWithShadow(textRenderer,
+                drawContentCenteredText(context,
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
                         width / 2, 202, 0xFFFFFFFF);
             } else if ("client".equals(tab)) {
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFFFF);
+                drawContentText(context, Text.literal("Спасение, если тотема нет в инвентаре"), width / 2 - 145, 124, 0xFFFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 166, "Без тотема: ", autoRescueNoTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFFFF);
+                drawContentText(context, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
-                context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
+                drawContentText(context, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
             } else {
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Настройки поведения экземпляра AFP в роли Host"),
@@ -4831,9 +4834,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                     width / 2, height - 48, 0xFFAAAAAA);
         }
 
+        private void drawContentText(DrawContext context, Text text, int x, int baseY, int color) {
+            int y = baseY - contentScrollOffset;
+            if (y >= 60 && y < height - 62) context.drawTextWithShadow(textRenderer, text, x, y, color);
+        }
+
+        private void drawContentCenteredText(DrawContext context, Text text, int centerX, int baseY, int color) {
+            int y = baseY - contentScrollOffset;
+            if (y >= 60 && y < height - 62) context.drawCenteredTextWithShadow(textRenderer, text, centerX, y, color);
+        }
+
         private void drawHpSummary(DrawContext context, int x, int y, String prefix, int hp) {
             String hearts = (hp % 2 == 0) ? Integer.toString(hp / 2) : (hp / 2) + ".5";
-            context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, y, 0xFFFFAA55);
+            int scrolledY = y - contentScrollOffset;
+            if (scrolledY >= 60 && scrolledY < height - 62)
+                context.drawTextWithShadow(textRenderer, Text.literal(prefix + hp + " HP = ~" + hearts + " сердец"), x, scrolledY, 0xFFFFAA55);
         }
 
         private static final class HpSlider extends SliderWidget {
