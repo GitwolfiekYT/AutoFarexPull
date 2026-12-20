@@ -286,6 +286,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile CooldownQuorum activeCooldownQuorum;
     private static long lastCooldownQuorumQueryAt;
     private static String lastCooldownQuorumServerHash;
+    private static volatile String creativeCommandHint, creativeCommandHintServerHash;
     private static final Pattern HOME_COOLDOWN_DURATION = Pattern.compile("(?i)(\\d{1,4})\\s*(seconds?|secs?|s|minutes?|mins?|m|секунд\\w*|сек\\.?|минут\\w*|мин\\.?)");
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
@@ -2566,6 +2567,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (timestamp < now - 30_000L || timestamp > now + 30_000L) continue;
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null) continue;
+
+            if (event.length == 5 && "AFP_CREATIVE_HINT_V1".equals(event[0])) {
+                String hintedCommand = event[4].toLowerCase(Locale.ROOT);
+                if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
+                        || !hintedCommand.matches("[a-z0-9_]{1,32}")) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                creativeCommandHint = hintedCommand;
+                creativeCommandHintServerHash = event[3];
+                continue;
+            }
 
             if (event.length == 6 && "AFP_HOME_COOLDOWN_QUERY_V1".equals(event[0])) {
                 if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
@@ -5428,6 +5440,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (task.creativePhase != 0) {
             if (task.creativePhase == 1) {
                 if (host.isCreative()) {
+                    if (!task.creativeHintPublished && task.creativeCommandUsed != null) {
+                        publishCreativeCommandHint(task.creativeCommandUsed);
+                        task.creativeHintPublished = true;
+                    }
                     requestCreativePotionRefill(mc, task, now);
                 } else if (now - task.creativePhaseStartedAt > 3500L) {
                     task.creativePhase = 0; task.creativeProbeAttempted = true;
@@ -5521,6 +5537,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         return empty;
     }
 
+    private static void publishCreativeCommandHint(String command) {
+        RelayHostTransport relay = relayHostTransport;
+        String scope = relayServerScopeHash();
+        MinecraftClient mc = MinecraftClient.getInstance();
+        String serverHash = pearlServerFingerprint(mc);
+        if (relay == null || hostRelayRoom == null || scope == null || serverHash == null
+                || command == null || !command.matches("[a-z0-9_]{1,32}")) return;
+        String payload = "AFP_CREATIVE_HINT_V1|" + System.currentTimeMillis() + "|" + scope
+                + "|" + serverHash + "|" + command;
+        relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
+    }
+
     private static void requestCreativeModeSuggestions(MinecraftClient mc, HealingTask task) {
         if (mc == null || mc.getNetworkHandler() == null || task == null) {
             if (task != null) task.creativeProbeAttempted = true;
@@ -5580,8 +5608,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (space >= 0) value = value.substring(0, space);
                     if (value.equals("gamemode") || value.equals("gm")) roots.add(value);
                 }
-                if (roots.contains("gamemode")) task.creativeCommandCandidates.add("gamemode");
-                if (roots.contains("gm")) task.creativeCommandCandidates.add("gm");
+                String hint = creativeCommandHint;
+                if (hint != null && hint.matches("[a-z0-9_]{1,32}")
+                        && Objects.equals(creativeCommandHintServerHash, pearlServerFingerprint(mc))
+                        && roots.contains(hint)) task.creativeCommandCandidates.add(hint);
+                if (roots.contains("gamemode") && !task.creativeCommandCandidates.contains("gamemode")) task.creativeCommandCandidates.add("gamemode");
+                if (roots.contains("gm") && !task.creativeCommandCandidates.contains("gm")) task.creativeCommandCandidates.add("gm");
                 task.creativeCandidateIndex = 0;
                 if (task.creativeCommandCandidates.isEmpty()) {
                     task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
@@ -5597,6 +5629,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (creativeSuggested) {
                 task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
                 task.creativeCommandAttempted = true;
+                task.creativeCommandUsed = command;
                 task.creativePhase = 1;
                 task.creativePhaseStartedAt = System.currentTimeMillis();
                 mc.getNetworkHandler().sendChatCommand(command + " creative");
@@ -6006,7 +6039,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         int creativeCompletionId = -1, creativeSuggestionStage, creativeCandidateIndex;
         long creativeSuggestionsStartedAt;
         final List<String> creativeCommandCandidates = new ArrayList<>();
-        boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted;
+        String creativeCommandUsed;
+        boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
 
         int throwsUsed;
         boolean threwPotion;
