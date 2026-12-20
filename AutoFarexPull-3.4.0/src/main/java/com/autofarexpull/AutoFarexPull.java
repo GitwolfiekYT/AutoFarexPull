@@ -1175,7 +1175,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
-            return unresolvedOwner || !hasStasisBubbleColumn(mc.world, localStasis, 4) ? "UNKNOWN" : "EMPTY";
+            // The pearl is absent from the loaded, nearby chamber and is not in flight.
+            // A bubble column is not required for the warning: no pearl here means no stasis.
+            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) return "UNKNOWN";
@@ -1766,7 +1768,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 discoveryWorldFingerprint = worldFingerprint(mc);
             }
         }
-        if (HOST_RUNNING.get() && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
+        if (HOST_RUNNING.get() && healingTask == null && player != null && player.isAlive()
+                && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) {
             Arrays.fill(previousArmorPresent, false);
             Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
@@ -6426,6 +6429,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         host.getInventory().setSelectedSlot(hotbarSlot);
         aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
         var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
+        // Splash potions require a brief main-hand action in vanilla. Return immediately
+        // to the protocol's reserved empty hand slot after the interaction is sent.
+        host.getInventory().setSelectedSlot(Math.max(0, Math.min(8, task.originalSlot)));
         if (result.isAccepted()) {
             task.throwsUsed++;
             task.threwPotion = true;
