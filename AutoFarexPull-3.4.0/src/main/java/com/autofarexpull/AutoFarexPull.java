@@ -1707,7 +1707,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!displaced && !homeRecoveryActive) {
                         trustedRejoinCheckPending = false;
                     } else if (displaced && reconnectStateDetectionEnabled) {
-                        setMinecraftReconnectState("LOCATION_MISMATCH",
+                        boolean lobbyWasDetected = "LOBBY".equals(minecraftReconnectState);
+                        if (!lobbyWasDetected) setMinecraftReconnectState("LOCATION_MISMATCH",
                                 "После переподключения обнаружено смещение от последней доверенной позиции. Проверяю безопасный возврат.");
                         boolean walkableDrift = sameDimension
                                 && Math.abs(mc.player.getX() - lastObservedPosition.x) <= 24.0
@@ -1719,7 +1720,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             hostAnchor = lastObservedPosition;
                             hostAnchorDimension = lastObservedDimension;
                             feedback("Небольшое смещение после переподключения. Возвращаюсь пешком к сохранённым XYZ.", "yellow");
-                        } else if (!walkableDrift && mc.currentScreen == null && !homeRecoveryActive) {
+                        } else if (!walkableDrift && mc.currentScreen == null && !homeRecoveryActive && !lobbyWasDetected) {
                             startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
                         }
                     }
