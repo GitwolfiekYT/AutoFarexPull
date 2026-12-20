@@ -3850,7 +3850,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             rememberedRouteFallback = !matches.isEmpty();
         }
         if (lobbySelectorRouteClickIssued) return;
-        boolean uniqueSavedMatch = matches.size() == 1;
         List<net.minecraft.screen.slot.Slot> candidates = new ArrayList<>();
         if (!matches.isEmpty()) candidates.addAll(matches);
         for (var entry : serverEntries) if (!candidates.contains(entry)) candidates.add(entry);
@@ -3882,9 +3881,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         String targetLabel = target.getStack().getName().getString();
+        boolean selectedSavedMatch = matches.size() == 1 && matches.get(0).id == target.id;
         lobbySelectorTried.add(targetKey);
         lobbyMenuEntryCurrentKey = targetKey;
-        lobbyMenuEntryCurrentExact = uniqueSavedMatch;
+        lobbyMenuEntryCurrentExact = selectedSavedMatch;
         lobbySelectorRouteClickIssued = true;
         lobbySelectorRouteClickAt = System.currentTimeMillis();
         lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
@@ -3893,7 +3893,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         pendingLobbyRouteMenuTitle = menuTitle;
         pendingLobbyRouteSlot = target.id;
         mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
-        feedback(uniqueSavedMatch
+        feedback(selectedSavedMatch
                 ? (rememberedRouteFallback
                     ? "[Minecraft Reconnect] Проверяю ранее подтверждённый пункт меню: «" + targetLabel + "»."
                     : "[Minecraft Reconnect] Найдено единственное совпадение с сохранённым сервером: «" + targetLabel + "». Проверяю результат.")
