@@ -150,6 +150,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean rescueInteractionActive;
     private static volatile Vec3d hostAnchor;
     private static volatile RegistryKey<World> hostAnchorDimension;
+    private static RescueNavigation watchdogNavigation;
+    private static Vec3d watchdogNavigationTarget;
+    private static final Set<BlockPos> watchdogBlockedDoors = new HashSet<>();
+    private static int watchdogReplans;
+    private static long watchdogNextPlanAt;
     private static volatile boolean returningToAnchor;
     private static float returnSavedYaw;
     private static float returnSavedPitch;
@@ -5243,8 +5248,132 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     /** Walks back to the position where Host was started. This is intentionally conservative. */
+    private static RescueNavigation planWatchdogNavigation(MinecraftClient mc, Vec3d target, double maxStep) {
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || mc.world == null || target == null) return null;
+        Vec3d origin = player.getEntityPos();
+        double distance = origin.distanceTo(target);
+        double dy = target.y - origin.y;
+        boolean finalApproach = distance <= maxStep + 2.0 && Math.abs(dy) <= 6.0;
+        Vec3d waypoint = target;
+        if (!finalApproach) {
+            double move = Math.min(maxStep, Math.max(0.0, distance - 1.0));
+            double factor = distance <= 0.001 ? 0.0 : move / distance;
+            double vertical = Math.max(-4.0, Math.min(4.0, dy * factor));
+            waypoint = new Vec3d(origin.x + (target.x - origin.x) * factor,
+                    origin.y + vertical, origin.z + (target.z - origin.z) * factor);
+        }
+        List<BlockPos> goals = new ArrayList<>();
+        if (finalApproach) {
+            BlockPos center = BlockPos.ofFloored(target);
+            if (canStandAt(mc.world, center)) goals.add(center.toImmutable());
+            for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                BlockPos candidate = center.offset(direction);
+                if (canStandAt(mc.world, candidate)
+                        && Vec3d.ofCenter(candidate).squaredDistanceTo(target) <= 1.0
+                        && !goals.contains(candidate)) goals.add(candidate.toImmutable());
+            }
+        } else {
+            BlockPos center = BlockPos.ofFloored(waypoint);
+            for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+                for (int offsetY : new int[]{0, 1, -1}) {
+                    BlockPos candidate = center.offset(direction).add(0, offsetY, 0);
+                    if (canStandAt(mc.world, candidate) && !goals.contains(candidate))
+                        goals.add(candidate.toImmutable());
+                }
+            }
+        }
+        if (goals.isEmpty()) return null;
+        List<BlockPos> path = findRescuePath(mc.world, player, player.getBlockPos(), goals, watchdogBlockedDoors);
+        if (path.isEmpty()) return null;
+        RescueNavigation nav = new RescueNavigation(
+                new RescueRequest("HOST", BlockPos.ofFloored(target), "Location Watchdog return"),
+                origin, player.getBlockPos().toImmutable(), mc.world.getRegistryKey(),
+                player.getYaw(), player.getPitch(), goals, path, false);
+        nav.blockedDoors.addAll(watchdogBlockedDoors);
+        return nav;
+    }
+
+    private static void failWatchdogNavigation(MinecraftClient mc, String reason) {
+        releaseReturnKeys(mc);
+        watchdogNavigation = null;
+        watchdogNavigationTarget = null;
+        if (++watchdogReplans >= 3) {
+            broadcastHostAlert("Location Watchdog: Farex не смог безопасно вернуться к доверенной XYZ-позиции после трёх попыток. Причина: "
+                    + reason + ". Возможное принудительное смещение или препятствие; атакующий не установлен.");
+            watchdogReplans = 0;
+            watchdogBlockedDoors.clear();
+            locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
+            startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+        } else {
+            watchdogNextPlanAt = System.currentTimeMillis() + 750L;
+            feedback("Location Watchdog: безопасный маршрут не найден/заблокирован (" + watchdogReplans + "/3). Перестраиваю маршрут.", "yellow");
+        }
+    }
+
+    private static void tickWatchdogNavigation(MinecraftClient mc, ClientPlayerEntity player, long now) {
+        if (watchdogNavigationTarget == null || watchdogNavigationTarget.squaredDistanceTo(hostAnchor) > 0.01) {
+            watchdogNavigation = null;
+            watchdogNavigationTarget = hostAnchor;
+            watchdogBlockedDoors.clear();
+            watchdogReplans = 0;
+        }
+        if (watchdogNavigation == null || watchdogNavigation.path.isEmpty()
+                || watchdogNavigation.pathIndex >= watchdogNavigation.path.size()) {
+            if (now < watchdogNextPlanAt) return;
+            RescueNavigation planned = null;
+            for (double step : new double[]{18.0, 12.0, 6.0}) {
+                planned = planWatchdogNavigation(mc, hostAnchor, step);
+                if (planned != null) break;
+            }
+            if (planned == null) {
+                failWatchdogNavigation(mc, "A* не нашёл безопасный путь");
+                return;
+            }
+            watchdogNavigation = planned;
+            watchdogNavigationTarget = hostAnchor;
+            watchdogNextPlanAt = 0L;
+        }
+        RescueNavigation nav = watchdogNavigation;
+        if (nav == null || nav.pathIndex >= nav.path.size()) return;
+        BlockPos waypoint = nav.path.get(nav.pathIndex);
+        int blockedDoorCount = nav.blockedDoors.size();
+        boolean doorHandled = openDoorOnPath(mc, nav, waypoint);
+        watchdogBlockedDoors.addAll(nav.blockedDoors);
+        if (nav.blockedDoors.size() > blockedDoorCount) {
+            watchdogNavigation = null;
+            releaseReturnKeys(mc);
+            return;
+        }
+        if (doorHandled) return;
+        Vec3d currentPosition = player.getEntityPos();
+        if (nav.lastProgressPosition == null || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.005) {
+            nav.lastProgressPosition = currentPosition;
+            nav.stuckTicks = 0;
+        } else if (++nav.stuckTicks >= 30) {
+            watchdogBlockedDoors.addAll(nav.blockedDoors);
+            failWatchdogNavigation(mc, "нет прогресса на текущем участке маршрута");
+            return;
+        }
+        Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+        double dx = waypointCenter.x - player.getX();
+        double dz = waypointCenter.z - player.getZ();
+        if (dx * dx + dz * dz < 0.01 && Math.abs(waypointCenter.y - player.getY()) < 0.25) {
+            nav.pathIndex++;
+            watchdogReplans = 0;
+            releaseReturnKeys(mc);
+            if (nav.pathIndex >= nav.path.size()) watchdogNavigation = null;
+            return;
+        }
+        aimHorizontallyAt(player, waypointCenter);
+        mc.options.forwardKey.setPressed(true);
+        mc.options.sprintKey.setPressed(false);
+        mc.options.jumpKey.setPressed(waypoint.getY() > player.getBlockPos().getY()
+                || player.horizontalCollision || (player.isTouchingWater() && waypoint.getY() > player.getBlockPos().getY()));
+    }
+
     private static void tickReturnToAnchor(MinecraftClient mc) {
-        ClientPlayerEntity p = mc.player;
+        ClientPlayerEntity player = mc.player;
         if (!locationWatchdogEnabled) {
             if (returningToAnchor) abortReturn(mc);
             return;
@@ -5253,12 +5382,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || p == null || mc.world == null) {
+        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive
+                || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
         if (hostAnchor == null || hostAnchorDimension == null) {
-            hostAnchor = new Vec3d(p.getX(), p.getY(), p.getZ());
+            if (!player.isOnGround() && !player.isTouchingWater()) return;
+            hostAnchor = new Vec3d(player.getX(), player.getY(), player.getZ());
             hostAnchorDimension = mc.world.getRegistryKey();
             feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
         }
@@ -5268,57 +5399,52 @@ public final class AutoFarexPull implements ClientModInitializer {
                 startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             return;
         }
-        if (p.hasVehicle() || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
+        if (player.hasVehicle()) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        double dx = hostAnchor.x - p.getX(), dy = hostAnchor.y - p.getY(), dz = hostAnchor.z - p.getZ();
-        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        // Sudden teleports are handled by trackHomeRecoveryTrigger using the last observed
-        // live position. Gradual movement away from the anchor is treated as ordinary drift:
-        // steer back first and escalate only after repeated no-progress observations.
-        if (distance <= 0.65) {
+        if (mc.currentScreen != null) {
+            if (returningToAnchor) releaseReturnKeys(mc);
+            return;
+        }
+        double distance = player.getEntityPos().distanceTo(hostAnchor);
+        if (distance <= 0.9) {
             if (returningToAnchor) {
                 releaseReturnKeys(mc);
-                p.setYaw(returnSavedYaw); p.setPitch(returnSavedPitch);
+                player.setYaw(returnSavedYaw);
+                player.setPitch(returnSavedPitch);
                 feedback("Farex вернулся на исходную позицию.", "green");
             }
             returningToAnchor = false;
-            anchorLastDistance = -1.0; anchorNoProgressSince = 0L; locationWatchdogFailures = 0;
+            watchdogNavigation = null;
+            watchdogNavigationTarget = null;
+            watchdogBlockedDoors.clear();
+            watchdogReplans = 0;
+            watchdogNextPlanAt = 0L;
+            anchorLastDistance = -1.0;
+            anchorNoProgressSince = 0L;
+            locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
             return;
         }
-        long watchdogNow = System.currentTimeMillis();
         if (!returningToAnchor) {
-            returningToAnchor = true; returnSavedYaw = p.getYaw(); returnSavedPitch = p.getPitch();
-            anchorLastDistance = distance; anchorNoProgressSince = watchdogNow;
-            feedback("Farex смещён. Возвращаюсь на исходную позицию...", "yellow");
-        } else if (anchorLastDistance < 0.0 || distance < anchorLastDistance - 0.05) {
-            anchorLastDistance = distance; anchorNoProgressSince = watchdogNow;
-        } else if (anchorNoProgressSince > 0L && watchdogNow - anchorNoProgressSince >= 8000L) {
-            locationWatchdogFailures++;
-            anchorNoProgressSince = watchdogNow; anchorLastDistance = distance;
-            feedback("Location Watchdog: не удаётся вернуться к ожидаемой XYZ-позиции (сбой " + locationWatchdogFailures + "/3).", "yellow");
-            if (locationWatchdogFailures >= 3) {
-                broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Farex трижды подряд не смог вернуться к ожидаемой XYZ-позиции. Причина: препятствие, принудительное смещение или вмешательство игрока.");
-                locationWatchdogFailures = 0;
-                locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
-                abortReturn(mc);
-                startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
-                return;
-            }
+            returningToAnchor = true;
+            returnSavedYaw = player.getYaw();
+            returnSavedPitch = player.getPitch();
+            feedback("Farex смещён. Прокладываю безопасный маршрут к исходной позиции...", "yellow");
         }
-        float targetYaw = (float)(Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        p.setYaw(targetYaw);
-        p.setPitch(0.0f);
-        mc.options.forwardKey.setPressed(true);
-        mc.options.sprintKey.setPressed(false);
-        // Jump only when an obstacle is directly ahead and the player is grounded.
-        if (p.isTouchingWater()) mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.2 || p.horizontalCollision);
-        else mc.options.jumpKey.setPressed(hostAnchor.y > p.getY() + 0.35 || p.horizontalCollision);
+        if (player.isTouchingWater()) {
+            // Water movement is not represented reliably by the solid-floor A* graph.
+            aimHorizontallyAt(player, hostAnchor);
+            mc.options.forwardKey.setPressed(true);
+            mc.options.sprintKey.setPressed(false);
+            mc.options.jumpKey.setPressed(hostAnchor.y > player.getY() + 0.2);
+            return;
+        }
+        tickWatchdogNavigation(mc, player, System.currentTimeMillis());
     }
 
-    private static void releaseReturnKeys(MinecraftClient mc) {
+        private static void releaseReturnKeys(MinecraftClient mc) {
         mc.options.forwardKey.setPressed(false); mc.options.jumpKey.setPressed(false);
         mc.options.sprintKey.setPressed(false);
     }
@@ -5327,6 +5453,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         releaseReturnKeys(mc);
         if (mc.player != null) { mc.player.setYaw(returnSavedYaw); mc.player.setPitch(returnSavedPitch); }
         returningToAnchor = false;
+        watchdogNavigation = null;
+        watchdogNavigationTarget = null;
+        watchdogBlockedDoors.clear();
+        watchdogReplans = 0;
+        watchdogNextPlanAt = 0L;
     }
 
     private static boolean isValidStasisBlock(BlockState state) {
