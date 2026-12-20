@@ -603,9 +603,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             long now = System.currentTimeMillis();
             if (mc == null || mc.player == null || mc.world == null || !stasisWarningEnabled || now > stasisWarningVisibleUntil) return;
             Text warning = Text.literal("Ваш эндер жемчуг не находится в стазис камере!")
-                    .styled(style -> style.withBold(true).withColor(0xFFFF5555));
+                    .styled(style -> style.withBold(true).withColor(0xFFAA0000));
             drawContext.drawCenteredTextWithShadow(mc.textRenderer, warning,
-                    mc.getWindow().getScaledWidth() / 2, mc.getWindow().getScaledHeight() / 2 - 18, 0xFFFF5555);
+                    mc.getWindow().getScaledWidth() / 2, 18, 0xFFAA0000);
         });
         System.out.println(TAG + "All-In-One initialized");
     }
