@@ -1971,6 +1971,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null
+                && !hubReplayActive && !hubRecoveryTriggered
                 && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) {
