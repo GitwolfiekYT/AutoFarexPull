@@ -1522,8 +1522,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 tickLobbyHubFallback(mc);
                 if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
                         && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
-                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending
-                        && (!reconnectHubFallbackAttempted || reconnectHubRetryUsed))
+                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
                     tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
@@ -3681,7 +3680,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else if (roots.contains("lobby")) selected = "lobby";
             }
             if (selected == null || mc.player == null || mc.getNetworkHandler() == null) {
-                feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Ничего не отправляю; требуется ручное восстановление.", "red");
+                lobbyRouteVerificationStartedAt = 0L;
+                lobbyRouteVerificationHandled = false;
+                lobbySelectorRouteClickIssued = false;
+                lobbySelectorMenuDetected = false;
+                lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
+                feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Перехожу к другим найденным селекторам; случайные команды не отправляю.", "yellow");
                 return;
             }
             reconnectHubCommandInFlight = selected;
@@ -3698,7 +3702,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (reconnectHubSuggestionsPending && System.currentTimeMillis() - reconnectHubSuggestionsStartedAt > 5000L) {
             reconnectHubSuggestionsPending = false;
             reconnectHubCompletionId = -1;
-            feedback("[Minecraft Reconnect] Сервер не ответил на TAB-запрос команд. Автоматический fallback остановлен.", "red");
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
+            lobbySelectorRouteClickIssued = false;
+            lobbySelectorMenuDetected = false;
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
+            feedback("[Minecraft Reconnect] Сервер не ответил на TAB-запрос команд. Проверяю другие найденные селекторы.", "yellow");
         }
         if (reconnectHubCommandInFlight == null || reconnectHubVerificationDeadline == 0L) return;
         if (isTrustedReconnectLocation(mc)) {
@@ -3749,7 +3758,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         setMinecraftReconnectState("LOCATION_MISMATCH",
                 "Команда /" + attempted + " отправлена один раз, но возврат не подтверждён. Повторять её автоматически не буду.");
-        feedback("[Minecraft Reconnect] Fallback /" + attempted + " не подтвердил восстановление за 12 секунд. Автоматические повторы остановлены.", "red");
+        lobbyRouteVerificationStartedAt = 0L;
+        lobbyRouteVerificationHandled = false;
+        lobbySelectorRouteClickIssued = false;
+        lobbySelectorMenuDetected = false;
+        lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
+        feedback("[Minecraft Reconnect] Fallback /" + attempted + " не подтвердил восстановление. Перехожу к другим найденным селекторам без повторной команды.", "yellow");
     }
 
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
