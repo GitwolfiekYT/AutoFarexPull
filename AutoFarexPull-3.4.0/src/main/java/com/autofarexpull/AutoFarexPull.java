@@ -2595,8 +2595,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final Map<String, RelayVirtualConnection> clients = new ConcurrentHashMap<>();
         private final Map<String, PublicKey> busPeerKeys = new ConcurrentHashMap<>();
         private final StringBuilder fragments = new StringBuilder();
-        private KeyPair busKeyPair;
-        private String busScope;
+        private volatile KeyPair busKeyPair;
+        private volatile String busScope;
         private long lastBusScopeRefreshAt;
         void connect(URI uri) throws Exception {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
@@ -2724,7 +2724,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             byte[] nonce = new byte[12]; RANDOM.nextBytes(nonce);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
-            cipher.updateAAD(busAad(eventId, hostRelayRoom, targetRoom));
+            cipher.updateAAD(busAad(eventId, hostRelayRoom, targetRoom).getBytes(StandardCharsets.UTF_8));
             byte[] encrypted = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             byte[] packed = new byte[nonce.length + encrypted.length];
             System.arraycopy(nonce, 0, packed, 0, nonce.length);
@@ -2747,7 +2747,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 byte[] ciphertext = Arrays.copyOfRange(packed, 12, packed.length);
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, nonce));
-                cipher.updateAAD(busAad(eventId, originRoom, hostRelayRoom));
+                cipher.updateAAD(busAad(eventId, originRoom, hostRelayRoom).getBytes(StandardCharsets.UTF_8));
                 return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
             } catch (Exception ignored) { return null; }
         }
