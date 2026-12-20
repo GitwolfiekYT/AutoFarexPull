@@ -5685,11 +5685,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         return player.getAbilities().allowModifyWorld ? "survival" : "adventure";
     }
 
-    private static String creativeRestoreCommand(HealingTask task) {
+    private static String creativeModeCommand(HealingTask task, String mode) {
         String root = task != null && task.creativeCommandUsed != null
                 && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
                 ? task.creativeCommandUsed : "gamemode";
-        return root + " " + (task == null ? "survival" : task.originalGameModeCommand);
+        return root + " " + mode;
+    }
+
+    private static String creativeRestoreCommand(HealingTask task) {
+        return creativeModeCommand(task, task == null ? "survival" : task.originalGameModeCommand);
     }
 
     private static void startPostRescueHealing(String targetName) {
@@ -5846,7 +5850,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
                 task.stopAfterScreenCloseMessage = stopMessage;
-                if (task.creativeCommandAttempted && mc.getNetworkHandler() != null
+                if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
                         && !currentGameModeCommand(host).equals(task.originalGameModeCommand))
                     mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                 if (task.approachNavigation != null) releaseReturnKeys(mc);
@@ -5915,18 +5919,24 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (task.creativePhase == 2) {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
-                    if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
-                        mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
+                    if (!"survival".equals(currentGameModeCommand(host))) {
+                        mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
+                        task.survivalModeSwitchAttempted = true;
                         task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
-                        feedback("Зелья получены. Возвращаю исходный режим перед бросками.", "aqua");
-                    } else { task.creativePhase = 0; task.creativeProbeAttempted = true; }
+                        feedback("Зелья получены. Перехожу в Survival перед бросками.", "aqua");
+                    } else {
+                        if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
+                        task.creativePhase = 0; task.creativeProbeAttempted = true;
+                    }
                     return false;
                 }
                 if (now - task.creativePhaseStartedAt > 3500L) {
-                    if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
-                        mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
+                    if (!"survival".equals(currentGameModeCommand(host))) {
+                        mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
+                        task.survivalModeSwitchAttempted = true;
                         task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
                     } else {
+                        if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
                         task.creativePhase = 0; task.creativeProbeAttempted = true;
                         feedback("Сервер не выдал зелья командой /give. Пополнение пропущено.", "yellow");
                     }
@@ -5934,14 +5944,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return false;
             }
             if (task.creativePhase == 3) {
-                if (currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
+                if ("survival".equals(currentGameModeCommand(host))) {
                     task.creativePhase = 0; task.creativeProbeAttempted = true;
-                    feedback("Исходный игровой режим восстановлен.", "green");
+                    if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
+                    feedback("Survival подтверждён. Продолжаю лечение; исходный режим верну после операции.", "green");
                 } else if (now - task.creativePhaseStartedAt > 1200L && task.creativeRestoreAttempts < 3) {
                     task.creativeRestoreAttempts++; task.creativePhaseStartedAt = now;
-                    mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
+                    task.survivalModeSwitchAttempted = true;
+                    mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
                 } else if (now - task.creativePhaseStartedAt > 4500L) {
-                    finishPostRescueHealing(mc, "Не удалось подтвердить возврат в исходный игровой режим. Проверьте режим вручную.");
+                    finishPostRescueHealing(mc, "Не удалось подтвердить переход в Survival. Лечение остановлено.");
                     return true;
                 }
                 return false;
@@ -6109,10 +6121,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         int amount = Math.min(postPullCreativeRefillCount, countEmptyMainInventorySlots(player));
         if (amount <= 0) {
             feedback("Creative разрешён, но в инвентаре нет свободных слотов для зелий. Ничего не выбрасываю.", "yellow");
-            if (!task.originalCreativeMode && !currentGameModeCommand(player).equals(task.originalGameModeCommand)) {
-                mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
+            if (!"survival".equals(currentGameModeCommand(player))) {
+                mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
+                task.survivalModeSwitchAttempted = true;
                 task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
-            } else task.creativePhase = 0;
+            } else {
+                if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
+                task.creativePhase = 0;
+            }
             return;
         }
         task.potionCountBeforeGive = countRegenerationTwoSplashPotions(player);
@@ -6150,7 +6166,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
-            if (task.creativeCommandAttempted && mc.getNetworkHandler() != null
+            if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
                     && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand))
                 mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
             if (mc.currentScreen == null && mc.interactionManager != null
@@ -6535,6 +6551,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final List<String> creativeCommandCandidates = new ArrayList<>();
         String creativeCommandUsed;
         String stopAfterScreenCloseMessage;
+        boolean survivalModeSwitchAttempted;
         boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
 
         int throwsUsed;
