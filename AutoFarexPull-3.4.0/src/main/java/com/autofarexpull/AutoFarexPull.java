@@ -4152,7 +4152,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && normalizeReconnectLabel(menuTitle).equals(normalizeReconnectLabel(rememberedLobbyRouteMenuTitle))) {
             String rememberedLabel = normalizeReconnectLabel(rememberedLobbyRouteLabel);
             for (var slot : serverEntries) {
-                if (normalizeReconnectLabel(itemDisplayContext(slot.getStack())).equals(rememberedLabel))
+                if (normalizeReconnectLabel(slot.getStack().getName().getString()).equals(rememberedLabel)
+                        || normalizeReconnectLabel(itemDisplayContext(slot.getStack())).equals(rememberedLabel))
                     matches.add(slot);
             }
             rememberedRouteFallback = !matches.isEmpty();
