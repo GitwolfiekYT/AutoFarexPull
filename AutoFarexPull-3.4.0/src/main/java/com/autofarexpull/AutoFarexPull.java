@@ -5027,7 +5027,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // A due advertisement waits while Minecraft is disconnected or reconnecting.
         if (mc == null || mc.player == null || mc.world == null || mc.getNetworkHandler() == null) return;
         String message = advertisementMessage.length() > 256 ? advertisementMessage.substring(0, 256) : advertisementMessage;
-        message = message.replace('\\n', ' ').replace('\\r', ' ');
+        message = message.replace((char) 10, ' ').replace((char) 13, ' ');
         mc.getNetworkHandler().sendChatMessage(message);
         advertisementNextSendAt = now + advertisementIntervalMillis();
     }
@@ -5064,7 +5064,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             });
             addDrawableChild(messageField);
 
-            intervalField = new TextFieldWidget(textRenderer, center - 115, 178, 70, 20, Text.literal("Интервал"));
+            intervalField = new TextFieldWidget(textRenderer, center - 115, 190, 70, 20, Text.literal("Интервал"));
             intervalField.setMaxLength(2);
             intervalField.setText(Integer.toString(selectedInterval));
             intervalField.setChangedListener(value -> {
@@ -5087,9 +5087,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 advertisementIntervalUnit = selectedUnit;
                 button.setMessage(Text.literal(selectedUnit));
                 savePersistentSettings();
-            }).dimensions(center + 5, 178, 110, 20).build());
+            }).dimensions(center + 5, 190, 110, 20).build());
 
-            intervalSlider = new AdvertisementIntervalSlider(center - 115, 210, 230, 20,
+            intervalSlider = new AdvertisementIntervalSlider(center - 115, 222, 230, 20,
                     (selectedInterval - 1) / 59.0);
             addDrawableChild(intervalSlider);
 
@@ -5115,9 +5115,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (messageField != null && messageField.getText().length() >= 256) {
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Превышен лимит текста в Minecraft").styled(style -> style.withColor(0xFFFF5555)),
-                        width / 2, 153, 0xFFFF5555);
+                        width / 2, 158, 0xFFFF5555);
             }
-            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 160, 0xFFAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 176, 0xFFAAAAAA);
         }
 
         @Override public void close() {
