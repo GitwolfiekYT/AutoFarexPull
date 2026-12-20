@@ -359,6 +359,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String reconnectHubCommandStartDimension;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
+    private static boolean hubHomeCommandPending;
+    private static long hubHomeCommandStartedAt;
     private static Vec3d homeRecoveryTarget;
     private static RegistryKey<World> homeRecoveryDimension;
     private static Vec3d homeRecoveryCommandStartPosition;
@@ -1775,6 +1777,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void handleAlreadyAtHubHostAnchor(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) return;
         homeRecoveryActive = false;
+        hubHomeCommandPending = false;
         homeRecoveryWalkPending = false;
         homeRecoveryDeathPending = false;
         homeRecoveryCommandIssued = false;
@@ -1815,17 +1818,27 @@ public final class AutoFarexPull implements ClientModInitializer {
         Vec3d target = HubSessionRecorder.hostPosition();
         String savedDimension = HubSessionRecorder.hostDimension();
         Identifier dimensionId = savedDimension == null || savedDimension.isBlank() ? null : Identifier.tryParse(savedDimension);
-        if (mc == null || mc.player == null || target == null || dimensionId == null) {
-            if (mc != null && mc.getNetworkHandler() != null) {
-                mc.getNetworkHandler().sendChatCommand("home");
-                feedback("Hub Recovery: не удалось прочитать Host Anchor. Отправляю /home как запасной возврат.", "yellow");
-            }
+        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) return;
+        if (target == null || dimensionId == null) {
+            mc.getNetworkHandler().sendChatCommand("home");
+            feedback("Hub Recovery: Host Anchor неизвестен. Отправляю /home.", "yellow");
             return;
         }
-        if (!homeRecoveryActive) {
-            startHomeRecovery(mc, target, RegistryKey.of(RegistryKeys.WORLD, dimensionId));
-            feedback("Hub Recovery: Action Replay не подходит для текущей точки. Запускаю Home Recovery.", "yellow");
-        }
+        if (homeRecoveryActive || hubHomeCommandPending) return;
+        homeRecoveryTarget = target;
+        homeRecoveryDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
+        homeRecoveryActive = true;
+        hubHomeCommandPending = true;
+        hubHomeCommandStartedAt = System.currentTimeMillis();
+        homeRecoveryCommandIssued = false;
+        homeRecoveryCooldownPending = false;
+        homeRecoverySuggestionsPending = false;
+        homeRecoveryTabFallbackRequested = false;
+        homeRecoveryCompletionId = -1;
+        homeRecoveryCommandStartPosition = mc.player.getEntityPos();
+        homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
+        mc.getNetworkHandler().sendChatCommand("home");
+        feedback("Hub Recovery: координаты HUB не совпали. Сначала пробую /home; если он не вернёт на Host Anchor, включу обычный Home Recovery.", "yellow");
     }
 
     private static void tickMinecraftReconnect(MinecraftClient mc) {
@@ -2313,7 +2326,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
-        if (homeRecoveryActive) return;
+        if (homeRecoveryActive && !hubHomeCommandPending) return;
+        hubHomeCommandPending = false;
+        homeRecoveryActive = false;
         if (target == null || dimension == null) {
             // Missing anchor data is not evidence of an attack and must not count as a
             // failed recovery cycle. Wait before reporting again; never invent XYZ/home.
@@ -2475,8 +2490,32 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickHomeRecovery(MinecraftClient mc) {
-        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
+        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; hubHomeCommandPending = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
         if (!homeRecoveryActive || healingTask != null || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
+        if (hubHomeCommandPending) {
+            boolean reachedHost = mc.world != null && homeRecoveryDimension != null
+                    && homeRecoveryDimension.equals(mc.world.getRegistryKey())
+                    && homeRecoveryTarget != null
+                    && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 1.0
+                    && canStandAt(mc.world, mc.player.getBlockPos());
+            if (reachedHost) {
+                hubHomeCommandPending = false;
+                handleAlreadyAtHubHostAnchor(mc);
+                feedback("Hub Recovery: команда /home вернула Farex точно на Host Anchor.", "green");
+                return;
+            }
+            if (System.currentTimeMillis() - hubHomeCommandStartedAt < 5000L) return;
+            hubHomeCommandPending = false;
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryTabFallbackRequested = false;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryNames = List.of();
+            homeRecoveryIndex = 0;
+            feedback("Hub Recovery: /home не вернул на Host Anchor. Перехожу к проверенному Home Recovery.", "yellow");
+            startHomeRecovery(mc, homeRecoveryTarget, homeRecoveryDimension);
+            return;
+        }
         if (!homeRecoveryTabFallbackRequested) {
             requestHomeRecoverySuggestions(mc);
             return;
@@ -7321,6 +7360,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Reset its in-flight state before Doctor starts so it cannot issue /home
         // immediately after the healing phase finishes.
         homeRecoveryActive = false;
+        hubHomeCommandPending = false;
         homeRecoveryCommandIssued = false;
         homeRecoveryCooldownPending = false;
         homeRecoverySuggestionsPending = false;
