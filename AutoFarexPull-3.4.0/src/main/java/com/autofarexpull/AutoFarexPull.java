@@ -4169,7 +4169,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             double dy = Math.abs(mc.player.getY() - hubTargetY);
             double dz = Math.abs(mc.player.getZ() - hubTargetZ);
             boolean walkableDrift = dx <= 24.0 && dz <= 24.0 && dy <= 6.0;
-            if (!walkableDrift) {
+            if (!walkableDrift && !forcedAnchorReturnPending) {
                 hubRecoveryTriggered = true;
                 startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
             }
@@ -6132,7 +6132,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     doctorLastRescuedOwner = nav.request.owner;
                     doctorLastRescuedPos = nav.request.pos.toImmutable();
                     doctorDuplicateBlockUntil = Long.MAX_VALUE;
-                    RESCUE_QUEUE.removeIf(queued -> queued.owner.equalsIgnoreCase(nav.request.owner)
+                    RESCUE_QUEUE.removeIf(queued -> queued.owner != null && nav.request.owner != null
+                            && queued.owner.equalsIgnoreCase(nav.request.owner)
                             && Objects.equals(queued.pos, nav.request.pos));
                     String healingTarget = "HOST".equalsIgnoreCase(nav.request.owner)
                             ? player.getGameProfile().name() : nav.request.owner;
