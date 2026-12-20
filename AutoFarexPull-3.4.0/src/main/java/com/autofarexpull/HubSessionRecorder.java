@@ -350,7 +350,9 @@ public final class HubSessionRecorder {
         frame.dimension = dimension(mc);
         frame.slot = player.getInventory().getSelectedSlot();
         frame.item = itemId(player.getMainHandStack());
-        frame.count = player.getMainHandStack().getCount();\n        frame.offhandItem = itemId(player.getOffHandStack());\n        frame.offhandCount = player.getOffHandStack().getCount();
+        frame.count = player.getMainHandStack().getCount();
+        frame.offhandItem = itemId(player.getOffHandStack());
+        frame.offhandCount = player.getOffHandStack().getCount();
         String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                 ? "none" : mc.currentScreen.getClass().getName();
         if (!currentScreen.equals(lastScreen)) {
