@@ -7241,9 +7241,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         float healingGoal = maxHealth * 0.90f;
         if (currentTargetHealth >= healingGoal && !task.postHealingRefillInProgress) {
             task.allowPostHealingRefill = true;
-            finishPostRescueHealing(mc, "Doctor: здоровье " + task.targetName + " восстановлено до "
-                    + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/"
-                    + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP (цель 90%).");
+            finishPostRescueHealing(mc, "Doctor: здоровье " + task.targetName + " подтверждено на уровне "
+                    + String.format(Locale.ROOT, "%.1f", currentTargetHealth) + "/"
+                    + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP (цель 90%, по актуальному отчёту клиента).");
             return healingTask == null;
         }
         if (!task.postHealingRefillInProgress && task.throwsUsed >= postPullHealingMaxThrows) {
