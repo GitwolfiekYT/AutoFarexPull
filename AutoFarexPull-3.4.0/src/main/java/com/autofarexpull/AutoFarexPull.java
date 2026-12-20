@@ -3626,13 +3626,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
-        if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
-            lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
-        }
         lobbySelectorMenuDetected = false;
         clearPendingLobbyRoute();
         setMinecraftReconnectState("LOCATION_MISMATCH",
                 "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
+        if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
+            lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
+        }
         beginLobbyHubFallback(mc);
     }
 
