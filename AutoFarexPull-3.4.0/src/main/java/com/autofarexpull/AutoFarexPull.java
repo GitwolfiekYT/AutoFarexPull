@@ -709,7 +709,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             } catch (IOException e) { if (HOST_RUNNING.get()) feedback("Ошибка Host: " + e.getMessage(), "red"); }
             finally {
-                HOST_RUNNING.set(false); hostServer = null;
+                HOST_RUNNING.set(false); doctorPreparation = null; hostServer = null;
                 for (ClientPeer peer : PEERS.values()) peer.connection.close();
                 PEERS.clear();
                 RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null;
@@ -6875,10 +6875,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (prep.targetMode == null) {
             if (prep.targetIndex >= prep.targets.size()) {
                 if (!player.isCreative()) {
-                    prep.targetMode = "creative";
-                    prep.candidates = doctorModeCandidates("creative", prep.serverHash);
-                    prep.candidateIndex = 0;
-                    prep.lastCommand = null;
+                    doctorPreparation = null;
+                    feedback("Doctor: GM1 не удалось подтвердить. Farex не будет выдавать зелья и притворяться готовым к лечению.", "red");
+                    return;
                 } else {
                     int emptySlots = 0;
                     for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
