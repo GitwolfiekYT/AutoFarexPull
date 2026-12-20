@@ -6946,9 +6946,21 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void requestCreativePotionRefill(MinecraftClient mc, HealingTask task, long now) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || mc.getNetworkHandler() == null) { task.creativePhase = 0; return; }
-        int amount = Math.min(postPullCreativeRefillCount, countEmptyMainInventorySlots(player));
+        int emptySlots = countEmptyMainInventorySlots(player);
+        // Keep one empty slot reserved for the main hand even if /give inserts the
+        // first potion into the selected hotbar slot.
+        if (emptySlots <= 1) {
+            int discardSlot = findLowestValueDiscardSlot(player, player.getInventory().getSelectedSlot());
+            if (discardSlot >= 0) {
+                mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
+                        inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                emptySlots = countEmptyMainInventorySlots(player);
+                feedback("Smart Inventory: освободил дополнительный слот под лечебное зелье, сохранив пустую ведущую руку.", "yellow");
+            }
+        }
+        int amount = Math.min(postPullCreativeRefillCount, Math.max(0, emptySlots - 1));
         if (amount <= 0) {
-            feedback("Creative разрешён, но в инвентаре нет свободных слотов для зелий. Ничего не выбрасываю.", "yellow");
+            feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустой ведущей руки.", "yellow");
             if (!"survival".equals(currentGameModeCommand(player))) {
                 mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
                 task.survivalModeSwitchAttempted = true;
