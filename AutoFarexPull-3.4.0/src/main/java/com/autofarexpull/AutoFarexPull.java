@@ -255,6 +255,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long brokenArmorDetectedAt;
     private static final EquipmentSlot[] ARMOR_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     private static long lastAutoPull;
+    private static long autoRescueSuppressedUntilNanos;
     private static long lastMissingStasisNotice;
     private static KeyBinding pullKey;
     private static RestoreView restoreView;
@@ -2170,7 +2171,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean danger = !handTotem && (hasInventoryTotem
                     ? player.getHealth() <= autoRescueWithTotemHp
                     : player.getHealth() <= autoRescueNoTotemHp);
-            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
+            long now = System.nanoTime(); if (danger && now >= autoRescueSuppressedUntilNanos
+                    && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
                 lastAutoPull = now;
                 if (localStasis == null) {
                     if (now - lastMissingStasisNotice > 30_000_000_000L) {
@@ -6877,6 +6879,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (result.isAccepted()) {
                 nav.waitingForAimSync = false;
                 rescueInteractionActive = false;
+                autoRescueSuppressedUntilNanos = System.nanoTime() + 30_000_000_000L;
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
                 if (localStasis != null && localStasis.equals(nav.request.pos)
@@ -7914,7 +7917,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        if (task != null) lastAutoPull = System.nanoTime();
+        if (task != null) {
+            lastAutoPull = System.nanoTime();
+            autoRescueSuppressedUntilNanos = lastAutoPull + 30_000_000_000L;
+        }
         healingTask = null;
         if (task != null && mc != null) {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
