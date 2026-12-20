@@ -115,6 +115,14 @@ public final class HubSessionRecorder {
             if (!hostRunning) beginRecording();
         }
 
+        String currentDimension = dimension(mc);
+        if (!playback && lastDimension != null && !lastDimension.equals(currentDimension)) {
+            reconnectDecisionPending = true;
+            reconnectDecisionConsumed = false;
+            recoveryHandledForConnection = false;
+        }
+        lastDimension = currentDimension;
+
         if (playback) {
             tickPlayback(mc);
             return;
