@@ -1916,7 +1916,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else sendClient("ESCAPE");
             }
         }
-        if (HOST_RUNNING.get() && rescueNavigation == null && !RESCUE_QUEUE.isEmpty()) {
+        if (HOST_RUNNING.get() && rescueNavigation == null && pendingHealingRestoreMode == null
+                && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) {
                 aimAndInteract(mc, request);
