@@ -670,7 +670,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
-                        if (captureProfile) HubSessionRecorder.onHostStarting(mc);
+                        // Finalize the passive route for both manual Host starts and
+                        // automatic session restoration. captureProfile only controls
+                        // the separate auto-Host world profile, not Hub Recovery.
+                        HubSessionRecorder.onHostStarting(mc);
                         hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
                         hostAnchorDimension = mc.world.getRegistryKey();
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
