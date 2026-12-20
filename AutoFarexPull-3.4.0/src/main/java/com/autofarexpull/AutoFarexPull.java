@@ -4013,6 +4013,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 case "host" -> {
                     locationWatchdogEnabled = true;
+                    locationWatchdogFailures = 0;
+                    locationWatchdogNextRecoveryAt = 0L;
+                    if (returningToAnchor) abortReturn(client);
                     panicLockdownEnabled = true;
                     panicDamageAlertsEnabled = true;
                     panicBlockBreakAlertsEnabled = true;
