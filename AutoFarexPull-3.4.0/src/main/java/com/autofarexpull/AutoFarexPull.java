@@ -130,6 +130,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     // Opaque authenticated AFP 4.x host-to-host events delivered by Relay v2.
     private static final Queue<String> RELAY_GLOBAL_EVENTS = new ConcurrentLinkedQueue<>();
     private static final Map<String, Long> RELAY_GLOBAL_EVENT_SEEN = new ConcurrentHashMap<>();
+    private static final Map<String, PearlObserverQuery> PEARL_OBSERVER_QUERIES = new ConcurrentHashMap<>();
+    private static final Map<String, Long> lastPearlObserverQueryAt = new ConcurrentHashMap<>();
     private static volatile String localLogin;
     private static volatile ServerSocket hostServer;
     private static volatile String localPassword;
@@ -6035,6 +6037,21 @@ public final class AutoFarexPull implements ClientModInitializer {
             case "light_purple" -> 0xFF55FF; case "yellow" -> 0xFFFF55; default -> 0xAAAAAA;
         })), false); });
     }
+    private static final class PearlObserverQuery {
+        final String queryId, peerName, serverHash, dimension;
+        final BlockPos stasis;
+        final Vec3d candidate;
+        final long startedAt;
+        final Set<String> expectedRooms;
+        volatile String chosenRoom;
+        PearlObserverQuery(String queryId, String peerName, String serverHash, String dimension,
+                           BlockPos stasis, Vec3d candidate, long startedAt, Set<String> expectedRooms) {
+            this.queryId = queryId; this.peerName = peerName; this.serverHash = serverHash;
+            this.dimension = dimension; this.stasis = stasis.toImmutable(); this.candidate = candidate;
+            this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
+        }
+    }
+
     private static final class CooldownQuorum {
         final String queryId, scopeHash, serverHash;
         final long startedAt;
@@ -6097,6 +6114,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile String armorStatus = "UNKNOWN";
         volatile long lastTelemetryAt;
         volatile String pearlStatus = "UNKNOWN", pearlDimension = "unknown", pearlServerHash = "";
+        volatile String remotePearlStatus = "UNKNOWN";
+        volatile long lastRemotePearlAt;
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
         volatile long pingMillis = -1L, lastPingAt;
