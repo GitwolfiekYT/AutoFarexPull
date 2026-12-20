@@ -2873,6 +2873,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!"true".equals(event[14]) && !"false".equals(event[14])) continue;
                     hasCandidate = Boolean.parseBoolean(event[14]);
                 } catch (NumberFormatException ignored) { continue; }
+                if (!hasCandidate && !"-".equals(expectedPearlId)) continue;
                 String ownerName = event[6];
                 BlockPos stasis = new BlockPos(sx, sy, sz);
                 Vec3d candidate = new Vec3d(px, py, pz);
