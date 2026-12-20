@@ -713,15 +713,30 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.startsWith("PEARL|")) {
                     String[] pearl = line.split("\\|", 7);
                     if (pearl.length == 7) {
-                        peer.pearlStatus = switch (pearl[1]) { case "READY", "EMPTY", "UNKNOWN" -> pearl[1]; default -> "UNKNOWN"; };
-                        peer.remotePearlStatus = "UNKNOWN"; peer.lastRemotePearlAt = 0L;
+                        String nextStatus = switch (pearl[1]) { case "READY", "EMPTY", "UNKNOWN" -> pearl[1]; default -> "UNKNOWN"; };
+                        Vec3d nextPos = null;
+                        if ("READY".equals(nextStatus)) {
+                            try {
+                                double x = Double.parseDouble(pearl[2]), y = Double.parseDouble(pearl[3]), z = Double.parseDouble(pearl[4]);
+                                if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
+                                        && Math.abs(x) <= 30_000_000 && Math.abs(y) <= 4096 && Math.abs(z) <= 30_000_000)
+                                    nextPos = new Vec3d(x, y, z);
+                                else nextStatus = "UNKNOWN";
+                            } catch (NumberFormatException ignored) { nextStatus = "UNKNOWN"; }
+                        }
+                        boolean candidateChanged = (peer.pearlPos == null) != (nextPos == null)
+                                || (peer.pearlPos != null && nextPos != null && peer.pearlPos.squaredDistanceTo(nextPos) > 4.0);
+                        boolean verificationContextChanged = !Objects.equals(peer.pearlStatus, nextStatus)
+                                || candidateChanged || !Objects.equals(peer.pearlDimension, pearl[5])
+                                || !Objects.equals(peer.pearlServerHash, pearl[6]);
+                        if (verificationContextChanged) {
+                            peer.remotePearlStatus = "UNKNOWN";
+                            peer.lastRemotePearlAt = 0L;
+                        }
+                        peer.pearlStatus = nextStatus;
                         peer.pearlDimension = pearl[5];
                         peer.pearlServerHash = pearl[6];
-                        peer.pearlPos = null;
-                        if ("READY".equals(peer.pearlStatus)) {
-                            try { peer.pearlPos = new Vec3d(Double.parseDouble(pearl[2]), Double.parseDouble(pearl[3]), Double.parseDouble(pearl[4])); }
-                            catch (NumberFormatException ignored) { peer.pearlStatus = "UNKNOWN"; }
-                        }
+                        peer.pearlPos = nextPos;
                         peer.lastPearlAt = System.currentTimeMillis();
                     }
                 } else if (line.equals("PLAYERSINFO")) {
