@@ -237,6 +237,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean pearlAbsenceReminderSent;
     private static boolean pearlReturnReminderPending;
     private static String pearlReturnReminderServerHash;
+    private static String pearlReturnReminderDimension;
     private static long lastPearlReminderAt;
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
@@ -2048,10 +2049,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastPearlReminderAt = 0L;
                     if (pearlReturnReminderPending
                             && Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow)
-                            && (lastPearlStasisDimension == null
-                            || Objects.equals(lastPearlStasisDimension, pearlDimensionNow))) {
+                            && (pearlReturnReminderDimension == null
+                            || Objects.equals(pearlReturnReminderDimension, pearlDimensionNow))) {
                         pearlReturnReminderPending = false;
                         pearlReturnReminderServerHash = null;
+                        pearlReturnReminderDimension = null;
                         stasisWarningVisibleUntil = 0L;
                         lastStasisWarningShownAt = 0L;
                         savePersistentSettings();
@@ -2068,6 +2070,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         pearlReturnReminderPending = true;
                         if (pearlReturnReminderServerHash == null)
                             pearlReturnReminderServerHash = pearlServerHashNow;
+                        if (pearlReturnReminderDimension == null)
+                            pearlReturnReminderDimension = pearlDimensionNow;
                         lastPearlReminderAt = pearlNow;
                         boolean hasKnownLastPosition = lastPearlStasisPosition != null
                                 && Objects.equals(lastPearlStasisServerHash, pearlServerHashNow);
@@ -5090,6 +5094,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             pearlReturnReminderPending = Boolean.parseBoolean(p.getProperty("pearl.return.pending", "false"));
             pearlReturnReminderServerHash = p.getProperty("pearl.return.serverHash");
+            pearlReturnReminderDimension = p.getProperty("pearl.return.dimension");
             preferredRecoveryHome = p.getProperty("home.recovery.name");
             lastConnectedHostName = p.getProperty("discover.last.name");
             lastConnectedRoom = p.getProperty("discover.last.room");
@@ -5178,6 +5183,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             p.setProperty("pearl.return.pending", Boolean.toString(pearlReturnReminderPending));
             put(p, "pearl.return.serverHash", pearlReturnReminderServerHash);
+            put(p, "pearl.return.dimension", pearlReturnReminderDimension);
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.hubActionReplay", Boolean.toString(hubActionReplayEnabled));
             p.setProperty("host.postPullCreativeRefill.v2", Boolean.toString(postPullCreativeRefillEnabled));
@@ -6842,6 +6848,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         || "HOST".equalsIgnoreCase(nav.request.owner))) {
                     pearlReturnReminderPending = true;
                     pearlReturnReminderServerHash = pearlServerFingerprint(mc);
+                    pearlReturnReminderDimension = mc.world.getRegistryKey().getValue().toString();
                     pearlAbsenceReminderSent = false;
                     lastPearlReminderAt = 0L;
                     lastStasisWarningShownAt = 0L;
