@@ -214,7 +214,11 @@ public final class HubSessionRecorder {
         // transition away from the saved Host dimension, not by command names or GUI text.
         if (!sameHostDimension && spawnDimension != null && spawnDimension.equals(dimension(mc)) && isSpawnPosition(current)) {
             recoveryHandledForConnection = true;
-            if (!featureEnabled || events.isEmpty()) {
+            if (!featureEnabled) {
+                notify(mc, "Hub Recovery: точка HUB распознана, но запись/повтор маршрута отключены. Перехожу к Home Recovery.", "yellow");
+                return 3;
+            }
+            if (events.isEmpty()) {
                 notify(mc, "Hub Recovery: точка HUB распознана, но сохранённого маршрута нет. Перехожу к Home Recovery.", "yellow");
                 return 3;
             }
