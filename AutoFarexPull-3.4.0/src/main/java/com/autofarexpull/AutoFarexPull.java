@@ -4540,6 +4540,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (!lobbySelectorTried.contains(key)) { hasUntestedSelectorItem = true; break; }
         }
         if (!hasUntestedSelectorItem && HOST_RUNNING.get() && !homeRecoveryActive
+                && mc.currentScreen == null
                 && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt) {
             ServerInfo currentServer = mc.getCurrentServerEntry();
             if (currentServer != null && currentServer.address != null && lastTrustedServerAddress != null
