@@ -1915,7 +1915,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
-            if (HOST_RUNNING.get() && player.isCreative()) {
+            if (HOST_RUNNING.get() && player.isCreative()
+                    && !(healingTask != null && (healingTask.creativeRefillPending
+                    || healingTask.creativePhase != 0 || healingTask.postHealingRefillInProgress
+                    || healingTask.modeSwitchTarget != null))) {
                 String currentCreativeServerHash = pearlServerFingerprint(mc);
                 if (!creativeModePreviouslyObserved || !Objects.equals(creativeModeKnownServerHash, currentCreativeServerHash)) {
                     creativeModePreviouslyObserved = true;
@@ -6869,9 +6872,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Survival подтверждён. Продолжаю лечение с пустой ведущей рукой.", "green");
             } else if ("creative".equals(targetMode)) {
                 task.creativeCommandAttempted = true;
-                creativeModePreviouslyObserved = true;
-                creativeModeKnownServerHash = serverHash;
-                savePersistentSettings();
                 feedback("Creative подтверждён. Проверяю пополнение лечебных зелий.", "green");
             }
             task.modeSwitchTarget = null;
@@ -6912,8 +6912,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         return true;
     }
 
+    private static String desiredHealingRestoreMode(HealingTask task) {
+        return task == null ? "survival" : task.restoreToCreative ? "creative" : task.originalGameModeCommand;
+    }
+
     private static String creativeRestoreCommand(HealingTask task) {
-        return creativeModeCommand(task, task == null ? "survival" : task.originalGameModeCommand);
+        return creativeModeCommand(task, desiredHealingRestoreMode(task));
     }
 
     private static void setRemoteRescueHold(String playerName, boolean hold) {
@@ -7122,11 +7126,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             return true;
         }
         if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
+            task.allowPostHealingRefill = task.threwPotion;
             String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
                 task.stopAfterScreenCloseMessage = stopMessage;
                 if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
-                        && !currentGameModeCommand(host).equals(task.originalGameModeCommand))
+                        && !currentGameModeCommand(host).equals(desiredHealingRestoreMode(task)))
                     mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                 if (task.approachNavigation != null) releaseReturnKeys(mc);
                 return false;
@@ -7150,9 +7155,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             else {
                 if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
                 if (tickHealingModeSwitch(mc, task, now)) return false;
+                if (healingTask != task) return true;
             }
         }
-        if (task.modeSwitchTarget != null && tickHealingModeSwitch(mc, task, now)) return false;
+        if (task.modeSwitchTarget != null) {
+            if (tickHealingModeSwitch(mc, task, now)) return false;
+            if (healingTask != task) return true;
+        }
         PlayerEntity target = task.targetUuid == null ? null
                 : mc.world.getPlayers().stream().filter(p -> p.getUuid().equals(task.targetUuid)).findFirst().orElse(null);
         if (target == null && task.targetUuid == null) {
@@ -7282,8 +7291,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (potionSlot < 0) {
+            task.allowPostHealingRefill = task.threwPotion;
             finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
-            return true;
+            return healingTask == null;
         }
         int hotbarSlot = potionSlot;
         if (potionSlot >= 9) {
@@ -7524,9 +7534,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
             if (task.creativeCommandAttempted || task.survivalModeSwitchAttempted) {
                 String currentMode = mc.player == null ? "unknown" : currentGameModeCommand(mc.player);
+                String desiredMode = desiredHealingRestoreMode(task);
                 if (mc.player == null || mc.getNetworkHandler() == null
-                        || !currentMode.equals(task.originalGameModeCommand)) {
-                    pendingHealingRestoreMode = task.originalGameModeCommand;
+                        || !currentMode.equals(desiredMode)) {
+                    pendingHealingRestoreMode = desiredMode;
                     pendingHealingRestoreCommand = creativeRestoreCommand(task);
                     ServerInfo server = mc.getCurrentServerEntry();
                     String serverAddress = server != null && server.address != null
