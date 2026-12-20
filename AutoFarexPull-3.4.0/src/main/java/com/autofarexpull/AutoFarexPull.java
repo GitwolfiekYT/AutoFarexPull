@@ -2372,6 +2372,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryWalkPending = true;
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
+            lobbySelectorDirectMenu = false;
+            lobbyMenuReopenAttempts = 0;
             lobbySelectorRetryPending = false;
             markHomeRecoveryPositionHandled(mc);
             feedback(homeMovedPlayer
