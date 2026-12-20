@@ -1627,7 +1627,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
                 && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 64.0) {
             homeRecoveryActive = false;
+            trustedRejoinCheckPending = false;
             persistTrustedLocation(mc);
+            setMinecraftReconnectState("CONNECTED", "Home Recovery подтвердил исходную локацию после переподключения.");
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
             return;
         }
@@ -1680,6 +1682,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastObservedPosition = actual;
             lastObservedDimension = mc.world.getRegistryKey();
             persistTrustedLocation(mc);
+            trustedRejoinCheckPending = false;
+            setMinecraftReconnectState("CONNECTED", "Home Recovery восстановил и подтвердил сохранённую игровую локацию.");
             homeRecoveryCommandStartPosition = null;
             homeRecoveryCommandStartDimension = null;
             feedback(knownHomeMoved
