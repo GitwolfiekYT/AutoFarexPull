@@ -3818,6 +3818,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!changed && now - lastReconnectStateNoticeAt < 30_000L) return;
         if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
             if ("LOBBY".equals(state)) {
+                if (!"LOCATION_MISMATCH".equals(minecraftReconnectState)) {
+                    lobbySelectorDirectMenu = false;
+                    lobbyMenuReopenAttempts = 0;
+                }
                 lobbyRouteVerificationStartedAt = 0L;
                 lobbyRouteVerificationHandled = false;
                 if (reconnectHubCommandInFlight == null) {
