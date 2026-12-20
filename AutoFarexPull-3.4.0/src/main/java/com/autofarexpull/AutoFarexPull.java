@@ -176,7 +176,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
-    private static volatile boolean postPullCreativeRefillEnabled;
+    private static volatile boolean postPullCreativeRefillEnabled = true;
     private static volatile int postPullCreativeRefillCount = 8;
     private static volatile long postPullHealingTimeoutMillis = 25_000L;
     private static volatile int postPullHealingMaxThrows = 8;
@@ -234,6 +234,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String lastPearlStasisServerHash;
     private static long lastPearlStasisAt;
     private static boolean pearlAbsenceReminderSent;
+    private static long lastPearlReminderAt;
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
     private static boolean localPearlSawBubble;
@@ -325,6 +326,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lastCooldownQuorumQueryAt;
     private static String lastCooldownQuorumServerHash;
     private static volatile String creativeCommandHint, creativeCommandHintServerHash;
+    private static volatile String survivalCommandHint, survivalCommandHintServerHash;
+    private static volatile boolean creativeModePreviouslyObserved;
+    private static volatile String creativeModeKnownServerHash;
     private static final Pattern HOME_COOLDOWN_DURATION = Pattern.compile("(?i)(\\d{1,4})\\s*(seconds?|secs?|s|minutes?|mins?|m|секунд\\w*|сек\\.?|минут\\w*|мин\\.?)");
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
@@ -780,7 +784,23 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.pearlDimension = pearl[5];
                         peer.pearlServerHash = pearl[6];
                         peer.pearlPos = nextPos;
-                        peer.lastPearlAt = System.currentTimeMillis();
+                        long pearlUpdateAt = System.currentTimeMillis();
+                        peer.lastPearlAt = pearlUpdateAt;
+                        if ("READY".equals(nextStatus)) {
+                            peer.lastPearlReminderAt = 0L;
+                        } else if ("EMPTY".equals(nextStatus) && peer.stasis != null
+                                && pearlUpdateAt - peer.lastPearlReminderAt >= stasisWarningRepeatMillis) {
+                            MinecraftClient pearlMc = MinecraftClient.getInstance();
+                            boolean sameWorld = pearlMc != null && pearlMc.world != null
+                                    && Objects.equals(peer.pearlDimension, pearlMc.world.getRegistryKey().getValue().toString())
+                                    && Objects.equals(peer.pearlServerHash, pearlServerFingerprint(pearlMc));
+                            if (sameWorld) {
+                                peer.lastPearlReminderAt = pearlUpdateAt;
+                                try {
+                                    connection.writeLine("NOTICE|[AFP PEARL] Твоя стазис-камера пуста. Брось эндер-жемчуг обратно в камеру, чтобы Farex мог использовать её для спасения.");
+                                } catch (Exception ignored) { }
+                            }
+                        }
                     }
                 } else if (line.startsWith("PEARL_TRAJECTORY|") && peer.shareTelemetry) {
                     String[] trajectory = line.split("\\|", 12);
@@ -808,11 +828,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                             velocityY = Double.parseDouble(trajectory[8]);
                             stableMillis = Long.parseLong(trajectory[9]);
                             bounceCount = Integer.parseInt(trajectory[10]);
-                            if (flags < 0 || flags > 3 || !Double.isFinite(velocityY) || Math.abs(velocityY) > 10.0
+                            if (flags < 0 || flags > 7 || !Double.isFinite(velocityY) || Math.abs(velocityY) > 10.0
                                     || stableMillis < 0L || stableMillis > 60_000L || bounceCount < 0 || bounceCount > 100)
                                 valid = false;
                             if ("READY".equals(nextStatus)
-                                    && ((flags & 3) != 3 || bounceCount < 2 || stableMillis < 1500L || nextPos == null))
+                                    && ((flags & 7) != 7 || bounceCount < 2 || stableMillis < 1500L || nextPos == null))
                                 valid = false;
                             if ("TRACKING".equals(nextStatus) && nextPos == null) valid = false;
                         } catch (NumberFormatException ignored) { valid = false; }
@@ -1744,6 +1764,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     boolean displaced = !sameDimension || distanceSquared > 1.0;
                     if (!displaced && !homeRecoveryActive) {
                         trustedRejoinCheckPending = false;
+                        if ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                            setMinecraftReconnectState("CONNECTED", "Farex вернулся на сохранённые координаты. Обычные системы инвентаря снова разрешены.");
                     } else if (displaced && reconnectStateDetectionEnabled) {
                         boolean lobbyWasDetected = "LOBBY".equals(minecraftReconnectState);
                         if (!lobbyWasDetected) setMinecraftReconnectState("LOCATION_MISMATCH",
@@ -1893,6 +1915,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
         if (player != null && mc.world != null) {
+            if (HOST_RUNNING.get() && player.isCreative()) {
+                String currentCreativeServerHash = pearlServerFingerprint(mc);
+                if (!creativeModePreviouslyObserved || !Objects.equals(creativeModeKnownServerHash, currentCreativeServerHash)) {
+                    creativeModePreviouslyObserved = true;
+                    creativeModeKnownServerHash = currentCreativeServerHash;
+                    savePersistentSettings();
+                }
+            }
             if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled && System.currentTimeMillis() - lastTelemetryPublishAt >= 1000L)
                 publishSquadTelemetry(mc);
             long pearlNow = System.currentTimeMillis();
@@ -1902,16 +1932,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                 localPearlStatus = scanLocalPearlStatus(mc, player);
                 if ("READY".equals(localPearlStatus)) {
                     pearlAbsenceReminderSent = false;
-                } else if ("EMPTY".equals(localPearlStatus)
-                        && stasisWarningEnabled && !pearlAbsenceReminderSent && lastPearlStasisPosition != null
-                        && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
-                        && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())) {
+                    lastPearlReminderAt = 0L;
+                } else if ("EMPTY".equals(localPearlStatus) && stasisWarningEnabled
+                        && (lastPearlReminderAt == 0L || pearlNow - lastPearlReminderAt >= stasisWarningRepeatMillis)) {
                     pearlAbsenceReminderSent = true;
+                    lastPearlReminderAt = pearlNow;
+                    boolean hasVerifiedLastPosition = lastPearlStasisPosition != null
+                            && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
+                            && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString());
+                    Vec3d reminderPosition = hasVerifiedLastPosition
+                            ? lastPearlStasisPosition : Vec3d.ofCenter(localStasis);
                     String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
-                            lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
-                    feedback("Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
-                            + coords + " (" + (lastPearlStasisDimension == null ? "измерение неизвестно" : lastPearlStasisDimension)
-                            + "). Проверь это место и верни жемчуг в камеру.", "red");
+                            reminderPosition.x, reminderPosition.y, reminderPosition.z);
+                    feedback((hasVerifiedLastPosition
+                            ? "Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
+                            : "Стазис-камера пуста. Брось эндер-жемчуг обратно в камеру. Координаты камеры: ")
+                            + coords + ". Проверь камеру и верни жемчуг в неё.", "red");
                 }
             }
             if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled
@@ -1938,7 +1974,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && healingTask == null && player != null && player.isAlive()
-                && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
+                && !player.isCreative() && !player.isSpectator()
+                && isSmartInventoryAllowedAtTrustedLocation(mc, player)) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) {
             Arrays.fill(previousArmorPresent, false);
             Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
@@ -2389,8 +2426,33 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryNextActionAt = now + 250L;
     }
 
+    private static boolean isSmartInventoryAllowedAtTrustedLocation(MinecraftClient mc, ClientPlayerEntity player) {
+        if (mc == null || mc.world == null || player == null || !HOST_RUNNING.get()) return false;
+        if (isTrustedReconnectLocation(mc)) {
+            trustedRejoinCheckPending = false;
+            if ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                setMinecraftReconnectState("CONNECTED", "Подтверждены прежний сервер и координаты. Smart Inventory возобновлён.");
+        }
+        if (homeRecoveryActive || homeRecoveryWalkPending || trustedRejoinCheckPending
+                || rescueNavigation != null || returningToAnchor || healingTask != null
+                || lobbySelectorMenuDetected || lobbySelectorRouteClickIssued
+                || reconnectHubCommandInFlight != null || reconnectHubSuggestionsPending
+                || "LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+            return false;
+        ServerInfo current = mc.getCurrentServerEntry();
+        if (lastTrustedServerAddress != null && current != null && current.address != null) {
+            if (!current.address.equalsIgnoreCase(lastTrustedServerAddress)) return false;
+            if (lastTrustedDimension != null
+                    && !lastTrustedDimension.equals(mc.world.getRegistryKey().getValue().toString())) return false;
+            Vec3d trusted = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+            if (player.getEntityPos().squaredDistanceTo(trusted) > 1.0) return false;
+        }
+        return true;
+    }
+
     private static void tickSmartInventory(MinecraftClient mc, ClientPlayerEntity player) {
-        if (mc.currentScreen != null || mc.interactionManager == null
+        if (!isSmartInventoryAllowedAtTrustedLocation(mc, player)
+                || mc.currentScreen != null || mc.interactionManager == null
                 || player.currentScreenHandler != player.playerScreenHandler) return;
         // Inventory clicks can desynchronise movement/interactions with Anchor and Stasis.
         // Never mutate slots while either navigation controller owns the player.
@@ -4046,9 +4108,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (var candidate : candidates) {
             if (!isSafeLobbyEntry(candidate.getStack())) continue;
             String label = candidate.getStack().getName().getString();
+            String menuSlotKey = "MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id;
             String key = "MENU|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id
                     + "|" + normalizeReconnectLabel(label);
-            if (lobbySelectorTried.contains(key)) continue;
+            if (lobbySelectorTried.contains(key) || lobbySelectorTried.contains(menuSlotKey)) continue;
             target = candidate;
             targetKey = key;
             break;
@@ -4071,6 +4134,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         String targetLabel = target.getStack().getName().getString();
         boolean selectedSavedMatch = matches.size() == 1 && matches.get(0).id == target.id;
         lobbySelectorTried.add(targetKey);
+        lobbySelectorTried.add("MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + target.id);
         lobbyMenuEntryCurrentKey = targetKey;
         lobbyMenuEntryCurrentExact = selectedSavedMatch;
         lobbySelectorRetryPending = false;
@@ -4104,7 +4168,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyMenuEntryCurrentExact = false;
             lobbySelectorDirectMenu = false;
             lobbyMenuReopenAttempts = 0;
-            lobbySelectorTried.removeIf(key -> key.startsWith("MENU|"));
+            lobbySelectorTried.removeIf(key -> key.startsWith("MENU|") || key.startsWith("MENU_SLOT|"));
             lobbySelectorRetryPending = false;
             rememberPendingLobbyRoute();
             setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
@@ -4728,7 +4792,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             stasisWarningEnabled = Boolean.parseBoolean(p.getProperty("stasis.warning.enabled", "true"));
             stasisWarningRepeatMillis = Math.max(60_000L, Math.min(3_600_000L, Long.parseLong(p.getProperty("stasis.warning.repeatMillis", "60000"))));
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
-            postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill", "false"));
+            postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill.v2", "true"));
+            creativeCommandHint = p.getProperty("host.command.creative.root");
+            creativeCommandHintServerHash = p.getProperty("host.command.creative.serverHash");
+            survivalCommandHint = p.getProperty("host.command.survival");
+            survivalCommandHintServerHash = p.getProperty("host.command.survival.serverHash");
+            creativeModePreviouslyObserved = Boolean.parseBoolean(p.getProperty("host.creativePreviouslyObserved", "false"));
+            creativeModeKnownServerHash = p.getProperty("host.creativeKnownServerHash");
             postPullCreativeRefillCount = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullCreativeRefillCount", "8"))));
             postPullHealingTimeoutMillis = Math.max(10_000L, Math.min(60_000L, Long.parseLong(p.getProperty("host.postPullHealingTimeoutMillis", "25000"))));
             postPullHealingMaxThrows = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullHealingMaxThrows", "8"))));
@@ -4849,7 +4919,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty("pearl.last.timestamp", Long.toString(lastPearlStasisAt));
             }
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
-            p.setProperty("host.postPullCreativeRefill", Boolean.toString(postPullCreativeRefillEnabled));
+            p.setProperty("host.postPullCreativeRefill.v2", Boolean.toString(postPullCreativeRefillEnabled));
+            put(p, "host.command.creative.root", creativeCommandHint);
+            put(p, "host.command.creative.serverHash", creativeCommandHintServerHash);
+            put(p, "host.command.survival", survivalCommandHint);
+            put(p, "host.command.survival.serverHash", survivalCommandHintServerHash);
+            p.setProperty("host.creativePreviouslyObserved", Boolean.toString(creativeModePreviouslyObserved));
+            put(p, "host.creativeKnownServerHash", creativeModeKnownServerHash);
             p.setProperty("host.postPullCreativeRefillCount", Integer.toString(postPullCreativeRefillCount));
             p.setProperty("host.postPullHealingTimeoutMillis", Long.toString(postPullHealingTimeoutMillis));
             p.setProperty("host.postPullHealingMaxThrows", Integer.toString(postPullHealingMaxThrows));
@@ -6710,8 +6786,130 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String creativeModeCommand(HealingTask task, String mode) {
         String root = task != null && task.creativeCommandUsed != null
                 && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
-                ? task.creativeCommandUsed : "gamemode";
+                ? task.creativeCommandUsed
+                : creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
+                    && Objects.equals(creativeCommandHintServerHash, pearlServerFingerprint(MinecraftClient.getInstance()))
+                    ? creativeCommandHint : "gamemode";
         return root + " " + mode;
+    }
+
+    private static void beginHealingModeSwitch(MinecraftClient mc, HealingTask task, String targetMode) {
+        if (mc == null || mc.player == null || task == null || mc.getNetworkHandler() == null
+                || targetMode == null || targetMode.isBlank()) return;
+        if (targetMode.equals(currentGameModeCommand(mc.player))) {
+            task.modeSwitchTarget = null;
+            return;
+        }
+        task.modeSwitchTarget = targetMode;
+        task.modeSwitchCandidates.clear();
+        task.modeSwitchCandidateIndex = 0;
+        task.modeSwitchLastCommand = null;
+        task.modeSwitchNextAt = 0L;
+        String serverHash = pearlServerFingerprint(mc);
+        if ("survival".equals(targetMode)) {
+            if (survivalCommandHint != null && Objects.equals(survivalCommandHintServerHash, serverHash))
+                addUniqueModeCommand(task, survivalCommandHint);
+            addUniqueModeCommand(task, "gamemode survival");
+            addUniqueModeCommand(task, "gamemode 0");
+            addUniqueModeCommand(task, "gm 0");
+            addUniqueModeCommand(task, "gm survival");
+        } else if ("creative".equals(targetMode)) {
+            if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed))
+                addUniqueModeCommand(task, task.creativeCommandUsed + " creative");
+            if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
+                    && Objects.equals(creativeCommandHintServerHash, serverHash))
+                addUniqueModeCommand(task, creativeCommandHint + " creative");
+            addUniqueModeCommand(task, "gamemode creative");
+            addUniqueModeCommand(task, "gm creative");
+            addUniqueModeCommand(task, "gamemode 1");
+            addUniqueModeCommand(task, "gm 1");
+        } else if ("adventure".equals(targetMode)) {
+            addUniqueModeCommand(task, "gamemode adventure");
+            addUniqueModeCommand(task, "gm adventure");
+            addUniqueModeCommand(task, "gamemode 2");
+            addUniqueModeCommand(task, "gm 2");
+        } else if ("spectator".equals(targetMode)) {
+            addUniqueModeCommand(task, "gamemode spectator");
+            addUniqueModeCommand(task, "gm spectator");
+            addUniqueModeCommand(task, "gamemode 3");
+            addUniqueModeCommand(task, "gm 3");
+        }
+    }
+
+    private static void addUniqueModeCommand(HealingTask task, String command) {
+        if (command != null && !command.isBlank() && !task.modeSwitchCandidates.contains(command))
+            task.modeSwitchCandidates.add(command);
+    }
+
+    /** Sends one mode command at a time and confirms the actual game mode before continuing. */
+    private static boolean tickHealingModeSwitch(MinecraftClient mc, HealingTask task, long now) {
+        if (task == null || task.modeSwitchTarget == null) return false;
+        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) return true;
+        String targetMode = task.modeSwitchTarget;
+        if (targetMode.equals(currentGameModeCommand(mc.player))) {
+            String successfulCommand = task.modeSwitchLastCommand;
+            String serverHash = pearlServerFingerprint(mc);
+            if (successfulCommand != null && successfulCommand.contains(" ")) {
+                String root = successfulCommand.substring(0, successfulCommand.indexOf(' '));
+                if (Set.of("gamemode", "gm").contains(root)) {
+                    task.creativeCommandUsed = root;
+                    creativeCommandHint = root;
+                    creativeCommandHintServerHash = serverHash;
+                    if ("survival".equals(targetMode)) {
+                        survivalCommandHint = successfulCommand;
+                        survivalCommandHintServerHash = serverHash;
+                    }
+                    savePersistentSettings();
+                    publishCreativeCommandHint(root);
+                }
+            }
+            if ("survival".equals(targetMode)) {
+                task.initialSurvivalModeChecked = true;
+                task.survivalModeSwitchAttempted = true;
+                feedback("Survival подтверждён. Продолжаю лечение с пустой ведущей рукой.", "green");
+            } else if ("creative".equals(targetMode)) {
+                task.creativeCommandAttempted = true;
+                creativeModePreviouslyObserved = true;
+                creativeModeKnownServerHash = serverHash;
+                savePersistentSettings();
+                feedback("Creative подтверждён. Проверяю пополнение лечебных зелий.", "green");
+            }
+            task.modeSwitchTarget = null;
+            task.modeSwitchCandidates.clear();
+            task.modeSwitchCandidateIndex = 0;
+            task.modeSwitchNextAt = 0L;
+            if ("creative".equals(targetMode) && task.creativeRefillPending) {
+                task.creativeRefillPending = false;
+                requestCreativePotionRefill(mc, task, now);
+            } else if (task.creativePhase == 3) {
+                task.creativePhase = 0;
+                if (task.postHealingRefillInProgress)
+                    finishPostRescueHealing(mc, task.postHealingFinishMessage);
+            }
+            return false;
+        }
+        if (now < task.modeSwitchNextAt) return true;
+        if (task.modeSwitchCandidateIndex >= task.modeSwitchCandidates.size()) {
+            task.modeSwitchTarget = null;
+            task.modeSwitchCandidates.clear();
+            task.modeSwitchCandidateIndex = 0;
+            if ("survival".equals(targetMode)) {
+                task.initialSurvivalModeChecked = true;
+                feedback("Сервер не принял команды /gamemode survival, /gamemode 0, /gm 0 или /gm survival. Продолжаю без принудительной смены режима.", "yellow");
+            } else if ("creative".equals(targetMode)) {
+                task.creativeRefillPending = false;
+                feedback("Сервер не подтвердил Creative. Автоматическое пополнение пропущено.", "yellow");
+                if (task.postHealingRefillInProgress)
+                    finishPostRescueHealing(mc, task.postHealingFinishMessage + " Creative недоступен, поэтому запас не пополнен.");
+            }
+            return false;
+        }
+        String command = task.modeSwitchCandidates.get(task.modeSwitchCandidateIndex++);
+        task.modeSwitchLastCommand = command;
+        task.modeSwitchNextAt = now + 1400L;
+        mc.getNetworkHandler().sendChatCommand(command);
+        feedback("Проверяю команду /" + command + " для режима " + targetMode + "...", "aqua");
+        return true;
     }
 
     private static String creativeRestoreCommand(HealingTask task) {
@@ -6947,6 +7145,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Сервер не ответил на проверку TAB-команд Creative. Пополнение пропущено.", "yellow");
             } else return false;
         }
+        if (!task.initialSurvivalModeChecked) {
+            if ("survival".equals(currentGameModeCommand(host))) task.initialSurvivalModeChecked = true;
+            else {
+                if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
+                if (tickHealingModeSwitch(mc, task, now)) return false;
+            }
+        }
+        if (task.modeSwitchTarget != null && tickHealingModeSwitch(mc, task, now)) return false;
         PlayerEntity target = task.targetUuid == null ? null
                 : mc.world.getPlayers().stream().filter(p -> p.getUuid().equals(task.targetUuid)).findFirst().orElse(null);
         if (target == null && task.targetUuid == null) {
@@ -6974,9 +7180,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             break;
         }
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
-        if (target.getHealth() >= maxHealth - 0.1f) {
+        if (target.getHealth() >= maxHealth - 0.1f && !task.postHealingRefillInProgress) {
+            task.allowPostHealingRefill = true;
             finishPostRescueHealing(mc, "Здоровье " + task.targetName + " восстановлено (" + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/" + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP).");
-            return true;
+            return healingTask == null;
         }
         if (now < task.nextActionAt) return false;
         double distance = host.getEntityPos().distanceTo(target.getEntityPos());
@@ -7000,56 +7207,62 @@ public final class AutoFarexPull implements ClientModInitializer {
                     requestCreativePotionRefill(mc, task, now);
                 } else if (now - task.creativePhaseStartedAt > 3500L) {
                     task.creativePhase = 0; task.creativeProbeAttempted = true;
+                    task.creativeRefillPending = false;
                     feedback("Сервер не подтвердил Creative — продолжаю без автоматического пополнения.", "yellow");
+                    if (task.postHealingRefillInProgress)
+                        finishPostRescueHealing(mc, task.postHealingFinishMessage + " Creative не подтверждён.");
                 }
                 return false;
             }
             if (task.creativePhase == 2) {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
-                    // /give may place the first potion into the selected hotbar slot.
-                    // Move it back into storage before any waiting or mode transition.
                     if (!reserveEmptyHealingHand(mc, true)) {
                         finishPostRescueHealing(mc, "Пополнение прошло, но не удалось сохранить пустую ведущую руку. Броски отменены.");
                         return true;
                     }
-                    if (!"survival".equals(currentGameModeCommand(host))) {
-                        mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
-                        task.survivalModeSwitchAttempted = true;
-                        task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
-                        feedback("Зелья получены. Перехожу в Survival перед бросками.", "aqua");
-                    } else {
-                        if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
-                        task.creativePhase = 0; task.creativeProbeAttempted = true;
+                    String returnMode = task.creativePhaseAfterRefillMode == null
+                            ? "survival" : task.creativePhaseAfterRefillMode;
+                    task.creativePhase = 0;
+                    task.creativeProbeAttempted = true;
+                    if (!returnMode.equals(currentGameModeCommand(host))) {
+                        beginHealingModeSwitch(mc, task, returnMode);
+                        task.creativePhase = 3;
+                        task.creativePhaseStartedAt = now;
+                        return false;
                     }
+                    if (task.postHealingRefillInProgress) {
+                        finishPostRescueHealing(mc, task.postHealingFinishMessage);
+                        return healingTask == null;
+                    }
+                    feedback("Зелья получены. Возврат в режим " + returnMode + " подтверждён.", "green");
                     return false;
                 }
                 if (now - task.creativePhaseStartedAt > 3500L) {
-                    if (!"survival".equals(currentGameModeCommand(host))) {
-                        mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
-                        task.survivalModeSwitchAttempted = true;
-                        task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
-                    } else {
-                        if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
-                        task.creativePhase = 0; task.creativeProbeAttempted = true;
-                        feedback("Сервер не выдал зелья командой /give. Пополнение пропущено.", "yellow");
+                    String returnMode = task.creativePhaseAfterRefillMode == null
+                            ? "survival" : task.creativePhaseAfterRefillMode;
+                    task.creativePhase = 0;
+                    task.creativeProbeAttempted = true;
+                    task.creativeRefillPending = false;
+                    feedback("Сервер не подтвердил выдачу лечебных зелий через /give.", "yellow");
+                    if (!returnMode.equals(currentGameModeCommand(host))) {
+                        beginHealingModeSwitch(mc, task, returnMode);
+                        task.creativePhase = 3;
+                        task.creativePhaseStartedAt = now;
+                        return false;
+                    }
+                    if (task.postHealingRefillInProgress) {
+                        finishPostRescueHealing(mc, task.postHealingFinishMessage + " Выдача зелий не подтверждена.");
+                        return healingTask == null;
                     }
                 }
                 return false;
             }
             if (task.creativePhase == 3) {
-                if ("survival".equals(currentGameModeCommand(host))) {
-                    task.creativePhase = 0; task.creativeProbeAttempted = true;
-                    if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
-                    feedback("Survival подтверждён. Продолжаю лечение; исходный режим верну после операции.", "green");
-                } else if (now - task.creativePhaseStartedAt > 1200L && task.creativeRestoreAttempts < 3) {
-                    task.creativeRestoreAttempts++; task.creativePhaseStartedAt = now;
-                    task.survivalModeSwitchAttempted = true;
-                    mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
-                } else if (now - task.creativePhaseStartedAt > 4500L) {
-                    finishPostRescueHealing(mc, "Не удалось подтвердить переход в Survival. Лечение остановлено.");
-                    return true;
-                }
-                return false;
+                if (task.modeSwitchTarget != null) return false;
+                if (task.postHealingRefillInProgress)
+                    finishPostRescueHealing(mc, task.postHealingFinishMessage);
+                else task.creativePhase = 0;
+                return healingTask == null;
             }
         }
         int potionSlot = findRegenerationTwoSplashPotion(host);
@@ -7057,11 +7270,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.creativeProbeAttempted = true;
             if (mc.getNetworkHandler() != null) {
                 task.creativePhaseStartedAt = now;
-                if (task.originalCreativeMode) {
+                task.creativePhaseAfterRefillMode = "survival";
+                task.creativeRefillPending = true;
+                if (host.isCreative()) {
+                    task.creativeRefillPending = false;
                     requestCreativePotionRefill(mc, task, now);
                 } else {
-                    requestCreativeModeSuggestions(mc, task);
-                    return false;
+                    beginHealingModeSwitch(mc, task, "creative");
                 }
                 return false;
             }
@@ -7083,8 +7298,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.lastSwappedInventorySlot = potionSlot;
         }
         host.getInventory().setSelectedSlot(hotbarSlot);
-        aimAt(host, target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.55), 0.0));
+        Vec3d targetBody = target.getEntityPos().add(0.0, Math.max(0.35, target.getHeight() * 0.50), 0.0);
+        aimAt(host, targetBody);
+        if (!Objects.equals(task.aimSyncTargetUuid, target.getUuid())) {
+            task.aimSyncTargetUuid = target.getUuid();
+            task.aimSyncTicks = 0;
+        }
+        if (++task.aimSyncTicks < 2) return false;
         var result = mc.interactionManager.interactItem(host, Hand.MAIN_HAND);
+        task.aimSyncTicks = 0;
         // Splash potions require a brief main-hand action in vanilla. Return immediately
         // to the protocol's reserved empty hand slot after the interaction is sent.
         host.getInventory().setSelectedSlot(Math.max(0, Math.min(8, task.originalSlot)));
@@ -7200,6 +7422,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
                 task.creativeCommandAttempted = true;
                 task.creativeCommandUsed = command;
+                creativeCommandHint = command;
+                creativeCommandHintServerHash = pearlServerFingerprint(mc);
+                savePersistentSettings();
                 task.creativePhase = 1;
                 task.creativePhaseStartedAt = System.currentTimeMillis();
                 mc.getNetworkHandler().sendChatCommand(command + " creative");
@@ -7232,14 +7457,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         int amount = Math.min(postPullCreativeRefillCount, Math.max(0, emptySlots - 1));
         if (amount <= 0) {
-            feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустой ведущей руки.", "yellow");
-            if (!"survival".equals(currentGameModeCommand(player))) {
-                mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
-                task.survivalModeSwitchAttempted = true;
-                task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
-            } else {
-                if (!"survival".equals(task.originalGameModeCommand)) task.survivalModeSwitchAttempted = true;
-                task.creativePhase = 0;
+            feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустую ведущую руку.", "yellow");
+            task.creativeRefillPending = false;
+            String returnMode = task.creativePhaseAfterRefillMode == null
+                    ? "survival" : task.creativePhaseAfterRefillMode;
+            task.creativePhase = 0;
+            if (!returnMode.equals(currentGameModeCommand(player))) {
+                beginHealingModeSwitch(mc, task, returnMode);
+                task.creativePhase = 3;
+                task.creativePhaseStartedAt = now;
+            } else if (task.postHealingRefillInProgress) {
+                finishPostRescueHealing(mc, task.postHealingFinishMessage + " Свободного места для пополнения не нашлось.");
             }
             return;
         }
@@ -7275,6 +7503,22 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void finishPostRescueHealing(MinecraftClient mc, String message) {
         HealingTask task = healingTask;
+        if (task != null && mc != null && task.allowPostHealingRefill && task.threwPotion
+                && postPullCreativeRefillEnabled && mc.player != null && mc.getNetworkHandler() != null) {
+            task.allowPostHealingRefill = false;
+            task.postHealingRefillInProgress = true;
+            task.postHealingFinishMessage = message == null ? "Лечение завершено." : message;
+            task.creativePhaseAfterRefillMode = task.restoreToCreative ? "creative" : task.originalGameModeCommand;
+            task.creativeRefillPending = true;
+            feedback("Лечение завершено. Возвращаюсь в Creative для пополнения запаса зелий.", "aqua");
+            if (mc.player.isCreative()) {
+                task.creativeRefillPending = false;
+                requestCreativePotionRefill(mc, task, System.currentTimeMillis());
+            } else {
+                beginHealingModeSwitch(mc, task, "creative");
+            }
+            return;
+        }
         healingTask = null;
         if (task != null && mc != null) {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
@@ -7729,9 +7973,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         ItemStack displacedHotbarStack = ItemStack.EMPTY;
         final float originalYaw, originalPitch;
         final boolean originalCreativeMode;
+        final boolean restoreToCreative;
         final String originalGameModeCommand;
-        long nextActionAt, creativePhaseStartedAt;
+        long nextActionAt, creativePhaseStartedAt, modeSwitchNextAt;
         int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
+        boolean initialSurvivalModeChecked, creativeRefillPending, allowPostHealingRefill, postHealingRefillInProgress;
+        String creativePhaseAfterRefillMode = "survival", postHealingFinishMessage;
+        String modeSwitchTarget, modeSwitchLastCommand;
+        int modeSwitchCandidateIndex, aimSyncTicks;
+        UUID aimSyncTargetUuid;
+        final List<String> modeSwitchCandidates = new ArrayList<>();
         RescueNavigation approachNavigation;
         Vec3d approachTargetPosition;
         int approachReplans;
@@ -7754,7 +8005,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.originalYaw = player.getYaw();
             this.originalPitch = player.getPitch();
             this.originalCreativeMode = player.isCreative();
+            MinecraftClient mc = MinecraftClient.getInstance();
+            this.restoreToCreative = this.originalCreativeMode || (creativeModePreviouslyObserved
+                    && Objects.equals(creativeModeKnownServerHash, pearlServerFingerprint(mc)));
             this.originalGameModeCommand = currentGameModeCommand(player);
+            this.initialSurvivalModeChecked = !this.originalCreativeMode;
             this.nextActionAt = System.currentTimeMillis() + 700L;
         }
     }
@@ -7785,7 +8040,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile String remotePearlStatus = "UNKNOWN";
         volatile long lastRemotePearlAt;
         volatile Vec3d pearlPos;
-        volatile long lastPearlAt;
+        volatile long lastPearlAt, lastPearlReminderAt;
         volatile boolean pearlTrajectoryExpected;
         volatile String pearlTrajectoryStatus = "UNKNOWN", pearlTrajectoryDimension = "unknown", pearlTrajectoryServerHash = "";
         volatile Vec3d pearlTrajectoryPos;
