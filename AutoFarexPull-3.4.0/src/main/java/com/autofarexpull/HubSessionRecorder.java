@@ -602,8 +602,9 @@ public final class HubSessionRecorder {
             try { face = Direction.valueOf(event.face); } catch (Exception ignored) { return false; }
             BlockPos pos = new BlockPos((int) event.x, (int) event.y, (int) event.z);
             if (!Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString().equals(event.block)) return false;
-            if (!event.item.equals(itemId(mc.player.getMainHandStack()))
-                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(mc.player.getMainHandStack())))) return false;
+            if (!event.itemData.isEmpty()
+                    && (!event.item.equals(itemId(mc.player.getMainHandStack()))
+                    || !event.itemData.equals(stackSignature(mc.player.getMainHandStack())))) return false;
             mc.interactionManager.attackBlock(pos, face);
             return true;
         }
@@ -813,7 +814,7 @@ public final class HubSessionRecorder {
     }
 
     private static String stackSignature(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return "";
+        if (stack == null || stack.isEmpty()) return "minecraft:air";
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(stack.getComponents().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
