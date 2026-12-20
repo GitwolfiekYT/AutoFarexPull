@@ -2121,7 +2121,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static boolean isSafeHomeName(String name) {
-        return name != null && name.matches("[\\p{L}\\p{N}_.-]{1,32}") && !name.matches("\\d+");
+        return name != null && name.matches("[\\p{L}\\p{N}_.-]{1,32}") && !name.matches("[\\p{N}]+");
     }
 
     private static boolean hasTrustedRecoveryHome() {
@@ -4140,7 +4140,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         String savedAddress = normalizeReconnectLabel(lastMinecraftServerAddress);
         List<net.minecraft.screen.slot.Slot> matches = new ArrayList<>();
         for (var slot : serverEntries) {
-            String label = normalizeReconnectLabel(slot.getStack().getName().getString());
+            String label = normalizeReconnectLabel(itemDisplayContext(slot.getStack()));
             boolean nameMatch = !savedName.isBlank() && label.contains(savedName);
             boolean addressMatch = !savedAddress.isBlank() && label.contains(savedAddress);
             if (nameMatch || addressMatch) matches.add(slot);
@@ -4152,7 +4152,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && normalizeReconnectLabel(menuTitle).equals(normalizeReconnectLabel(rememberedLobbyRouteMenuTitle))) {
             String rememberedLabel = normalizeReconnectLabel(rememberedLobbyRouteLabel);
             for (var slot : serverEntries) {
-                if (normalizeReconnectLabel(slot.getStack().getName().getString()).equals(rememberedLabel))
+                if (normalizeReconnectLabel(itemDisplayContext(slot.getStack())).equals(rememberedLabel))
                     matches.add(slot);
             }
             rememberedRouteFallback = !matches.isEmpty();
