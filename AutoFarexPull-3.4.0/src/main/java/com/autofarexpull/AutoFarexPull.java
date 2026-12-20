@@ -1913,18 +1913,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         }
                     }
                 }
-                if (HOST_RUNNING.get()) {
-                    tickLobbyRouteVerification(mc);
-                    tickLobbyHubFallback(mc);
-                    boolean lobbyState = "LOBBY".equals(minecraftReconnectState);
-                    boolean mismatchNeedsSelector = "LOCATION_MISMATCH".equals(minecraftReconnectState)
-                            && (!sameTrustedServer || !Objects.equals(lastTrustedDimension, currentDimension)
-                            || lobbySelectorRetryPending || lobbySelectorMenuDetected);
-                    if ((lobbyState || mismatchNeedsSelector)
-                            && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
-                            && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
-                        tickLobbySelectorDiscovery(mc);
-                }
+                // Legacy selector/menu probing is intentionally disabled. Hub recovery is
+                // handled exclusively by the recorded HubSessionRecorder route or /home.
                 boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
                         || hostAnchorDimension.equals(mc.world.getRegistryKey())
                         && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
@@ -2028,9 +2018,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.options.sneakKey.setPressed(false);
             spySneakForced = false;
         }
-        if (locationWatchdogEnabled) tickReturnToAnchor(mc);
-        else if (returningToAnchor) abortReturn(mc);
-        tickRescueNavigation(mc);
+        // Doctor owns movement while it is active. Watchdog and Home Recovery pause
+        // until treatment finishes, so they cannot teleport or steer the Host away.
+        if (healingTask == null) {
+            if (locationWatchdogEnabled) tickReturnToAnchor(mc);
+            else if (returningToAnchor) abortReturn(mc);
+            tickRescueNavigation(mc);
+        }
         // Doctor owns an independent tick lifecycle. A navigation reset, Anchor
         // recovery, or transient RescueNavigation replacement must never freeze healing.
         HealingTask activeDoctor = healingTask;
@@ -2047,8 +2041,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         tickPendingHealingModeRestore(mc);
-        tickHomeRecovery(mc);
-        trackHomeRecoveryTrigger(mc);
+        if (healingTask == null) {
+            tickHomeRecovery(mc);
+            trackHomeRecoveryTrigger(mc);
+        }
         ClientPlayerEntity player = mc.player;
         if (HOST_RUNNING.get() && player != null && player.isAlive()) {
             tickAntiAfkReminder(mc, player);
@@ -6987,7 +6983,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
         // Post-rescue Doctor is ticked independently from navigation in the main client loop.
-        if (nav.waitingForHealing) return;
+        if (nav.waitingForHealing) {
+            if (healingTask == null) {
+                nav.waitingForHealing = false;
+                beginRescueReturn(mc, nav);
+            }
+            return;
+        }
         if (discardRetreatTicks > 0) {
             // A rescue request takes priority over the short inventory discard retreat.
             discardRetreatTicks = 0;
