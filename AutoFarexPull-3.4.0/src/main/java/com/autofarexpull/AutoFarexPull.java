@@ -4103,7 +4103,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickHubRecovery(MinecraftClient mc,ServerInfo current) {
-        if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null)return;
+        if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null
+                ||healingTask!=null||rescueNavigation!=null)return;
         String address=current.address==null?"":current.address.trim().toLowerCase(Locale.ROOT);
         if (savedHostServer != null && !savedHostServer.equalsIgnoreCase(address)) return;
         if(savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)&&(hostAnchor==null||hostAnchorDimension==null)){
