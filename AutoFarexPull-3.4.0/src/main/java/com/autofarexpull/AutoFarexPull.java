@@ -1870,7 +1870,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         trustedRejoinCheckPending = true;
                     }
                 }
-                if (HOST_RUNNING.get() && trustedRejoinCheckPending && lastObservedPosition != null) {
+                if (HOST_RUNNING.get() && trustedRejoinCheckPending && lastObservedPosition != null
+                        && healingTask == null && rescueNavigation == null) {
                     double distanceSquared = mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition);
                     boolean sameDimension = Objects.equals(lastTrustedDimension, currentDimension);
                     boolean displaced = !sameDimension || distanceSquared > 1.0;
@@ -7316,6 +7317,28 @@ public final class AutoFarexPull implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null) return;
         if (targetName == null || targetName.isBlank()) targetName = mc.player.getGameProfile().name();
+        // A successful pull takes priority over any stale Home Recovery request.
+        // Reset its in-flight state before Doctor starts so it cannot issue /home
+        // immediately after the healing phase finishes.
+        homeRecoveryActive = false;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryCooldownPending = false;
+        homeRecoverySuggestionsPending = false;
+        homeRecoveryCompletionId = -1;
+        homeRecoveryTabFallbackRequested = false;
+        homeRecoveryCommandStartPosition = null;
+        homeRecoveryCommandStartDimension = null;
+        homeRecoveryNames = List.of();
+        homeRecoveryIndex = 0;
+        homeRecoveryWalkPending = false;
+        homeRecoveryDeathPending = false;
+        trustedRejoinCheckPending = false;
+        clearPendingLobbyRoute();
+        if (mc.world != null) {
+            lastObservedPosition = mc.player.getEntityPos();
+            lastObservedDimension = mc.world.getRegistryKey();
+            lastObservedAlive = mc.player.isAlive();
+        }
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
         // Healing must not be silently skipped just because the selected hotbar slot
         // cannot be emptied. The Doctor can still use an existing hotbar potion, and
