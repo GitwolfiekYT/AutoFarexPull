@@ -40,7 +40,7 @@ import java.util.Locale;
  */
 public final class HubSessionRecorder {
     private static final int MAGIC = 0x41465048; // AFPH
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 100;
     private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
@@ -239,6 +239,10 @@ public final class HubSessionRecorder {
         event.item = itemId(stack);
         event.count = stack.getCount();
         event.label = stack.isEmpty() ? "" : stack.getName().getString();
+        ItemStack cursor = player.currentScreenHandler.getCursorStack();
+        event.cursorItem = itemId(cursor);
+        event.cursorCount = cursor.getCount();
+        event.cursorLabel = cursor.isEmpty() ? "" : cursor.getName().getString();
         addEvent(event);
     }
 
@@ -462,7 +466,7 @@ public final class HubSessionRecorder {
                 return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
-            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()\n                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;
+            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()\n                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;\n            ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();\n            if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()\n                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())) return false;
             SlotActionType action;
             try { action = SlotActionType.valueOf(event.action); }
             catch (Exception ignored) { return false; }
@@ -661,7 +665,7 @@ public final class HubSessionRecorder {
         out.writeByte(e.type); out.writeInt(e.tick); out.writeInt(e.mask);
         out.writeFloat(e.yaw); out.writeFloat(e.pitch);
         out.writeDouble(e.x); out.writeDouble(e.y); out.writeDouble(e.z);
-        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));
+        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));\n        out.writeUTF(n(e.cursorItem)); out.writeInt(e.cursorCount); out.writeUTF(n(e.cursorLabel));
         out.writeInt(e.slot); out.writeInt(e.button); out.writeUTF(n(e.action));
         out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.hand));
         out.writeUTF(n(e.face)); out.writeUTF(n(e.block));
@@ -673,7 +677,7 @@ public final class HubSessionRecorder {
         e.type = in.readByte(); e.tick = in.readInt(); e.mask = in.readInt();
         e.yaw = in.readFloat(); e.pitch = in.readFloat();
         e.x = in.readDouble(); e.y = in.readDouble(); e.z = in.readDouble();
-        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();
+        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();\n        e.cursorItem = in.readUTF(); e.cursorCount = in.readInt(); e.cursorLabel = in.readUTF();
         e.slot = in.readInt(); e.button = in.readInt(); e.action = in.readUTF();
         e.item = in.readUTF(); e.count = in.readInt(); e.hand = in.readUTF();
         e.face = in.readUTF(); e.block = in.readUTF();
@@ -693,10 +697,10 @@ public final class HubSessionRecorder {
     }
 
     private static final class Event {
-        int type, tick, mask, slot = -1, button, count;
+        int type, tick, mask, slot = -1, button, count, cursorCount;
         float yaw, pitch;
         double x, y, z, hitX, hitY, hitZ;
-        String dimension = "", screen = "", handler = "", label = "", action = "", item = "minecraft:air";
+        String dimension = "", screen = "", handler = "", label = "", cursorItem = "minecraft:air", cursorLabel = "", action = "", item = "minecraft:air";
         String hand = "", face = "", block = "";
     }
 }
