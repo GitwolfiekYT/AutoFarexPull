@@ -2340,7 +2340,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             // baseline before returning; otherwise trackHomeRecoveryTrigger() sees the
             // old pre-recovery position later in this same tick and starts Home again.
             Vec3d confirmedPosition = mc.player.getEntityPos();
-            homeAnchor = confirmedPosition;
             hostAnchor = confirmedPosition;
             hostAnchorDimension = mc.world.getRegistryKey();
             homeRecoveryActive = false;
