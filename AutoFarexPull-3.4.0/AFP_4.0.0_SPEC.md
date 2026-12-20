@@ -291,6 +291,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Relay server routing is unchanged: its existing authenticated Host scope and encrypted BUS transport route events only between Host sessions that registered the same server scope. No coordinates or player location data are included.
 - Not compiled or tested against a live Render Relay. Verify multi-Host propagation, same-server isolation, reconnect behavior, expiry, and rejection of stale/replayed events during integration testing.
 
+- Added an independent Host settings toggle `Общий cooldown /home` (default ON, persisted as `recovery.homeCooldownSharing`). OFF stops LAN/Relay sharing, peer queries/reports and remote cache application while retaining the local server-observed cooldown cache and Home Recovery behavior.
 
 ### Location Watchdog failure debounce (implementation added; uncompiled)
 
