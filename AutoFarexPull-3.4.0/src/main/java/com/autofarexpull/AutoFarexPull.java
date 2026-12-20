@@ -2644,7 +2644,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
                         || !event[4].matches("[A-Za-z0-9_-]{8,64}") || !event[5].equals(outer[0])
                         || !event[6].equals(mc.world.getRegistryKey().getValue().toString())
-                        || Math.abs(sx) > 1_875_000 || Math.abs(sz) > 1_875_000 || sy < -4096 || sy > 4096
+                        || sx < -1_875_000 || sx > 1_875_000 || sz < -1_875_000 || sz > 1_875_000 || sy < -4096 || sy > 4096
                         || (hasCandidate && (cx < -1_875_000 || cx > 1_875_000 || cz < -1_875_000 || cz > 1_875_000))
                         || !mc.world.isChunkLoaded(sx, sz)
                         || (hasCandidate && !mc.world.isChunkLoaded(cx, cz))) continue;
