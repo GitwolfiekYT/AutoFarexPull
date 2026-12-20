@@ -1202,14 +1202,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc == null) return;
         mc.execute(() -> {
             if (!HOST_RUNNING.get() || !panicLockdownEnabled || !panicBlockBreakAlertsEnabled
-                    || mc.player == null || mc.world == null || !mc.world.isChunkLoaded(pos)) return;
+                    || mc.player == null || mc.world == null
+                    || !mc.world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
             if (hostAnchor == null || hostAnchorDimension == null
                     || !hostAnchorDimension.equals(mc.world.getRegistryKey())
                     || hostAnchor.squaredDistanceTo(Vec3d.ofCenter(pos)) > 256.0) return;
             var entity = mc.world.getEntityById(entityId);
             if (!(entity instanceof PlayerEntity breaker) || breaker.getUuid().equals(mc.player.getUuid())) return;
-            String name = breaker.getGameProfile().getName();
-            if (name == null || name.isBlank()) name = breaker.getName().getString();
+            String candidateName = breaker.getGameProfile().getName();
+            final String name = candidateName == null || candidateName.isBlank()
+                    ? breaker.getName().getString() : candidateName;
             boolean teammate = PEERS.values().stream().anyMatch(peer -> peer.name.equalsIgnoreCase(name));
             long now = System.currentTimeMillis();
             PENDING_PANIC_BLOCK_BREAKS.entrySet().removeIf(entry -> now - entry.getValue().observedAt > 2500L);
