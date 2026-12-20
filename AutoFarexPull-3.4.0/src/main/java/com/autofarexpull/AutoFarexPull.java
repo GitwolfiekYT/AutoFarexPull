@@ -2039,7 +2039,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                         feedback("Автоспасение: точка не задана. Укажи люк, кнопку или рычаг через /afp stasisat.", "red");
                     }
                 }
-                else if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Автоспасение по HP"));
+                else if (HOST_RUNNING.get()) {
+                    boolean alreadyQueued = RESCUE_QUEUE.stream().anyMatch(request ->
+                            "HOST".equalsIgnoreCase(request.owner) && Objects.equals(request.pos, localStasis));
+                    boolean sameOwnerRecentlyRescued = "HOST".equalsIgnoreCase(doctorLastRescuedOwner)
+                            && System.currentTimeMillis() < doctorDuplicateBlockUntil;
+                    if (!alreadyQueued && !sameOwnerRecentlyRescued)
+                        RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Автоспасение по HP"));
+                }
                 else sendClient("ESCAPE");
             }
         }
@@ -2050,8 +2057,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (request != null) {
                 boolean duplicateDoctorPull = System.currentTimeMillis() < doctorDuplicateBlockUntil
                         && doctorLastRescuedOwner != null && request.owner != null
-                        && request.owner.equalsIgnoreCase(doctorLastRescuedOwner)
-                        && Objects.equals(request.pos, doctorLastRescuedPos);
+                        && request.owner.equalsIgnoreCase(doctorLastRescuedOwner);
                 if (duplicateDoctorPull) {
                     setRemoteRescueHold(request.owner, false);
                     feedback("Повторный Pull пропущен: Doctor уже обработал эту точку спасения.", "yellow");
@@ -7044,8 +7050,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean tickHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target, long now) {
         ClientPlayerEntity host = mc == null ? null : mc.player;
         if (host == null || mc.world == null || target == null) return false;
-        if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5
-                && canSeePlayerFrom(mc.world, host, host.getBlockPos(), target)) {
+        // Splash potions are thrown at the player directly. At throwing range do not
+        // force an A* approach just because a block ray misses the player's eye point.
+        if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5) {
             task.approachStartedAt = 0L;
             task.approachReplans = 0;
             if (task.approachNavigation != null) releaseReturnKeys(mc);
@@ -7273,8 +7280,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (now < task.nextActionAt) return false;
         boolean selfHealing = target.getUuid().equals(host.getUuid());
         double distance = selfHealing ? 0.0 : host.getEntityPos().distanceTo(target.getEntityPos());
-        boolean clearShot = selfHealing || canSeePlayerFrom(mc.world, host, host.getBlockPos(), target);
-        if (!selfHealing && (distance > 6.5 || !clearShot)) {
+        if (!selfHealing && distance > 6.5) {
             if (tickHealingApproach(mc, task, target, now)) return healingTask == null;
         } else {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
