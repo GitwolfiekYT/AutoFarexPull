@@ -2047,7 +2047,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
     private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
-        if (healingTask != null || hubReplayActive || hubRecoveryTriggered || forcedAnchorReturnPending) return;
+        if (healingTask != null || hubReplayActive || hubRecording || hubRecoveryTriggered || forcedAnchorReturnPending) return;
         ClientPlayerEntity player = mc.player;
         if (!HOST_RUNNING.get()) {
             lastObservedPosition = null;
@@ -2382,6 +2382,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastObservedDimension = mc.world.getRegistryKey();
             lastObservedAlive = true;
             trustedRejoinCheckPending = false;
+            forcedAnchorReturnPending = false;
+            returningToAnchor = false;
+            watchdogNavigation = null;
+            watchdogNavigationTarget = null;
+            watchdogBlockedDoors.clear();
             persistTrustedLocation(mc);
             setMinecraftReconnectState("CONNECTED", "Home Recovery подтвердил исходную локацию после переподключения.");
             feedback("Farex уже находится на исходных координатах — телепортация не требуется.", "green");
@@ -4029,6 +4034,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubReplayIndex=0;hubReplayTicksLeft=0;hubLastScreenTitle=null;hubReplayFailed=false;
         homeRecoveryActive=false;homeRecoveryCommandIssued=false;homeRecoverySuggestionsPending=false;
         homeRecoveryTabFallbackRequested=false;homeRecoveryGeneration++;
+        forcedAnchorReturnPending=false;returningToAnchor=false;watchdogNavigation=null;watchdogNavigationTarget=null;
+        watchdogBlockedDoors.clear();
     }
     private static void tickHubRecorder(MinecraftClient mc, ServerInfo server) {
         if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) return;
