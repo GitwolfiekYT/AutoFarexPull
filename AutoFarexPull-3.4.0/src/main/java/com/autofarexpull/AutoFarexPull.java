@@ -5400,9 +5400,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String connectionState = HOST_RUNNING.get()
                         ? (relayHostTransport == null ? "Host: reconnecting" : "Host: online")
                         : (clientConnection != null ? "Client: connected / waiting if Host offline" : "offline");
+                // Keep the room/connection status below the reconnect controls.
                 drawContentCenteredText(context,
                         Text.literal("Комната: " + (visibleRoom == null ? "ещё не создана" : visibleRoom) + " | " + connectionState),
-                        width / 2, 154, 0xFFFFFFFF);
+                        width / 2, 334, 0xFFFFFFFF);
                 drawContentCenteredText(context,
                         Text.literal("Локальные настройки хранятся в config игрового экземпляра."),
                         width / 2, 202, 0xFFFFFFFF);
@@ -5412,9 +5413,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 drawContentText(context, Text.literal("Спасение, если тотем есть в инвентаре"), width / 2 - 145, 214, 0xFFFFFFFF);
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 drawContentText(context, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
-            } else {
-                // Keep the Host heading inside the same scrollable content viewport as
-                // the controls below it; the old y=36 position overlapped the page title.
+            } else if ("host".equals(tab)) {
+                // This heading belongs only to the Host page, not Sounds/Voice/Recovery.
                 drawContentCenteredText(context,
                         Text.literal("Настройки поведения экземпляра AFP в роли Host"),
                         width / 2, 66, 0xFFFFFFFF);
