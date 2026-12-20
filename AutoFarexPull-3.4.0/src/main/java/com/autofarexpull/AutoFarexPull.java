@@ -2643,17 +2643,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         int required = quorum.expectedRooms.size() / 2 + 1;
         long bestExpiry = 0L;
         int bestVotes = 0;
-        for (long candidate : quorum.reports.values()) {
-            if (candidate <= now) continue;
-            int votes = 0;
-            long latest = candidate;
-            for (long report : quorum.reports.values()) {
-                if (report > now && Math.abs(report - candidate) <= 5000L) {
-                    votes++;
-                    latest = Math.max(latest, report);
-                }
+        // A positive, unexpired cache is a confirmation that this Host has
+        // independently observed the server's /home cooldown. Expiry timestamps
+        // naturally differ because Hosts receive rejection messages at different times.
+        for (long report : quorum.reports.values()) {
+            if (report > now) {
+                bestVotes++;
+                bestExpiry = Math.max(bestExpiry, report);
             }
-            if (votes > bestVotes) { bestVotes = votes; bestExpiry = latest; }
         }
         MinecraftClient mc = MinecraftClient.getInstance();
         if (bestVotes >= required && mc != null && mc.world != null
