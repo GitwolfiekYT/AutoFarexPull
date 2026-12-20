@@ -402,11 +402,12 @@ public final class HubSessionRecorder {
         while (playbackIndex < events.size() && events.get(playbackIndex).tick <= playbackTick) {
             Event event = events.get(playbackIndex);
             if (event.type == FRAME) {
-                if (!applyFrame(mc, event)) return;
+                if (!applyFrame(mc, event)) { releaseKeys(mc); return; }
                 appliedFrame = true;
             } else if (!applyAction(mc, event)) {
                 if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
                     stopPlayback(mc, true, "Ожидаемое меню или предмет не появился. Воспроизведение безопасно остановлено.");
+                else releaseKeys(mc);
                 return;
             }
             playbackIndex++;
