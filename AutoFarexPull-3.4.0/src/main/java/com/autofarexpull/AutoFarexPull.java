@@ -1269,7 +1269,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 + (peer.stasis.getX() >> 4) + "|" + (peer.stasis.getZ() >> 4) + "|" + peer.stasis.getY() + "|"
                 + (candidateBlock == null ? -1 : candidateBlock.getX() >> 4) + "|"
                 + (candidateBlock == null ? -1 : candidateBlock.getZ() >> 4) + "|"
-                + (candidateBlock != null);
+                + (candidateBlock != null) + "|" + peer.stasis.getX() + "|" + peer.stasis.getZ();
         relay.publishGlobalEvent(queryId, payload);
     }
 
@@ -2791,44 +2791,47 @@ public final class AutoFarexPull implements ClientModInitializer {
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null) continue;
 
-            if (event.length == 13 && "AFP_PEARL_OBSERVER_DISCOVER_V1".equals(event[0])) {
-                int sx, sz, sy, cx, cz;
+            if (event.length == 15 && "AFP_PEARL_OBSERVER_DISCOVER_V1".equals(event[0])) {
+                int sx, sz, sy, cx, cz, bx, bz;
                 boolean hasCandidate;
                 try {
                     sx = Integer.parseInt(event[7]); sz = Integer.parseInt(event[8]); sy = Integer.parseInt(event[9]);
                     cx = Integer.parseInt(event[10]); cz = Integer.parseInt(event[11]);
                     if (!"true".equals(event[12]) && !"false".equals(event[12])) continue;
                     hasCandidate = Boolean.parseBoolean(event[12]);
+                    bx = Integer.parseInt(event[13]); bz = Integer.parseInt(event[14]);
                 } catch (NumberFormatException ignored) { continue; }
                 if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
                         || !event[4].matches("[A-Za-z0-9_-]{8,64}") || !event[5].equals(outer[0])
                         || !event[6].equals(mc.world.getRegistryKey().getValue().toString())
                         || sx < -1_875_000 || sx > 1_875_000 || sz < -1_875_000 || sz > 1_875_000 || sy < -4096 || sy > 4096
                         || (hasCandidate && (cx < -1_875_000 || cx > 1_875_000 || cz < -1_875_000 || cz > 1_875_000))
+                        || bx < -30_000_000 || bx > 30_000_000 || bz < -30_000_000 || bz > 30_000_000
+                        || (bx >> 4) != sx || (bz >> 4) != sz
                         || !mc.world.isChunkLoaded(sx, sz)
                         || (hasCandidate && !mc.world.isChunkLoaded(cx, cz))) continue;
-                Vec3d approximateChamber = new Vec3d(sx * 16.0 + 8.0, sy + 0.5, sz * 16.0 + 8.0);
-                // The chunk center can be up to 11.4 blocks from the actual chamber.
-                // Keep the observer close enough that even a reduced entity-tracking range is plausible.
-                if (mc.player.getEntityPos().squaredDistanceTo(approximateChamber) > 16.0) continue;
+                BlockPos exactStasis = new BlockPos(bx, sy, bz);
+                if (mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(exactStasis)) > 256.0) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 String available = "AFP_PEARL_OBSERVER_AVAILABLE_V1|" + now + "|" + expectedScope
                         + "|" + event[3] + "|" + event[4] + "|" + event[5] + "|" + event[6]
-                        + "|" + sx + "|" + sz + "|" + sy + "|" + cx + "|" + cz + "|" + hasCandidate;
+                        + "|" + sx + "|" + sz + "|" + sy + "|" + cx + "|" + cz + "|" + hasCandidate
+                        + "|" + bx + "|" + bz;
                 RelayHostTransport relay = relayHostTransport;
                 if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), available, outer[0]);
                 continue;
             }
 
-            if (event.length == 13 && "AFP_PEARL_OBSERVER_AVAILABLE_V1".equals(event[0])) {
-                int sx, sz, sy, cx, cz;
+            if (event.length == 15 && "AFP_PEARL_OBSERVER_AVAILABLE_V1".equals(event[0])) {
+                int sx, sz, sy, cx, cz, bx, bz;
                 boolean hasCandidate;
                 try {
                     sx = Integer.parseInt(event[7]); sz = Integer.parseInt(event[8]); sy = Integer.parseInt(event[9]);
                     cx = Integer.parseInt(event[10]); cz = Integer.parseInt(event[11]);
                     if (!"true".equals(event[12]) && !"false".equals(event[12])) continue;
                     hasCandidate = Boolean.parseBoolean(event[12]);
+                    bx = Integer.parseInt(event[13]); bz = Integer.parseInt(event[14]);
                 } catch (NumberFormatException ignored) { continue; }
                 PearlObserverQuery query = PEARL_OBSERVER_QUERIES.values().stream()
                         .filter(value -> value.queryId.equals(event[4])).findFirst().orElse(null);
@@ -2841,7 +2844,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         || sx != (query.stasis.getX() >> 4) || sz != (query.stasis.getZ() >> 4) || sy != query.stasis.getY()
                         || hasCandidate != (query.candidate != null)
                         || cx != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getX() >> 4)
-                        || cz != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getZ() >> 4)) continue;
+                        || cz != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getZ() >> 4)
+                        || bx != query.stasis.getX() || bz != query.stasis.getZ()) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 query.chosenRoom = outer[0];
