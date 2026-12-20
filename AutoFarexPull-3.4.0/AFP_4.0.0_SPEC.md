@@ -222,6 +222,14 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The selected entry label, menu title and handler slot are persisted locally for diagnostics and route continuity. This does not claim that a proxy's backend server is identified when the saved Minecraft address/name does not appear in the menu.
 - The selection is one-shot per lobby episode; AFP does not repeatedly click an unverified entry. Successful return to the saved server and trusted location still requires separate post-selection verification. Not compiled or tested in-game.
 
+### Stasis pearl verification hardening (implementation added; uncompiled)
+
+- A locally configured stasis point is considered observable only while its chunk is loaded and the saved trapdoor/button/lever block is still present. A missing or replaced mechanism produces UNKNOWN rather than a false EMPTY warning.
+- Candidate pearl recognition still requires the configured stasis area, descent and bubble-column evidence, and stable horizontal position; it now additionally requires at least two vertical-velocity direction changes while inside/adjacent to the bubble column before reporting READY.
+- Candidate identity changes, horizontal displacement and confirmed disappearance reset the bounce evidence so a previous pearl cannot lend evidence to a new entity.
+- Host-side peer verification now also checks that the exact saved stasis mechanism remains valid and that a READY candidate is within the bounded chamber radius before looking for the exact owner/entity near the reported coordinates.
+- This is a conservative detection improvement only. It has not been compiled or validated against live server pearl physics; threshold tuning and logout/chunk-visibility behavior remain part of in-game acceptance.
+
 ### Post-selection route verification progress (implementation added; uncompiled)
 
 - After the unique saved-server menu entry is clicked, AFP starts a bounded 12-second verification window.
