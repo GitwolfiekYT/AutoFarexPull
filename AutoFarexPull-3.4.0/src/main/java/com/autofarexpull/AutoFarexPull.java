@@ -7219,7 +7219,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void startPostRescueHealing(String targetName) {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
+        if (mc == null || mc.player == null) return;
+        if (targetName == null || targetName.isBlank()) targetName = mc.player.getGameProfile().name();
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
         // Healing must not be silently skipped just because the selected hotbar slot
         // cannot be emptied. The Doctor can still use an existing hotbar potion, and
