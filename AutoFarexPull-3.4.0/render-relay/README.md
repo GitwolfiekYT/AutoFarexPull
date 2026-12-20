@@ -38,7 +38,7 @@ Clients that do not send a `protocol` query parameter are treated as protocol v1
 - Host-to-Host events use targeted `BUS|<event-id>|<target-room>|<base64-ciphertext>` messages. Relay forwards only to the named online Host in the sender's current scope as `BUS_IN|<origin-room>|<event-id>|<base64-ciphertext>`.
 - AFP derives a per-peer key with X25519 and encrypts/authenticates each event with AES-256-GCM. The event ID, sender room, recipient room and server-scope hash are authenticated as additional data.
 - The bus is ephemeral: public keys exist only in memory, and no payload, event ID, coordinates, cooldown values, or telemetry are written to Supabase or disk.
-- The bus is rate-limited per originating Host event and capped at 4 KiB per encrypted event. Legacy protocol-v1 clients continue to use the unchanged room transport and do not participate in the Host bus.
+- The bus is rate-limited per originating Host event, capped at 64 recipients per event, and capped at 4 KiB per encrypted event. Legacy protocol-v1 clients continue to use the unchanged room transport and do not participate in the Host bus.
 
 The application layer must authenticate/validate event contents before acting on them. Relay treats bus payloads as opaque transport data; it does not interpret player coordinates, home cooldowns, inventory, or panic reports.
 
