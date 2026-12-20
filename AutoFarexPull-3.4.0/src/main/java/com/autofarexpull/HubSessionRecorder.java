@@ -48,6 +48,7 @@ public final class HubSessionRecorder {
     private static boolean connected;
     private static boolean reconnectDecisionPending;
     private static boolean reconnectDecisionConsumed;
+    private static boolean recoveryHandledForConnection;
     private static boolean recording;
     private static boolean playback;
     private static boolean playbackFailed;
@@ -88,6 +89,7 @@ public final class HubSessionRecorder {
             connected = false;
             reconnectDecisionPending = true;
             reconnectDecisionConsumed = false;
+            recoveryHandledForConnection = false;
             recording = false;
             playback = false;
             playbackFailed = false;
@@ -101,6 +103,7 @@ public final class HubSessionRecorder {
             connected = true;
             reconnectDecisionPending = true;
             reconnectDecisionConsumed = false;
+            recoveryHandledForConnection = false;
             lastDimension = dimension(mc);
             if (spawnDimension == null) {
                 saveSpawnAnchor(mc);
@@ -150,6 +153,7 @@ public final class HubSessionRecorder {
         boolean atHost = sameHostDimension
                 && current.getX() == floor(hostX) && current.getY() == floor(hostY) && current.getZ() == floor(hostZ);
         if (atHost) {
+            recoveryHandledForConnection = true;
             playback = false;
             recording = false;
             playbackFinished = true;
@@ -161,6 +165,7 @@ public final class HubSessionRecorder {
         // HUB is identified by the original server spawn coordinates after a dimension
         // transition away from the saved Host dimension, not by command names or GUI text.
         if (!sameHostDimension && spawnDimension != null && spawnDimension.equals(dimension(mc)) && isSpawnPosition(current)) {
+            recoveryHandledForConnection = true;
             if (events.isEmpty()) {
                 notify(mc, "Hub Recovery: точка HUB распознана, но сохранённого маршрута нет. Перехожу к Home Recovery.", "yellow");
                 return 3;
@@ -170,6 +175,7 @@ public final class HubSessionRecorder {
         }
 
         if (!sameHostDimension) {
+            recoveryHandledForConnection = true;
             notify(mc, "Hub Recovery: измерение изменилось, но координаты не совпали с точкой HUB. Использую Home Recovery.", "yellow");
             return 3;
         }
@@ -183,6 +189,8 @@ public final class HubSessionRecorder {
     public static String hostDimension() { return hostDimension; }
 
     public static boolean isPlaybackActive() { return playback; }
+
+    public static boolean legacyRecoverySuppressed() { return recoveryHandledForConnection || playback; }
 
     public static boolean playbackFailed() { return playbackFailed; }
 
