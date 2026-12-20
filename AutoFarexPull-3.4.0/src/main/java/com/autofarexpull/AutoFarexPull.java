@@ -3422,7 +3422,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception ignored) { }
     }
 
-    private static Path squadCacheFile()        } catch (Exception ignored) { }
+        } catch (Exception ignored) { }
     }
 
     private static Path squadCacheFile() {
