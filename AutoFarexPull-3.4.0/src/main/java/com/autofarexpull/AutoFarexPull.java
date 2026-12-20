@@ -499,7 +499,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 return 0;
                             }
                             if (HOST_RUNNING.get()) RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Ручной запрос"));
-                            else sendClient("ESCAPE");
+                            else sendEscapeRequest("Ручной запрос");
                             feedback("Запрос спасения отправлен.", "gold"); return 1;
                         }))
                         .then(ClientCommandManager.literal("discover").executes(ctx -> {
@@ -921,19 +921,32 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("HISTORY_GET")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> sendRescueHistory(connection));
-                } else if (line.equals("ESCAPE")) {
+                } else if (line.equals("ESCAPE") || line.startsWith("ESCAPE|")) {
                     if (peer.stasis == null) {
                         connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
                     } else {
-                        // A Client may continue sending ESCAPE while its HP is still low.
-                        // Hold its auto-rescue until the accepted rescue/healing sequence ends.
+                        Vec3d sourcePosition = null;
+                        String sourceDimension = "unknown";
+                        String trigger = "Запрос от клиента";
+                        String[] escape = line.split("\\|", 6);
+                        if (escape.length == 6) {
+                            try {
+                                double x = Double.parseDouble(escape[1]), y = Double.parseDouble(escape[2]), z = Double.parseDouble(escape[3]);
+                                if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
+                                        && Math.abs(x) <= 30_000_000 && Math.abs(y) <= 4096 && Math.abs(z) <= 30_000_000) {
+                                    sourcePosition = new Vec3d(x, y, z);
+                                    if (escape[4].matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) sourceDimension = escape[4];
+                                    if (!escape[5].isBlank()) trigger = escape[5].replace('|', '/').replace('\n', ' ').replace('\r', ' ');
+                                }
+                            } catch (NumberFormatException ignored) { }
+                        }
                         connection.writeLine("RESCUE_HOLD|1");
                         boolean alreadyQueued = RESCUE_QUEUE.stream()
                                 .anyMatch(request -> request.owner.equalsIgnoreCase(displayName));
                         boolean alreadyActive = rescueNavigation != null
                                 && rescueNavigation.request.owner.equalsIgnoreCase(displayName);
                         if (!alreadyQueued && !alreadyActive)
-                            RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
+                            RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis, trigger, sourcePosition, sourceDimension));
                     }
                 }
             }
@@ -1198,6 +1211,20 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+
+    private static void sendEscapeRequest(String reason) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || mc.world == null) {
+            sendEscapeRequest("Экстренное спасение: поломка брони");
+            return;
+        }
+        String trigger = reason == null ? "Запрос от клиента" : reason.replace('|', '/').replace('\n', ' ').replace('\r', ' ');
+        String dimension = mc.world.getRegistryKey().getValue().toString();
+        sendClient(String.format(Locale.ROOT, "ESCAPE|%.3f|%.3f|%.3f|%s|%s",
+                player.getX(), player.getY(), player.getZ(), dimension, trigger));
+    }
+
     private static void registerLocationWatchdogFailure(String reason) {
         if (!locationWatchdogEnabled || !HOST_RUNNING.get()) return;
         long now = System.currentTimeMillis();
@@ -1261,15 +1288,21 @@ public final class AutoFarexPull implements ClientModInitializer {
             Path file = rescueHistoryFile();
             List<String> rows = Files.exists(file) ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
             String hostPosition = mc != null && mc.player != null ? String.format(Locale.ROOT, "%.2f,%.2f,%.2f", mc.player.getX(), mc.player.getY(), mc.player.getZ()) : "unknown";
-            String rescuedPosition = "unknown";
-            if ("HOST".equalsIgnoreCase(request.owner) && mc != null && mc.player != null) rescuedPosition = hostPosition;
-            if ("HOST".equalsIgnoreCase(request.owner) == false && mc != null && mc.world != null) for (var candidate : mc.world.getPlayers()) {
-                if (candidate.getName().getString().equalsIgnoreCase(request.owner)) {
-                    rescuedPosition = String.format(Locale.ROOT, "%.2f,%.2f,%.2f", candidate.getX(), candidate.getY(), candidate.getZ());
-                    break;
+            String rescuedPosition = request.sourcePosition() == null ? "unknown"
+                    : String.format(Locale.ROOT, "%.2f,%.2f,%.2f", request.sourcePosition().x, request.sourcePosition().y, request.sourcePosition().z);
+            if (request.sourcePosition() == null && "HOST".equalsIgnoreCase(request.owner) && mc != null && mc.player != null)
+                rescuedPosition = hostPosition;
+            if (request.sourcePosition() == null && !"HOST".equalsIgnoreCase(request.owner) && mc != null && mc.world != null) {
+                for (var candidate : mc.world.getPlayers()) {
+                    if (candidate.getName().getString().equalsIgnoreCase(request.owner)) {
+                        rescuedPosition = String.format(Locale.ROOT, "%.2f,%.2f,%.2f", candidate.getX(), candidate.getY(), candidate.getZ());
+                        break;
+                    }
                 }
             }
-            String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
+            String dimension = request.sourceDimension() != null && !"unknown".equals(request.sourceDimension())
+                    ? request.sourceDimension()
+                    : mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
             String trigger = request.trigger == null ? "unknown" : request.trigger.replace('|', '/').replace('\n', ' ');
             String owner = request.owner == null ? "unknown"
                     : ("HOST".equalsIgnoreCase(request.owner) ? currentPlayerName() : request.owner).replace('|', '/').replace('\n', ' ');
@@ -1960,7 +1993,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else if (HOST_RUNNING.get()) {
                 RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Ручной запрос"));
             } else {
-                sendClient("ESCAPE");
+                sendEscapeRequest("Ручной запрос");
             }
         }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
@@ -2123,7 +2156,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!alreadyQueued && !sameOwnerRecentlyRescued)
                         RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Автоспасение по HP"));
                 }
-                else sendClient("ESCAPE");
+                else sendEscapeRequest("Автоспасение по здоровью");
             }
         }
         if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null && doctorPreparation == null
@@ -8325,8 +8358,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record SquadStatusEntry(String name, float health, float maxHealth, int totems, String armor, String pearl, boolean online, long updatedAt) {
         SquadStatusEntry withOnline(boolean value) { return new SquadStatusEntry(name, health, maxHealth, totems, armor, pearl, value, updatedAt); }
     }
-    private record RescueRequest(String owner, BlockPos pos, String trigger) {
-        RescueRequest(String owner, BlockPos pos) { this(owner, pos, "Запрос от клиента"); }
+    private record RescueRequest(String owner, BlockPos pos, String trigger, Vec3d sourcePosition, String sourceDimension) {
+        RescueRequest(String owner, BlockPos pos, String trigger) { this(owner, pos, trigger, null, "unknown"); }
+        RescueRequest(String owner, BlockPos pos) { this(owner, pos, "Запрос от клиента", null, "unknown"); }
     }
     private record RescueHistoryEntry(long timestamp, String owner, String trigger, String hostPosition, String rescuedPosition, String targetPosition, String dimension, String outcome) {
         static RescueHistoryEntry parse(String row) {
