@@ -194,7 +194,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String lastDoctorResult, doctorLastRescuedOwner;
     private static volatile BlockPos doctorLastRescuedPos;
     private static volatile long doctorDuplicateBlockUntil;
-    private static volatile boolean doctorAutoRescueSuppressed, doctorAnchorReturnPending;
+    private static volatile boolean doctorAutoRescueSuppressed, forcedAnchorReturnPending;
     private static String pendingHealingRestoreMode, pendingHealingRestoreCommand, pendingHealingRestoreServer;
     private static String pendingHealingRestoreOwner;
     private static long pendingHealingRestoreNextAt, pendingHealingRestoreStartedAt;
@@ -1682,7 +1682,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         doctorLastRescuedPos = null;
         doctorDuplicateBlockUntil = 0L;
         doctorAutoRescueSuppressed = false;
-        doctorAnchorReturnPending = false;
+        forcedAnchorReturnPending = false;
         homeRecoveryActive = false;
         homeRecoveryWalkPending = false;
         homeRecoveryCommandIssued = false;
@@ -1859,7 +1859,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.waitingForHealing = false;
             beginRescueReturn(mc, nav);
         }
-        if ((locationWatchdogEnabled || doctorAnchorReturnPending) && healingTask == null
+        if ((locationWatchdogEnabled || forcedAnchorReturnPending) && healingTask == null
                 && !hubReplayActive && !hubRecoveryTriggered)
             tickReturnToAnchor(mc);
         else if (returningToAnchor && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
@@ -1973,7 +1973,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 doctorAutoRescueSuppressed = false;
             long now = System.nanoTime();
             if (danger && !doctorAutoRescueSuppressed && healingTask == null && rescueNavigation == null
-                    && !doctorAnchorReturnPending && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
+                    && !forcedAnchorReturnPending && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
                 lastAutoPull = now;
                 if (localStasis == null) {
                     if (now - lastMissingStasisNotice > 30_000_000_000L) {
@@ -1986,7 +1986,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null
-                && !hubReplayActive && !hubRecoveryTriggered && !doctorAnchorReturnPending
+                && !hubReplayActive && !hubRecoveryTriggered && !forcedAnchorReturnPending
                 && !returningToAnchor && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) {
@@ -2010,7 +2010,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
     private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
-        if (healingTask != null || hubReplayActive || hubRecoveryTriggered || doctorAnchorReturnPending) return;
+        if (healingTask != null || hubReplayActive || hubRecoveryTriggered || forcedAnchorReturnPending) return;
         ClientPlayerEntity player = mc.player;
         if (!HOST_RUNNING.get()) {
             lastObservedPosition = null;
@@ -2476,7 +2476,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (homeRecoveryActive || homeRecoveryWalkPending || trustedRejoinCheckPending
                 || rescueNavigation != null || returningToAnchor || healingTask != null
-                || hubReplayActive || hubRecoveryTriggered || doctorAnchorReturnPending)
+                || hubReplayActive || hubRecoveryTriggered || forcedAnchorReturnPending)
             return false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (lastTrustedServerAddress != null && current != null && current.address != null) {
@@ -4045,6 +4045,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("Farex вернулся на сохранённые координаты Host. Восстановление HUB завершено.","green");
     }
     private static void startHubHomeFallback(MinecraftClient mc,Vec3d target,RegistryKey<World> dimension) {
+        forcedAnchorReturnPending = true;
         if (returningToAnchor) abortReturn(mc);
         releaseHubReplayKeys(mc);hubReplayActive=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubRecoveryTriggered=true;
         hostAnchor=target;hostAnchorDimension=dimension;
@@ -5875,7 +5876,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity player = mc.player;
         if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
-        if (!locationWatchdogEnabled && !doctorAnchorReturnPending) {
+        if (!locationWatchdogEnabled && !forcedAnchorReturnPending) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -5885,7 +5886,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!HOST_RUNNING.get() || rescueNavigation != null || healingTask != null
                 || hubReplayActive || hubRecoveryTriggered
-                || (!RESCUE_QUEUE.isEmpty() && !doctorAnchorReturnPending)
+                || (!RESCUE_QUEUE.isEmpty() && !forcedAnchorReturnPending)
                 || homeRecoveryActive || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
@@ -5931,7 +5932,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
             homeRecoveryWalkPending = false;
-            doctorAnchorReturnPending = false;
+            forcedAnchorReturnPending = false;
             return;
         }
         if (!returningToAnchor) {
@@ -6303,7 +6304,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void beginRescueReturn(MinecraftClient mc, RescueNavigation nav) {
         if (nav == null) return;
-        doctorAnchorReturnPending = true;
+        forcedAnchorReturnPending = true;
         String doctorSummary = lastDoctorResult == null ? "Pull подтверждён." : "Doctor: " + lastDoctorResult;
         finishRescueNavigation(mc, nav, doctorSummary + " Возвращаюсь к Host Anchor.");
     }
