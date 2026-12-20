@@ -206,3 +206,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - A handled-container GUI opened by the selector confirms the selector item and its item ID/name/hotbar slot are persisted locally. If use directly returns the player to the exact previously trusted server, dimension and location, that route is also persisted and the reconnect state is marked CONNECTED.
 - Candidate attempts are bounded per lobby episode; a GUI is left open for the next recovery stage rather than clicking an unknown menu entry. The Recovery toggle restores the original hotbar selection if disabled during a probe.
 - Remaining: safely interpret selector menu entries, identify and choose the previous game server, then verify the trusted location; add /hub aliases as a fallback. Not compiled or tested in-game.
+
+
+### Selector menu inspection progress (implementation added; uncompiled)
+
+- After a previously identified selector opens a handled-container screen, AFP reads the menu title and up to 54 non-empty menu slots, recording each visible entry's handler slot index, display name and item ID.
+- The snapshot is reported once per changed menu contents and retained only for the current client session. AFP does not click, shift-click, drag, swap or otherwise activate any menu entry.
+- This is discovery only: matching an entry to the previously trusted game server, selecting it, and verifying the returned server/location remain outstanding. Not compiled or tested in-game.
