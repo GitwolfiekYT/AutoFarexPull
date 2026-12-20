@@ -141,7 +141,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 ### Latest implementation progress (still uncompiled)
 
-- Tactical HUD now uses the vanilla multiplayer server-list ping sprites, supports four screen corners, configurable 1/2/5/10-second refresh, READY/BUSY/OFFLINE transitions and vanilla note-block pling notifications. All HUD controls are persisted.
+- Tactical HUD now uses the vanilla multiplayer server-list ping sprites, supports four screen corners, configurable 1/2/5/10-second refresh, READY/BUSY/OFFLINE transitions, chat notifications on state changes (including disconnect/reconnect) and vanilla note-block pling sounds. Sound and HUD controls remain independently persisted.
 - Added safe Anti-AFK inactivity reminders on Host: default OFF, configurable 5/10/15/30-minute threshold. It observes movement, view rotation and normal input; it never simulates input or attempts to bypass server AFK/anti-cheat enforcement.
 - Hardened post-pull inventory handling: healing waits while another GUI/container is open and uses the player inventory handler's actual slot mapping when swapping potions.
 - These are implementation milestones only. Manual Gradle compilation and in-game validation are still required; none of these features is accepted as release-complete yet.
