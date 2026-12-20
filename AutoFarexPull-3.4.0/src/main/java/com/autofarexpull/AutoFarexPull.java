@@ -29,6 +29,7 @@ import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.gui.screen.multiplayer.ConnectScreen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
@@ -214,6 +215,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean lobbySelectorDiscoveryEnabled = true;
     private static String lastLobbySelectorSignature = "";
     private static long lastLobbySelectorScanAt;
+    private static volatile String rememberedLobbySelectorItemId, rememberedLobbySelectorName;
+    private static volatile int rememberedLobbySelectorSlot = -1;
+    private static final Set<String> lobbySelectorTried = ConcurrentHashMap.newKeySet();
+    private static long lobbySelectorProbeStartedAt, lobbySelectorNextProbeAt;
+    private static int lobbySelectorProbeSlot = -1, lobbySelectorProbeOriginalSlot = -1;
+    private static String lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeDimension;
+    private static Vec3d lobbySelectorProbePosition;
+    private static boolean lobbySelectorMenuDetected;
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -2595,29 +2604,118 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("[Minecraft Reconnect] " + notice, "yellow");
     }
 
+    private static void rememberLobbySelector(String itemId, String itemName, int slot, String reason) {
+        rememberedLobbySelectorItemId = itemId;
+        rememberedLobbySelectorName = itemName;
+        rememberedLobbySelectorSlot = slot;
+        savePersistentSettings();
+        feedback("[Minecraft Reconnect] Селектор подтверждён: " + itemName + " [" + itemId + "], слот " + (slot + 1)
+                + ". " + reason, "green");
+    }
+
+    private static boolean isTrustedReconnectLocation(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null || lastTrustedServerAddress == null || lastTrustedDimension == null) return false;
+        ServerInfo current = mc.getCurrentServerEntry();
+        if (current == null || current.address == null || !current.address.equalsIgnoreCase(lastTrustedServerAddress)) return false;
+        if (!mc.world.getRegistryKey().getValue().toString().equals(lastTrustedDimension)) return false;
+        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) < 256.0;
+    }
+
+    private static boolean isExplicitSelectorName(String name) {
+        String value = name.toLowerCase(Locale.ROOT);
+        return value.contains("server selector") || value.contains("game selector") || value.contains("server menu")
+                || value.contains("select server") || value.contains("select game") || value.contains("game mode")
+                || value.contains("сервер") || value.contains("режим") || value.contains("выбор игры")
+                || value.contains("выбор режима") || value.contains("лобби") || value.contains("играть")
+                || value.contains("мини-игр") || value.contains("мини игр");
+    }
+
+    private static void restoreLobbyProbeSlot(MinecraftClient mc) {
+        if (mc != null && mc.player != null && lobbySelectorProbeOriginalSlot >= 0 && lobbySelectorProbeOriginalSlot < 9)
+            mc.player.getInventory().setSelectedSlot(lobbySelectorProbeOriginalSlot);
+        lobbySelectorProbeOriginalSlot = -1;
+    }
+
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
-        if (mc == null || mc.player == null || !mc.player.isAlive()) return;
+        if (mc == null || mc.player == null || !mc.player.isAlive() || mc.world == null || mc.interactionManager == null) return;
         long now = System.currentTimeMillis();
-        if (now - lastLobbySelectorScanAt < 5000L) return;
-        lastLobbySelectorScanAt = now;
-        List<String> candidates = new ArrayList<>();
+
+        if (lobbySelectorProbeStartedAt != 0L) {
+            if (mc.currentScreen instanceof HandledScreen<?>) {
+                restoreLobbyProbeSlot(mc);
+                rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
+                        "Предмет открыл контейнер-меню; автоматический выбор пункта пока не выполняется.");
+                lobbySelectorMenuDetected = true;
+                lobbySelectorProbeStartedAt = 0L;
+                return;
+            }
+            if (now - lobbySelectorProbeStartedAt < 2200L) return;
+            boolean returnedToTrustedLocation = isTrustedReconnectLocation(mc);
+            restoreLobbyProbeSlot(mc);
+            if (returnedToTrustedLocation) {
+                rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
+                        "После использования подтверждено возвращение на прежнюю игровую локацию.");
+                lobbySelectorMenuDetected = false;
+                lobbySelectorProbeStartedAt = 0L;
+                trustedRejoinCheckPending = false;
+                setMinecraftReconnectState("CONNECTED", "Возврат на прежнюю игровую локацию подтверждён.");
+                return;
+            }
+            if (lobbySelectorProbeItemId != null)
+                lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
+            lobbySelectorProbeStartedAt = 0L;
+            lobbySelectorNextProbeAt = now + 1200L;
+        }
+
+        if (lobbySelectorMenuDetected || now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
+        List<Integer> candidateSlots = new ArrayList<>();
+        List<String> discovered = new ArrayList<>();
         for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
             ItemStack stack = mc.player.getInventory().getStack(slot);
             if (stack.isEmpty()) continue;
-            String display = stack.getName().getString();
+            String itemName = stack.getName().getString();
+            if (!isExplicitSelectorName(itemName)) continue;
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
-            String haystack = (display + " " + itemId).toLowerCase(Locale.ROOT);
-            boolean likelySelector = itemId.contains("compass") || itemId.contains("nether_star") || itemId.contains("clock")
-                    || haystack.contains("server") || haystack.contains("mode") || haystack.contains("game")
-                    || haystack.contains("lobby") || haystack.contains("hub") || haystack.contains("режим")
-                    || haystack.contains("сервер") || haystack.contains("игра") || haystack.contains("лобби") || haystack.contains("хаб");
-            if (likelySelector) candidates.add("слот " + slot + ": " + display + " [" + itemId + "]");
+            discovered.add("слот " + slot + ": " + itemName + " [" + itemId + "]");
+            if (slot < 9) candidateSlots.add(slot);
         }
-        String signature = String.join("; ", candidates);
-        if (signature.isBlank() || signature.equals(lastLobbySelectorSignature)) return;
-        lastLobbySelectorSignature = signature;
-        feedback("[Minecraft Reconnect] Возможные предметы выбора режима: " + signature
-                + ". Пока только обнаружение — предметы не используются автоматически.", "aqua");
+        String signature = String.join("; ", discovered);
+        if (!signature.equals(lastLobbySelectorSignature)) {
+            lastLobbySelectorSignature = signature;
+            if (!signature.isBlank()) feedback("[Minecraft Reconnect] Найдены явно обозначенные селекторы: " + signature, "aqua");
+        }
+        if (candidateSlots.isEmpty()) return;
+
+        candidateSlots.sort((a, b) -> {
+            ItemStack sa = mc.player.getInventory().getStack(a), sb = mc.player.getInventory().getStack(b);
+            boolean aRemembered = Registries.ITEM.getId(sa.getItem()).toString().equals(rememberedLobbySelectorItemId)
+                    && sa.getName().getString().equals(rememberedLobbySelectorName);
+            boolean bRemembered = Registries.ITEM.getId(sb.getItem()).toString().equals(rememberedLobbySelectorItemId)
+                    && sb.getName().getString().equals(rememberedLobbySelectorName);
+            return Boolean.compare(bRemembered, aRemembered);
+        });
+        for (int slot : candidateSlots) {
+            ItemStack stack = mc.player.getInventory().getStack(slot);
+            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
+            String itemName = stack.getName().getString();
+            String key = itemId + "|" + itemName + "|" + slot;
+            if (lobbySelectorTried.contains(key)) continue;
+            lobbySelectorProbeSlot = slot;
+            lobbySelectorProbeOriginalSlot = mc.player.getInventory().getSelectedSlot();
+            lobbySelectorProbeItemId = itemId;
+            lobbySelectorProbeItemName = itemName;
+            lobbySelectorProbeDimension = mc.world.getRegistryKey().getValue().toString();
+            lobbySelectorProbePosition = mc.player.getEntityPos();
+            mc.player.getInventory().setSelectedSlot(slot);
+            var result = mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+            if (result.isAccepted()) {
+                lobbySelectorProbeStartedAt = now;
+                feedback("[Minecraft Reconnect] Проверяю явно обозначенный селектор «" + itemName + "» (слот " + (slot + 1) + ").", "yellow");
+                return;
+            }
+            restoreLobbyProbeSlot(mc);
+            lobbySelectorTried.add(key);
+        }
     }
 
     private static void recordReconnectStateMessage(String rawMessage) {
@@ -2810,6 +2908,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
             reconnectStateDetectionEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.stateDetection", "true"));
             lobbySelectorDiscoveryEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.selectorDiscovery", "true"));
+            rememberedLobbySelectorItemId = p.getProperty("minecraft.reconnect.selector.itemId");
+            rememberedLobbySelectorName = p.getProperty("minecraft.reconnect.selector.itemName");
+            rememberedLobbySelectorSlot = boundedIntSetting(p, "minecraft.reconnect.selector.slot", -1, -1, 8);
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -2880,6 +2981,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
             p.setProperty("minecraft.reconnect.stateDetection", Boolean.toString(reconnectStateDetectionEnabled));
             p.setProperty("minecraft.reconnect.selectorDiscovery", Boolean.toString(lobbySelectorDiscoveryEnabled));
+            if (rememberedLobbySelectorItemId != null) p.setProperty("minecraft.reconnect.selector.itemId", rememberedLobbySelectorItemId);
+            if (rememberedLobbySelectorName != null) p.setProperty("minecraft.reconnect.selector.itemName", rememberedLobbySelectorName);
+            p.setProperty("minecraft.reconnect.selector.slot", Integer.toString(rememberedLobbySelectorSlot));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
             put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
