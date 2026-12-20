@@ -279,3 +279,14 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - While any Minecraft screen is open (inventory, chat, container, menu, etc.) or the player is sleeping, reminders are suspended and the activity baseline is refreshed. This avoids warnings while the player is intentionally using a GUI or sleeping.
 - The feature is reminder-only: it does not synthesize keyboard/mouse input, move the player, send artificial activity packets, or attempt to evade server AFK/anti-cheat systems.
 - Not compiled or tested in-game. Maintainer should verify reminder timing, GUI suspension and persistence of the existing settings.
+
+### Shared /home cooldown discovery (implementation added; uncompiled)
+
+- A Host now shares a cooldown only after observing an actual server rejection of a /home command and parsing an explicit bounded duration. Estimated or inferred cooldowns are never published.
+- The observed per-server expiry is still cached locally and sent to the Host's authenticated AFP clients using the existing COOLDOWN frame.
+- The same observation is additionally published to other Host rooms through the existing authenticated Relay event bus. The event is encrypted separately for each recipient Host using the existing X25519/AES-GCM channel; no cooldown data is written to Relay storage.
+- Receiving Hosts accept only events from the current server-address fingerprint, with a timestamp inside a 30-second freshness window and an expiry no more than 24 hours ahead. Event IDs are deduplicated; stale, replayed, malformed, mismatched-server and out-of-range events are ignored.
+- Accepted cooldowns merge by taking the later observed expiry, are persisted in the existing local per-server cache, and are forwarded to that Host's connected AFP clients. Relay-received events are not re-published, preventing loops.
+- This shares observed server-side restrictions; it does not bypass a server cooldown or claim majority consensus. The actual server response remains authoritative.
+- Relay server routing is unchanged: its existing authenticated Host scope and encrypted BUS transport route events only between Host sessions that registered the same server scope. No coordinates or player location data are included.
+- Not compiled or tested against a live Render Relay. Verify multi-Host propagation, same-server isolation, reconnect behavior, expiry, and rejection of stale/replayed events during integration testing.
