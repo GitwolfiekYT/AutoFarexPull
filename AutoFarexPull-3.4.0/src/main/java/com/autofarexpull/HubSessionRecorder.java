@@ -510,6 +510,7 @@ public final class HubSessionRecorder {
             Entity target = null;
             double bestDistance = 16.0;
             for (Entity candidate : mc.world.getEntities()) {
+                if (candidate.getUuid().equals(mc.player.getUuid())) continue;
                 if (!Registries.ENTITY_TYPE.getId(candidate.getType()).toString().equals(event.block)) continue;
                 double distance = candidate.getEntityPos().squaredDistanceTo(recordedPos);
                 if (distance < bestDistance) {
