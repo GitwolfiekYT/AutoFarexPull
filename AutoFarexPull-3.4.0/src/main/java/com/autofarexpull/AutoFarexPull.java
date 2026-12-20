@@ -260,6 +260,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Set<String> lobbySelectorTried = ConcurrentHashMap.newKeySet();
     private static long lobbySelectorProbeStartedAt, lobbySelectorNextProbeAt;
     private static int lobbySelectorProbeSlot = -1, lobbySelectorProbeOriginalSlot = -1;
+    private static int lobbySelectorProbeHotbarSlot = -1;
+    private static boolean lobbySelectorProbeSwapped;
     private static String lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeDimension;
     private static Vec3d lobbySelectorProbePosition;
     private static boolean lobbySelectorMenuDetected;
@@ -3746,9 +3748,19 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void restoreLobbyProbeSlot(MinecraftClient mc) {
-        if (mc != null && mc.player != null && lobbySelectorProbeOriginalSlot >= 0 && lobbySelectorProbeOriginalSlot < 9)
+        if (mc == null || mc.player == null) return;
+        if (lobbySelectorProbeOriginalSlot >= 0 && lobbySelectorProbeOriginalSlot < 9)
             mc.player.getInventory().setSelectedSlot(lobbySelectorProbeOriginalSlot);
-        lobbySelectorProbeOriginalSlot = -1;
+        if (lobbySelectorProbeSwapped && mc.currentScreen == null && mc.interactionManager != null
+                && mc.player.currentScreenHandler == mc.player.playerScreenHandler
+                && lobbySelectorProbeSlot >= 9 && lobbySelectorProbeHotbarSlot >= 0) {
+            mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
+                    inventoryIndexToHandlerSlot(lobbySelectorProbeSlot), lobbySelectorProbeHotbarSlot,
+                    SlotActionType.SWAP, mc.player);
+            lobbySelectorProbeSwapped = false;
+            lobbySelectorProbeHotbarSlot = -1;
+        }
+        if (!lobbySelectorProbeSwapped) lobbySelectorProbeOriginalSlot = -1;
     }
 
     private static String normalizeReconnectLabel(String value) {
@@ -4130,11 +4142,13 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
         if (mc == null || mc.player == null || !mc.player.isAlive() || mc.world == null || mc.interactionManager == null) return;
+        if (lobbySelectorProbeSwapped && mc.currentScreen == null) restoreLobbyProbeSlot(mc);
         long now = System.currentTimeMillis();
 
         if (lobbySelectorProbeStartedAt != 0L) {
             if (mc.currentScreen instanceof HandledScreen<?>) {
                 restoreLobbyProbeSlot(mc);
+                lobbySelectorRetryPending = false;
                 rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
                         "Предмет открыл меню. Проверяю названия серверов и выбираю только единственное совпадение с сохранённым сервером.");
                 lobbySelectorMenuDetected = true;
@@ -4188,7 +4202,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (!isExplicitSelectorName(itemName)) continue;
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
             discovered.add("слот " + slot + ": " + itemName + " [" + itemId + "]");
-            if (slot < 9) candidateSlots.add(slot);
+            candidateSlots.add(slot);
         }
         String signature = String.join("; ", discovered);
         if (!signature.equals(lastLobbySelectorSignature)) {
