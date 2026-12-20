@@ -2645,7 +2645,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (votes > bestVotes) { bestVotes = votes; bestExpiry = latest; }
         }
-        if (bestVotes >= required && quorum.serverHash.equals(pearlServerFingerprint(MinecraftClient.getInstance()))
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (bestVotes >= required && mc != null && mc.world != null
+                && quorum.scopeHash.equals(relayServerScopeHash())
+                && quorum.serverHash.equals(pearlServerFingerprint(mc))
                 && mergeHomeCooldown(quorum.serverHash, bestExpiry)) {
             String frame = "COOLDOWN|" + quorum.serverHash + "|" + bestExpiry;
             for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
@@ -2860,10 +2863,10 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         void publishGlobalEventToRoom(String eventId, String plaintext, String targetRoom) {
             WebSocket socket = ws;
+            if (targetRoom == null || !targetRoom.matches("[A-Z0-9]{4,16}")) return;
             PublicKey recipient = busPeerKeys.get(targetRoom);
             if (socket == null || socket.isOutputClosed() || busKeyPair == null || busScope == null
-                    || hostRelayRoom == null || targetRoom == null || !targetRoom.matches("[A-Z0-9]{4,16}")
-                    || recipient == null || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}")
+                    || hostRelayRoom == null || recipient == null || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}")
                     || plaintext == null || plaintext.isBlank() || plaintext.length() > 2000) return;
             try {
                 byte[] encrypted = encryptForRoom(eventId, targetRoom, recipient, plaintext);
