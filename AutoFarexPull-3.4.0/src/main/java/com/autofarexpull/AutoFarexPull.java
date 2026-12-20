@@ -1216,7 +1216,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || mc.world == null) {
-            sendEscapeRequest("Экстренное спасение: поломка брони");
+            sendClient("ESCAPE");
             return;
         }
         String trigger = reason == null ? "Запрос от клиента" : reason.replace('|', '/').replace('\n', ' ').replace('\r', ' ');
@@ -2931,7 +2931,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             RESCUE_QUEUE.add(new RescueRequest("HOST", localStasis, "Экстренное спасение: поломка брони"));
             feedback("Обнаружена поломка брони — выполняю экстренное спасение.", "gold");
         } else if (clientConnection != null) {
-            sendClient("ESCAPE");
+            sendEscapeRequest("Экстренное спасение: поломка брони");
             feedback("Обнаружена поломка брони — отправлен экстренный запрос спасения.", "gold");
         }
     }
