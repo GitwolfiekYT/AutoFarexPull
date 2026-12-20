@@ -3562,6 +3562,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
                 publishSharedHomeCooldown(serverHash, acceptedUntil);
                 // A fresh server rejection starts a new peer-confirmation round for this server.
+                activeCooldownQuorum = null;
                 lastCooldownQuorumQueryAt = 0L;
             }
         } catch (Exception ignored) { }
