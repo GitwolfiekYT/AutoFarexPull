@@ -198,3 +198,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - When reconnect state indicates a lobby or trusted-location mismatch, AFP scans the player's inventory at a bounded interval for likely server/mode selector items using item IDs and display names in English/Russian.
 - Candidate slot/name/ID details are reported once per changed inventory signature; a separate persisted Recovery setting enables/disables this discovery.
 - This stage is intentionally read-only: AFP does not click, swap, drop or use inventory items. Remembered-route validation and safe selector interaction remain separate follow-up work. Not compiled or tested in-game.
+
+### Guarded selector probing progress (implementation added; uncompiled)
+
+- Selector probing is restricted to clearly labelled English/Russian selector items (server/game/mode/lobby/play terms); generic compass/clock/nether-star items are no longer treated as selectors by item type alone.
+- AFP only probes a recognized selector already present in the hotbar. It temporarily selects that slot, sends one normal main-hand use interaction, and restores the original selected slot after the probe. It never moves, swaps, drops or consumes arbitrary inventory items.
+- A handled-container GUI opened by the selector confirms the selector item and its item ID/name/hotbar slot are persisted locally. If use directly returns the player to the exact previously trusted server, dimension and location, that route is also persisted and the reconnect state is marked CONNECTED.
+- Candidate attempts are bounded per lobby episode; a GUI is left open for the next recovery stage rather than clicking an unknown menu entry. The Recovery toggle restores the original hotbar selection if disabled during a probe.
+- Remaining: safely interpret selector menu entries, identify and choose the previous game server, then verify the trusted location; add /hub aliases as a fallback. Not compiled or tested in-game.
