@@ -1297,9 +1297,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlCandidateServerHash = null; localPearlCandidateDimension = null; localPearlCandidateStasis = null;
             localPearlSawDescent = false; localPearlSawBubble = false; localPearlThrowDirectionValid = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
-            // EMPTY is only valid when the exact stasis column still has its bubble
-            // context and entity tracking is plausible. Missing chamber context is UNKNOWN.
-            return unresolvedOwner || !hasStasisBubbleColumn(mc.world, localStasis, 4) ? "UNKNOWN" : "EMPTY";
+            // The configured mechanism itself is still present, the chunk is loaded,
+            // the owner has no pearl in flight, and the chamber is within entity-tracking
+            // range. Do not require a bubble column: valid stasis setups can use different
+            // neighboring block arrangements, and that extra check suppressed reminders.
+            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) return "UNKNOWN";
@@ -1444,8 +1446,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
-            if (!hasStasisBubbleColumn(mc.world, peer.stasis, 4)
-                    || mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 256.0)
+            if (mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 256.0)
                 return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
             List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
