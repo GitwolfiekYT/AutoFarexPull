@@ -633,12 +633,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         disconnect();
         localLogin = currentPlayerName(); localPassword = password;
         savedRole = "HOST"; savedHostLogin = localLogin; savedHostPassword = password;
-        if (captureProfile) {
-            saveHostWorldProfile(MinecraftClient.getInstance());
-            finalizeHubRoute(MinecraftClient.getInstance());
+        MinecraftClient startClient = MinecraftClient.getInstance();
+        ServerInfo currentServer = startClient == null ? null : startClient.getCurrentServerEntry();
+        String currentAddress = currentServer == null || currentServer.address == null
+                ? null : currentServer.address.trim();
+        boolean reconnectingIntoAnotherDimension = savedHostServer != null && savedHostDimension != null
+                && currentAddress != null && savedHostServer.equalsIgnoreCase(currentAddress)
+                && startClient != null && startClient.world != null
+                && !savedHostDimension.equals(startClient.world.getRegistryKey().getValue().toString());
+        final boolean captureCurrentProfile = captureProfile && !reconnectingIntoAnotherDimension;
+        if (captureCurrentProfile) {
+            saveHostWorldProfile(startClient);
+            finalizeHubRoute(startClient);
         }
         savePersistentSettings();
-        if (!captureProfile && savedHostDimension != null) {
+        if (!captureCurrentProfile && savedHostDimension != null) {
             Identifier savedDimension = Identifier.tryParse(savedHostDimension);
             if (savedDimension != null) {
                 hostAnchor = new Vec3d(savedHostX, savedHostY, savedHostZ);
@@ -652,7 +661,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
-                        if (captureProfile || hostAnchor == null || hostAnchorDimension == null) {
+                        if (captureCurrentProfile || hostAnchor == null || hostAnchorDimension == null) {
                             hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
                             hostAnchorDimension = mc.world.getRegistryKey();
                         }
