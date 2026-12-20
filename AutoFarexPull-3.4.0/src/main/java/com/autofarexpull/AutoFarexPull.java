@@ -211,6 +211,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autoResumeClient = true;
     private static volatile boolean autoReconnectMinecraftEnabled = true;
     private static volatile boolean reconnectStateDetectionEnabled = true;
+    private static volatile boolean lobbySelectorDiscoveryEnabled = true;
+    private static String lastLobbySelectorSignature = "";
+    private static long lastLobbySelectorScanAt;
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -1209,6 +1212,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
                             "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
                 }
+                if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState)) && lobbySelectorDiscoveryEnabled)
+                    tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
                     boolean locationChanged = !Objects.equals(lastTrustedServerAddress, current.address)
@@ -2590,6 +2595,31 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("[Minecraft Reconnect] " + notice, "yellow");
     }
 
+    private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
+        if (mc == null || mc.player == null || !mc.player.isAlive()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastLobbySelectorScanAt < 5000L) return;
+        lastLobbySelectorScanAt = now;
+        List<String> candidates = new ArrayList<>();
+        for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
+            ItemStack stack = mc.player.getInventory().getStack(slot);
+            if (stack.isEmpty()) continue;
+            String display = stack.getName().getString();
+            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
+            String haystack = (display + " " + itemId).toLowerCase(Locale.ROOT);
+            boolean likelySelector = itemId.contains("compass") || itemId.contains("nether_star") || itemId.contains("clock")
+                    || haystack.contains("server") || haystack.contains("mode") || haystack.contains("game")
+                    || haystack.contains("lobby") || haystack.contains("hub") || haystack.contains("режим")
+                    || haystack.contains("сервер") || haystack.contains("игра") || haystack.contains("лобби") || haystack.contains("хаб");
+            if (likelySelector) candidates.add("слот " + slot + ": " + display + " [" + itemId + "]");
+        }
+        String signature = String.join("; ", candidates);
+        if (signature.isBlank() || signature.equals(lastLobbySelectorSignature)) return;
+        lastLobbySelectorSignature = signature;
+        feedback("[Minecraft Reconnect] Возможные предметы выбора режима: " + signature
+                + ". Пока только обнаружение — предметы не используются автоматически.", "aqua");
+    }
+
     private static void recordReconnectStateMessage(String rawMessage) {
         if (!reconnectStateDetectionEnabled || rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
@@ -2779,6 +2809,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientAddress = p.getProperty("client.address");
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
             reconnectStateDetectionEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.stateDetection", "true"));
+            lobbySelectorDiscoveryEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.selectorDiscovery", "true"));
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -2848,6 +2879,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             put(p, "discover.last.relay", lastConnectedRelayUrl);
             p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
             p.setProperty("minecraft.reconnect.stateDetection", Boolean.toString(reconnectStateDetectionEnabled));
+            p.setProperty("minecraft.reconnect.selectorDiscovery", Boolean.toString(lobbySelectorDiscoveryEnabled));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
             put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
@@ -3024,6 +3056,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 66, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                lobbySelectorDiscoveryEnabled = !lobbySelectorDiscoveryEnabled;
+                lastLobbySelectorSignature = "";
+                button.setMessage(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 145, 92, 290, 20).build());
         }
 
         private void initSounds(int center) {
