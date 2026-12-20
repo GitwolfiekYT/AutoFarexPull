@@ -298,3 +298,5 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Failure observations are now rate-limited to one per 8-second window before contributing to the three-failure escalation alert. The existing successful return-to-anchor path still resets the consecutive failure counter.
 - This is a false-positive/spam guard only; it does not yet constitute runtime verification of teleport detection or recovery. The watchdog and Home Recovery flow still require an in-game test after compilation.
 - Not compiled or tested.
+
+- Added a large-displacement branch to Host anchor monitoring: when the player is at least 16 blocks from the trusted Host anchor in the same dimension, AFP stops direct return steering and starts the existing verified Home Recovery flow. Smaller drift continues through the normal return-to-anchor behavior; the distance threshold itself does not emit a panic/attack alert.
