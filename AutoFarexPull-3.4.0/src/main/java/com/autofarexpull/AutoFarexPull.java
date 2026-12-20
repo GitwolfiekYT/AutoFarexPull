@@ -1119,7 +1119,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void requestRemotePearlObserver(MinecraftClient mc, ClientPeer peer) {
         RelayHostTransport relay = relayHostTransport;
         if (mc == null || mc.world == null || peer == null || peer.stasis == null || relay == null
-                || hostRelayRoom == null || !HOST_RUNNING.get()) return;
+                || hostRelayRoom == null || !HOST_RUNNING.get()
+                || (!"READY".equals(peer.pearlStatus) && !"EMPTY".equals(peer.pearlStatus))) return;
         long now = System.currentTimeMillis();
         PearlObserverQuery existing = PEARL_OBSERVER_QUERIES.get(peer.name);
         if (existing != null && now - existing.startedAt <= 5000L) return;
@@ -2610,7 +2611,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
             String[] outer = queued.split("\\|", 3);
             if (outer.length != 3 || outer[0].equals(hostRelayRoom)) continue;
-            String[] event = outer[2].split("\\|", 8);
+            String[] event = outer[2].split("\\|", 16);
             String dedupe = outer[0] + ":" + outer[1];
             if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
             long timestamp;
@@ -2619,6 +2620,134 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (timestamp < now - 30_000L || timestamp > now + 30_000L) continue;
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null) continue;
+
+            if (event.length == 11 && "AFP_PEARL_OBSERVER_DISCOVER_V1".equals(event[0])) {
+                int sx, sz, cx, cz;
+                try {
+                    sx = Integer.parseInt(event[7]); sz = Integer.parseInt(event[8]);
+                    cx = Integer.parseInt(event[9]); cz = Integer.parseInt(event[10]);
+                } catch (NumberFormatException ignored) { continue; }
+                if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
+                        || !event[4].matches("[A-Za-z0-9_-]{8,64}") || !event[5].equals(outer[0])
+                        || !event[6].equals(mc.world.getRegistryKey().getValue().toString())
+                        || Math.abs(sx) > 1_875_000 || Math.abs(sz) > 1_875_000
+                        || ((cx < 0) != (cz < 0)) || cx > 1_875_000 || cx < -1_875_000
+                        || cz > 1_875_000 || cz < -1_875_000
+                        || !mc.world.isChunkLoaded(sx, sz)
+                        || (cx >= 0 && !mc.world.isChunkLoaded(cx, cz))) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                String available = "AFP_PEARL_OBSERVER_AVAILABLE_V1|" + now + "|" + expectedScope
+                        + "|" + event[3] + "|" + event[4] + "|" + event[5] + "|" + event[6]
+                        + "|" + sx + "|" + sz + "|" + cx + "|" + cz;
+                RelayHostTransport relay = relayHostTransport;
+                if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), available, outer[0]);
+                continue;
+            }
+
+            if (event.length == 11 && "AFP_PEARL_OBSERVER_AVAILABLE_V1".equals(event[0])) {
+                int sx, sz, cx, cz;
+                try {
+                    sx = Integer.parseInt(event[7]); sz = Integer.parseInt(event[8]);
+                    cx = Integer.parseInt(event[9]); cz = Integer.parseInt(event[10]);
+                } catch (NumberFormatException ignored) { continue; }
+                PearlObserverQuery query = PEARL_OBSERVER_QUERIES.values().stream()
+                        .filter(value -> value.queryId.equals(event[4])).findFirst().orElse(null);
+                if (query == null || query.chosenRoom != null || !query.expectedRooms.contains(outer[0])
+                        || !event[5].equals(hostRelayRoom) || !query.scopeHash.equals(event[2])
+                        || !query.serverHash.equals(event[3]) || !query.dimension.equals(event[6])
+                        || sx != (query.stasis.getX() >> 4) || sz != (query.stasis.getZ() >> 4)
+                        || cx != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getX() >> 4)
+                        || cz != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getZ() >> 4)) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                query.chosenRoom = outer[0];
+                boolean hasCandidate = query.candidate != null;
+                Vec3d candidate = hasCandidate ? query.candidate : Vec3d.ZERO;
+                String verify = "AFP_PEARL_VERIFY_QUERY_V1|" + now + "|" + query.scopeHash + "|"
+                        + query.serverHash + "|" + query.queryId + "|" + hostRelayRoom + "|" + query.peerName
+                        + "|" + query.dimension + "|" + query.stasis.getX() + "|" + query.stasis.getY()
+                        + "|" + query.stasis.getZ() + "|" + candidate.x + "|" + candidate.y + "|"
+                        + candidate.z + "|" + hasCandidate;
+                RelayHostTransport relay = relayHostTransport;
+                if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), verify, outer[0]);
+                continue;
+            }
+
+            if (event.length == 15 && "AFP_PEARL_VERIFY_QUERY_V1".equals(event[0])) {
+                int sx, sy, sz;
+                double px, py, pz;
+                boolean hasCandidate;
+                try {
+                    sx = Integer.parseInt(event[8]); sy = Integer.parseInt(event[9]); sz = Integer.parseInt(event[10]);
+                    px = Double.parseDouble(event[11]); py = Double.parseDouble(event[12]); pz = Double.parseDouble(event[13]);
+                    if (!"true".equals(event[14]) && !"false".equals(event[14])) continue;
+                    hasCandidate = Boolean.parseBoolean(event[14]);
+                } catch (NumberFormatException ignored) { continue; }
+                String ownerName = event[6];
+                BlockPos stasis = new BlockPos(sx, sy, sz);
+                Vec3d candidate = new Vec3d(px, py, pz);
+                String status = "UNKNOWN";
+                boolean safeCoordinates = Math.abs(sx) <= 30_000_000 && Math.abs(sy) <= 4096 && Math.abs(sz) <= 30_000_000
+                        && Double.isFinite(px) && Double.isFinite(py) && Double.isFinite(pz)
+                        && Math.abs(px) <= 30_000_000 && Math.abs(py) <= 4096 && Math.abs(pz) <= 30_000_000;
+                if (expectedScope.equals(event[2]) && event[3].equals(pearlServerFingerprint(mc))
+                        && event[4].matches("[A-Za-z0-9_-]{8,64}") && event[5].equals(outer[0])
+                        && ownerName.matches("[A-Za-z0-9_.-]{1,16}")
+                        && event[7].equals(mc.world.getRegistryKey().getValue().toString())
+                        && safeCoordinates && mc.world.isChunkLoaded(sx >> 4, sz >> 4)
+                        && isValidStasisBlock(mc.world.getBlockState(stasis))) {
+                    if (hasCandidate && candidate.squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 64.0
+                            && mc.world.isChunkLoaded(BlockPos.ofFloored(candidate).getX() >> 4,
+                            BlockPos.ofFloored(candidate).getZ() >> 4)) {
+                        Box exact = Box.of(candidate, 1.5, 1.5, 1.5);
+                        List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
+                            net.minecraft.entity.Entity owner = pearl.getOwner();
+                            return owner != null && owner.getName().getString().equals(ownerName)
+                                    && pearl.getPos().squaredDistanceTo(candidate) <= 0.75;
+                        });
+                        if (!matches.isEmpty()) status = "READY";
+                    } else if (!hasCandidate) {
+                        Box chamber = Box.of(Vec3d.ofCenter(stasis), 8.0, 8.0, 8.0);
+                        List<EnderPearlEntity> pearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
+                        boolean unresolved = false;
+                        for (EnderPearlEntity pearl : pearls) {
+                            net.minecraft.entity.Entity owner = pearl.getOwner();
+                            if (owner == null) unresolved = true;
+                            else if (owner.getName().getString().equals(ownerName)) { status = "READY"; break; }
+                        }
+                        if ("UNKNOWN".equals(status) && !unresolved) status = "EMPTY";
+                    }
+                }
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                String result = "AFP_PEARL_VERIFY_RESULT_V1|" + now + "|" + expectedScope + "|"
+                        + pearlServerFingerprint(mc) + "|" + event[4] + "|" + event[5] + "|"
+                        + ownerName + "|" + status;
+                RelayHostTransport relay = relayHostTransport;
+                if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), result, outer[0]);
+                continue;
+            }
+
+            if (event.length == 8 && "AFP_PEARL_VERIFY_RESULT_V1".equals(event[0])) {
+                PearlObserverQuery query = PEARL_OBSERVER_QUERIES.values().stream()
+                        .filter(value -> value.queryId.equals(event[4])).findFirst().orElse(null);
+                String status = event[7];
+                if (query == null || query.chosenRoom == null || !query.chosenRoom.equals(outer[0])
+                        || !event[5].equals(hostRelayRoom) || !query.peerName.equals(event[6])
+                        || !query.scopeHash.equals(event[2]) || !query.serverHash.equals(event[3])
+                        || !Set.of("READY", "EMPTY", "UNKNOWN").contains(status)) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                ClientPeer peer = PEERS.values().stream().filter(value -> value.name.equalsIgnoreCase(query.peerName)).findFirst().orElse(null);
+                if (peer != null && peer.lastPearlAt == query.sourcePearlAt && Objects.equals(peer.stasis, query.stasis)
+                        && Objects.equals(peer.pearlPos, query.candidate) && query.serverHash.equals(pearlServerFingerprint(mc))) {
+                    peer.remotePearlStatus = status;
+                    peer.lastRemotePearlAt = now;
+                }
+                PEARL_OBSERVER_QUERIES.remove(query.peerName, query);
+                continue;
+            }
 
             if (event.length == 5 && "AFP_CREATIVE_HINT_V1".equals(event[0])) {
                 String hintedCommand = event[4].toLowerCase(Locale.ROOT);
