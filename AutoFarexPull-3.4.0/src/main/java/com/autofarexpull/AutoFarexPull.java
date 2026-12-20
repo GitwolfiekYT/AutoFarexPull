@@ -1756,7 +1756,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         && healingTask == null && !hubReplayActive && !hubRecoveryTriggered;
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive() && stableTrustedPosition) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
-                    boolean changed = !Objects.equals(lastTrustedServerAddress, address)
+                    boolean changed = lastTrustedServerAddress == null || !lastTrustedServerAddress.equalsIgnoreCase(address)
                             || !Objects.equals(lastTrustedDimension, mc.world.getRegistryKey().getValue().toString())
                             || trustedBlock.getX() != lastTrustedX || trustedBlock.getY() != lastTrustedY
                             || trustedBlock.getZ() != lastTrustedZ;
