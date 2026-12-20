@@ -1214,7 +1214,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             String scope = relayServerScopeHash();
             if (relay != null && scope != null && hostRelayRoom != null) {
                 String source = currentPlayerName().replaceAll("[^A-Za-z0-9_.-]", "_");
-                String payload = "AFP_PANIC_V1|" + System.currentTimeMillis() + "|" + scope + "|" + source + "|" + safe;
+                String eventType = safe.contains("потерял здоровье") ? "DAMAGE"
+                        : safe.contains("исчез блок") ? "BLOCK_BREAK"
+                        : safe.toLowerCase(Locale.ROOT).contains("ручная тактическая тревога") ? "MANUAL"
+                        : safe.contains("Location Watchdog") || safe.contains("Farex трижды") ? "WATCHDOG" : "GENERAL";
+                String payload = "AFP_PANIC_V1|" + System.currentTimeMillis() + "|" + scope
+                        + "|" + source + "|" + eventType + "|" + safe;
                 String eventId = UUID.randomUUID().toString().replace("-", "");
                 relay.publishGlobalEvent(eventId, payload);
             }
@@ -2484,8 +2489,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
             String[] outer = queued.split("\\|", 3);
             if (outer.length != 3 || outer[0].equals(hostRelayRoom)) continue;
-            String[] event = outer[2].split("\\|", 5);
-            if (event.length != 5 || !"AFP_PANIC_V1".equals(event[0])) continue;
+            String[] event = outer[2].split("\\|", 6);
+            if (event.length != 6 || !"AFP_PANIC_V1".equals(event[0])
+                    || !Set.of("MANUAL", "DAMAGE", "BLOCK_BREAK", "WATCHDOG", "GENERAL").contains(event[4])) continue;
             String dedupe = outer[0] + ":" + outer[1];
             if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
             long timestamp;
@@ -2495,11 +2501,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (expectedScope == null || !expectedScope.equals(event[2])) continue;
             String sourceName = event[3].replaceAll("[^A-Za-z0-9_.-]", "_");
             if (sourceName.isBlank()) sourceName = "Host";
-            String message = event[4].replace('|', '/').replaceAll("[\\r\\n]", " ").trim();
+            String message = event[5].replace('|', '/').replaceAll("[\\r\\n]", " ").trim();
             if (message.isBlank()) continue;
             RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
             if (RELAY_GLOBAL_EVENT_SEEN.size() > 256) RELAY_GLOBAL_EVENT_SEEN.clear();
-            broadcastHostAlertFromRelay("Тревога от Host " + sourceName + " (комната " + outer[0] + "): " + message);
+            broadcastHostAlertFromRelay("[" + event[4] + "] Тревога от Host " + sourceName
+                    + " (комната " + outer[0] + "): " + message);
         }
     }
     private static String ensureRelayIdentity() throws IOException {
