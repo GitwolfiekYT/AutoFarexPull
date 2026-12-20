@@ -274,9 +274,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long homeRecoveryNextActionAt;
     private static long homeRecoverySuggestionsStartedAt;
     private static long homeRecoveryGeneration;
-    private static int homeRecoveryCompletionSequence;
+    private static int commandCompletionSequence;
     private static int homeRecoveryCompletionId = -1;
-    private static int reconnectHubCompletionSequence;
     private static int reconnectHubCompletionId = -1;
     private static boolean reconnectHubSuggestionsPending;
     private static boolean reconnectHubFallbackAttempted;
@@ -1559,8 +1558,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         // Ask the actual server for completions. The local Brigadier dispatcher does not
         // contain server-side homes (for example, MineBlaze /home suggestions).
-        int requestId = ++homeRecoveryCompletionSequence;
-        if (requestId == 0) requestId = ++homeRecoveryCompletionSequence;
+        int requestId = ++commandCompletionSequence;
+        if (requestId == 0) requestId = ++commandCompletionSequence;
         homeRecoveryCompletionId = requestId;
         try {
             handler.sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/home "));
@@ -2844,8 +2843,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         reconnectHubFallbackAttempted = true;
         reconnectHubSuggestionsPending = true;
         reconnectHubSuggestionsStartedAt = System.currentTimeMillis();
-        int requestId = ++reconnectHubCompletionSequence;
-        if (requestId == 0) requestId = ++reconnectHubCompletionSequence;
+        int requestId = ++commandCompletionSequence;
+        if (requestId == 0) requestId = ++commandCompletionSequence;
         reconnectHubCompletionId = requestId;
         try {
             mc.getNetworkHandler().sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/"));
@@ -2861,7 +2860,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         mc.execute(() -> {
-            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
+            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending
+                    || !("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                    || homeRecoveryActive) return;
             reconnectHubSuggestionsPending = false;
             reconnectHubCompletionId = -1;
             String selected = null;
