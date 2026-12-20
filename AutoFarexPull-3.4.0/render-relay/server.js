@@ -190,7 +190,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (req.method === 'GET' && url.pathname === '/protocol') {
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
-    return res.end(JSON.stringify({ relayVersion: RELAY_VERSION, currentProtocol: CURRENT_PROTOCOL_VERSION, legacyProtocols: [LEGACY_PROTOCOL_VERSION], websocketPath: '/relay', compatibility: { legacyHost: true, legacyClient: true, legacyDiscover: true }, capabilities: ['room-relay', 'lan-independent-discover', 'coarse-proximity', 'heartbeat-timeout', 'host-bus-v2'] }));
+    return res.end(JSON.stringify({ relayVersion: RELAY_VERSION, currentProtocol: CURRENT_PROTOCOL_VERSION, legacyProtocols: [LEGACY_PROTOCOL_VERSION], websocketPath: '/relay', compatibility: { legacyHost: true, legacyClient: true, legacyDiscover: true }, capabilities: ['room-relay', 'lan-independent-discover', 'coarse-proximity', 'heartbeat-timeout', 'host-bus-v2', 'host-bus-e2e-x25519-aesgcm'] }));
   }
   if (req.method === 'GET' && url.pathname === '/health') {
     res.writeHead(200, {
