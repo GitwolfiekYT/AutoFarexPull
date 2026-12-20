@@ -276,6 +276,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long homeRecoveryGeneration;
     private static int homeRecoveryCompletionSequence;
     private static int homeRecoveryCompletionId = -1;
+    private static int reconnectHubCompletionSequence;
+    private static int reconnectHubCompletionId = -1;
+    private static boolean reconnectHubSuggestionsPending;
+    private static boolean reconnectHubFallbackAttempted;
+    private static long reconnectHubSuggestionsStartedAt;
+    private static long reconnectHubVerificationDeadline;
+    private static String reconnectHubCommandInFlight;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
@@ -1268,6 +1275,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
                 }
                 tickLobbyRouteVerification(mc);
+                tickLobbyHubFallback(mc);
                 if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
                         && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L)
                     tickLobbySelectorDiscovery(mc);
@@ -2655,6 +2663,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             if ("LOBBY".equals(state)) {
                 lobbyRouteVerificationStartedAt = 0L;
                 lobbyRouteVerificationHandled = false;
+                reconnectHubSuggestionsPending = false;
+                reconnectHubFallbackAttempted = false;
+                reconnectHubSuggestionsStartedAt = 0L;
+                reconnectHubVerificationDeadline = 0L;
+                reconnectHubCommandInFlight = null;
+                reconnectHubCompletionId = -1;
             }
             lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
@@ -2667,6 +2681,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastLobbySelectorSignature = "";
         }
         if (changed && "CONNECTED".equals(state)) {
+            reconnectHubSuggestionsPending = false;
+            reconnectHubFallbackAttempted = false;
+            reconnectHubSuggestionsStartedAt = 0L;
+            reconnectHubVerificationDeadline = 0L;
+            reconnectHubCommandInFlight = null;
+            reconnectHubCompletionId = -1;
             lobbyRouteVerificationStartedAt = 0L;
             lobbyRouteVerificationHandled = false;
             lobbySelectorMenuDetected = false;
@@ -2813,8 +2833,96 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         setMinecraftReconnectState("LOCATION_MISMATCH",
-                "После выбора маршрута исходный сервер и координаты не подтверждены. Автоматический повторный клик и команды /hub не выполняются.");
-        feedback("[Minecraft Reconnect] Проверка маршрута не пройдена за 12 секунд. Не отправляю /hub и не повторяю клик вслепую: требуется ручная проверка меню/сервера.", "red");
+                "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
+        beginLobbyHubFallback(mc);
+    }
+
+    private static void beginLobbyHubFallback(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.getNetworkHandler() == null
+                || reconnectHubFallbackAttempted || reconnectHubSuggestionsPending
+                || !("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) return;
+        reconnectHubFallbackAttempted = true;
+        reconnectHubSuggestionsPending = true;
+        reconnectHubSuggestionsStartedAt = System.currentTimeMillis();
+        int requestId = ++reconnectHubCompletionSequence;
+        if (requestId == 0) requestId = ++reconnectHubCompletionSequence;
+        reconnectHubCompletionId = requestId;
+        try {
+            mc.getNetworkHandler().sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/"));
+            feedback("[Minecraft Reconnect] Проверяю серверные TAB-команды. Буду использовать только явно предложенные /hub или /lobby.", "yellow");
+        } catch (Exception e) {
+            reconnectHubSuggestionsPending = false;
+            reconnectHubCompletionId = -1;
+            feedback("[Minecraft Reconnect] Не удалось запросить список команд. Автоматический fallback остановлен.", "red");
+        }
+    }
+
+    public static void onServerReconnectHubSuggestions(int completionId, Suggestions suggestions) {
+        if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
+            reconnectHubSuggestionsPending = false;
+            reconnectHubCompletionId = -1;
+            String selected = null;
+            if (suggestions != null) {
+                Set<String> roots = new HashSet<>();
+                for (var suggestion : suggestions.getList()) {
+                    String value = suggestion.getText().trim().toLowerCase(Locale.ROOT);
+                    if (value.startsWith("/")) value = value.substring(1);
+                    if (value.equals("hub") || value.equals("lobby")) roots.add(value);
+                }
+                if (roots.contains("hub")) selected = "hub";
+                else if (roots.contains("lobby")) selected = "lobby";
+            }
+            if (selected == null || mc.player == null || mc.getNetworkHandler() == null) {
+                feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Ничего не отправляю; требуется ручное восстановление.", "red");
+                return;
+            }
+            reconnectHubCommandInFlight = selected;
+            reconnectHubVerificationDeadline = System.currentTimeMillis() + 12_000L;
+            mc.getNetworkHandler().sendChatCommand(selected);
+            feedback("[Minecraft Reconnect] Сервер явно предложил /" + selected + ". Отправляю один раз и проверяю возвращение на сохранённую позицию.", "yellow");
+        });
+    }
+
+    private static void tickLobbyHubFallback(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null) return;
+        if (reconnectHubSuggestionsPending && System.currentTimeMillis() - reconnectHubSuggestionsStartedAt > 5000L) {
+            reconnectHubSuggestionsPending = false;
+            reconnectHubCompletionId = -1;
+            feedback("[Minecraft Reconnect] Сервер не ответил на TAB-запрос команд. Автоматический fallback остановлен.", "red");
+        }
+        if (reconnectHubCommandInFlight == null || reconnectHubVerificationDeadline == 0L) return;
+        if (isTrustedReconnectLocation(mc)) {
+            reconnectHubCommandInFlight = null;
+            reconnectHubVerificationDeadline = 0L;
+            trustedRejoinCheckPending = false;
+            setMinecraftReconnectState("CONNECTED", "Команда возврата восстановила сохранённый сервер, измерение и позицию.");
+            feedback("[Minecraft Reconnect] Возврат через команду подтверждён.", "green");
+            return;
+        }
+        if (System.currentTimeMillis() < reconnectHubVerificationDeadline) return;
+        String attempted = reconnectHubCommandInFlight;
+        reconnectHubCommandInFlight = null;
+        reconnectHubVerificationDeadline = 0L;
+        boolean sameServer = false;
+        ServerInfo current = mc.getCurrentServerEntry();
+        if (current != null && current.address != null && lastTrustedServerAddress != null)
+            sameServer = current.address.equalsIgnoreCase(lastTrustedServerAddress);
+        if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null && !homeRecoveryActive) {
+            Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
+            if (dimensionId != null) {
+                trustedRejoinCheckPending = true;
+                startHomeRecovery(mc, new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5),
+                        RegistryKey.of(RegistryKeys.WORLD, dimensionId));
+                feedback("[Minecraft Reconnect] /" + attempted + " не вернула прежние координаты. Запускаю Home Recovery на том же сервере.", "yellow");
+                return;
+            }
+        }
+        setMinecraftReconnectState("LOCATION_MISMATCH",
+                "Команда /" + attempted + " отправлена один раз, но возврат не подтверждён. Повторять её автоматически не буду.");
+        feedback("[Minecraft Reconnect] Fallback /" + attempted + " не подтвердил восстановление за 12 секунд. Автоматические повторы остановлены.", "red");
     }
 
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
