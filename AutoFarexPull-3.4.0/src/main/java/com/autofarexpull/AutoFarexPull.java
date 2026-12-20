@@ -334,6 +334,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
     private static volatile List<String> homeRecoveryNames = List.of();
+    private static long lastHomeSuggestionsRequestAt;
+    private static String lastHomeSuggestionsRequestServerHash;
     private static int homeRecoveryIndex;
     private static long homeRecoveryNextActionAt;
     private static long homeRecoverySuggestionsStartedAt;
@@ -1964,7 +1966,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (stasisWarningEnabled && localStasis != null && "EMPTY".equals(localPearlStatus)) {
                 if (lastStasisWarningShownAt == 0L || pearlNow - lastStasisWarningShownAt >= stasisWarningRepeatMillis) {
                     lastStasisWarningShownAt = pearlNow;
-                    stasisWarningVisibleUntil = pearlNow + 4500L;
+                    stasisWarningVisibleUntil = Long.MAX_VALUE;
                     playAfpSound("STASIS");
                 }
             } else if ("READY".equals(localPearlStatus)) {
@@ -2118,9 +2120,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static boolean isSafeHomeName(String name) {
+        return name != null && name.matches("[\\p{L}\\p{N}_.-]{1,32}") && !name.matches("\\d+");
+    }
+
     private static boolean hasTrustedRecoveryHome() {
-        return preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()
-                && !preferredRecoveryHome.matches("\\d+");
+        return isSafeHomeName(preferredRecoveryHome);
     }
 
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
@@ -2162,10 +2167,34 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void requestHomeRecoverySuggestions(MinecraftClient mc) {
+        long requestNow = System.currentTimeMillis();
+        String requestServerHash = pearlServerFingerprint(mc);
+        if (Objects.equals(lastHomeSuggestionsRequestServerHash, requestServerHash)
+                && requestNow - lastHomeSuggestionsRequestAt < 120_000L) {
+            homeRecoveryTabFallbackRequested = true;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            if (hasTrustedRecoveryHome()) {
+                homeRecoveryNames = List.of(preferredRecoveryHome);
+                homeRecoveryIndex = 0;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryNextActionAt = requestNow + 250L;
+                feedback("Повторный TAB-запрос /home подавлен: использую ранее подтверждённый дом /home " + preferredRecoveryHome + ".", "yellow");
+            } else {
+                homeRecoveryActive = false;
+                clearPendingLobbyRoute();
+                markHomeRecoveryPositionHandled(mc);
+                locationWatchdogNextRecoveryAt = requestNow + 120_000L;
+                feedback("Повторный TAB-запрос /home подавлен на 2 минуты. Не отправляю неизвестные или числовые имена домов.", "red");
+            }
+            return;
+        }
+        lastHomeSuggestionsRequestAt = requestNow;
+        lastHomeSuggestionsRequestServerHash = requestServerHash;
         homeRecoveryTabFallbackRequested = true;
         homeRecoverySuggestionsPending = true;
         homeRecoveryGeneration++;
-        homeRecoverySuggestionsStartedAt = System.currentTimeMillis();
+        homeRecoverySuggestionsStartedAt = requestNow;
         var handler = mc.getNetworkHandler();
         if (handler == null) {
             homeRecoverySuggestionsPending = false;
@@ -2229,12 +2258,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (hasTrustedRecoveryHome()) names.add(preferredRecoveryHome);
             for (var suggestion : suggestions.getList()) {
                 String name = suggestion.getText().trim();
-                if (name.startsWith("/home ")) name = name.substring(6).trim();
-                else if (name.startsWith("home ")) name = name.substring(5).trim();
-                if (!name.isEmpty() && !name.matches("\\d+") && !name.startsWith("<")
-                        && !name.contains("\n") && !name.contains(" ")) {
-                    names.add(name);
-                }
+                name = name.replaceFirst("(?i)^/?home\\s+", "").trim();
+                if (name.contains(" ")) name = name.substring(0, name.indexOf(' ')).trim();
+                if (isSafeHomeName(name) && !name.startsWith("<") && !name.contains("\n")) names.add(name);
             }
             homeRecoveryNames = List.copyOf(names);
             homeRecoveryIndex = 0;
@@ -2335,6 +2361,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             String home = homeRecoveryNames.get(homeRecoveryIndex);
+            if (!isSafeHomeName(home)) {
+                feedback("Пропускаю недопустимое имя дома. Числовые варианты вроде /home 1 запрещены.", "red");
+                homeRecoveryIndex++;
+                homeRecoveryNextActionAt = now + 250L;
+                return;
+            }
             feedback("Пробую /home " + home + " (" + (homeRecoveryIndex + 1) + "/" + homeRecoveryNames.size() + ").", "aqua");
             homeRecoveryCommandStartPosition = mc.player.getEntityPos();
             homeRecoveryCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey();
@@ -3961,9 +3993,23 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && canStandAt(mc.world, mc.player.getBlockPos());
     }
 
+    private static String itemDisplayContext(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        StringBuilder context = new StringBuilder(stack.getName().getString());
+        var lore = stack.get(DataComponentTypes.LORE);
+        if (lore != null) for (Text line : lore.lines()) context.append(" ").append(line.getString());
+        return context.toString();
+    }
+
+    private static String lobbyEntryBlacklistKey(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "MENU_ENTRY|EMPTY";
+        return "MENU_ENTRY|" + Registries.ITEM.getId(stack.getItem()) + "|"
+                + normalizeReconnectLabel(itemDisplayContext(stack));
+    }
+
     private static boolean isSafeLobbyEntry(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;
-        String label = stack.getName().getString().toLowerCase(Locale.ROOT);
+        String label = itemDisplayContext(stack).toLowerCase(Locale.ROOT);
         String itemId = Registries.ITEM.getId(stack.getItem()).toString().toLowerCase(Locale.ROOT);
         if (itemId.contains("glass_pane") || itemId.endsWith(":barrier") || itemId.endsWith(":arrow")) return false;
         for (String excluded : List.of("назад", "back", "close", "закрыть", "cancel", "отмена",
@@ -3973,6 +4019,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (label.contains(excluded)) return false;
         }
         return true;
+    }
+
+    private static boolean isExplicitSelectorName(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && isExplicitSelectorName(itemDisplayContext(stack));
     }
 
     private static boolean isExplicitSelectorName(String name) {
@@ -4035,8 +4085,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = slot.getStack();
             if (stack.isEmpty()) continue;
             String name = stack.getName().getString().replaceAll("\\s+", " ").trim();
+            String displayContext = itemDisplayContext(stack).replaceAll("\\s+", " ").trim();
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
-            snapshot.append("; slot ").append(slot.id).append(": ").append(name)
+            snapshot.append("; slot ").append(slot.id).append(": ").append(displayContext)
                     .append(" [").append(itemId).append("]");
             inspected++;
             if (slot.inventory != mc.player.getInventory()) serverEntries.add(slot);
@@ -4117,8 +4168,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             String label = candidate.getStack().getName().getString();
             String menuSlotKey = "MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id;
             String key = "MENU|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id
-                    + "|" + normalizeReconnectLabel(label);
-            if (lobbySelectorTried.contains(key) || lobbySelectorTried.contains(menuSlotKey)) continue;
+                    + "|" + normalizeReconnectLabel(itemDisplayContext(candidate.getStack()));
+            String entryBlacklistKey = lobbyEntryBlacklistKey(candidate.getStack());
+            if (lobbySelectorTried.contains(key) || lobbySelectorTried.contains(menuSlotKey)
+                    || lobbySelectorTried.contains(entryBlacklistKey)) continue;
             target = candidate;
             targetKey = key;
             break;
@@ -4142,6 +4195,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean selectedSavedMatch = matches.size() == 1 && matches.get(0).id == target.id;
         lobbySelectorTried.add(targetKey);
         lobbySelectorTried.add("MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + target.id);
+        lobbySelectorTried.add(lobbyEntryBlacklistKey(target.getStack()));
         lobbyMenuEntryCurrentKey = targetKey;
         lobbyMenuEntryCurrentExact = selectedSavedMatch;
         lobbySelectorRetryPending = false;
@@ -4530,7 +4584,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = mc.player.getInventory().getStack(slot);
             if (stack.isEmpty()) continue;
             String itemName = stack.getName().getString();
-            if (!isExplicitSelectorName(itemName)) continue;
+            if (!isExplicitSelectorName(stack)) continue;
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
             discovered.add("слот " + slot + ": " + itemName + " [" + itemId + "]");
             candidateSlots.add(slot);
@@ -4558,7 +4612,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = mc.player.getInventory().getStack(slot);
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
             String itemName = stack.getName().getString();
-            String key = itemId + "|" + itemName + "|" + slot;
+            String key = itemId + "|" + normalizeReconnectLabel(itemDisplayContext(stack)) + "|" + slot;
             if (lobbySelectorTried.contains(key)) continue;
             lobbySelectorProbeSlot = slot;
             lobbySelectorProbeOriginalSlot = mc.player.getInventory().getSelectedSlot();
@@ -4606,8 +4660,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean hasUntestedSelectorItem = false;
         for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
             ItemStack stack = mc.player.getInventory().getStack(slot);
-            if (stack.isEmpty() || !isExplicitSelectorName(stack.getName().getString())) continue;
-            String key = Registries.ITEM.getId(stack.getItem()) + "|" + normalizeReconnectLabel(stack.getName().getString()) + "|" + slot;
+            if (stack.isEmpty() || !isExplicitSelectorName(stack)) continue;
+            String key = Registries.ITEM.getId(stack.getItem()) + "|" + normalizeReconnectLabel(itemDisplayContext(stack)) + "|" + slot;
             if (!lobbySelectorTried.contains(key)) { hasUntestedSelectorItem = true; break; }
         }
         if (!hasUntestedSelectorItem && HOST_RUNNING.get() && !homeRecoveryActive
@@ -6572,7 +6626,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (result.isAccepted()) {
                 nav.waitingForAimSync = false;
                 rescueInteractionActive = false;
-                beginRescueReturn(mc, nav);
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
                 if (postPullHealingEnabled && !"HOST".equalsIgnoreCase(nav.request.owner)) {
@@ -6813,6 +6866,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || targetMode == null || targetMode.isBlank()) return;
         if (targetMode.equals(currentGameModeCommand(mc.player))) {
             task.modeSwitchTarget = null;
+            return;
+        }
+        if ("creative".equals(targetMode)
+                && (creativeModeCommandHint == null || !Objects.equals(creativeModeCommandHintServerHash, pearlServerFingerprint(mc)))
+                && !task.creativeProbeAttempted && !task.creativeSuggestionsPending) {
+            requestCreativeModeSuggestions(mc, task);
             return;
         }
         task.modeSwitchTarget = targetMode;
@@ -7165,7 +7224,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (now - task.creativeSuggestionsStartedAt > 4000L) {
                 task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
                 task.creativeProbeAttempted = true;
+                task.creativeRefillPending = false;
                 feedback("Сервер не ответил на проверку TAB-команд Creative. Пополнение пропущено.", "yellow");
+                if (task.postHealingRefillInProgress) {
+                    finishPostRescueHealing(mc, task.postHealingFinishMessage + " Сервер не ответил на проверку Creative.");
+                    return healingTask == null;
+                }
             } else return false;
         }
         if (!task.initialSurvivalModeChecked) {
@@ -7409,7 +7473,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         task.creativeSuggestionsPending = false;
         task.creativeCompletionId = -1;
         task.creativeProbeAttempted = true;
+        task.creativeRefillPending = false;
         feedback("Сервер не предложил Creative как аргумент доступной команды. Пополнение пропущено.", "yellow");
+        if (task.postHealingRefillInProgress)
+            finishPostRescueHealing(mc, task.postHealingFinishMessage + " Сервер не предложил Creative как аргумент.");
     }
 
     public static void onServerCreativeSuggestions(int completionId, Suggestions suggestions) {
