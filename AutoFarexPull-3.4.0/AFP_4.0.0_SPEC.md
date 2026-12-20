@@ -330,3 +330,5 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added a 10-second retry backoff after a failed recovery observation and after the three-stage no-progress escalation starts Home Recovery.
 - Large displacements and dimension mismatches no longer restart Home Recovery every client tick while the previous attempt is unresolved or has just failed. Normal small-drift return steering remains available.
 - Reaching the trusted anchor clears the failure count and backoff. Not compiled or tested in-game; validate repeated failed /home recovery and recovery after the backoff expires.
+
+- Follow-up correctness adjustment: a dimension mismatch is treated as the trigger for recovery, not counted as a failed recovery cycle. The backoff is applied only after an actual failed Home Recovery. When a saved home is verified, its observed XYZ and dimension become the new trusted Host anchor and the retry backoff is cleared, preventing immediate re-triggering against the stale pre-teleport anchor.
