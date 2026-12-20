@@ -662,6 +662,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
+                        HubSessionRecorder.onHostStarting(mc);
                         hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
                         hostAnchorDimension = mc.world.getRegistryKey();
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
@@ -1744,6 +1745,22 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void startHubHomeFallback(MinecraftClient mc) {
+        Vec3d target = HubSessionRecorder.hostPosition();
+        Identifier dimensionId = Identifier.tryParse(HubSessionRecorder.hostDimension());
+        if (mc == null || mc.player == null || target == null || dimensionId == null) {
+            if (mc != null && mc.getNetworkHandler() != null) {
+                mc.getNetworkHandler().sendChatCommand("home");
+                feedback("Hub Recovery: не удалось прочитать Host Anchor. Отправляю /home как запасной возврат.", "yellow");
+            }
+            return;
+        }
+        if (!homeRecoveryActive) {
+            startHomeRecovery(mc, target, RegistryKey.of(RegistryKeys.WORLD, dimensionId));
+            feedback("Hub Recovery: Action Replay не подходит для текущей точки. Запускаю Home Recovery.", "yellow");
+        }
+    }
+
     private static void tickMinecraftReconnect(MinecraftClient mc) {
         if (mc == null) return;
         if (mc.player != null && mc.world != null && !mc.isInSingleplayer()) {
@@ -1755,6 +1772,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     savePersistentSettings();
                 }
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
+                if (HOST_RUNNING.get() && HubSessionRecorder.reconnectDecisionPending()) {
+                    int recoveryDecision = HubSessionRecorder.evaluateReconnect(mc);
+                    if (recoveryDecision == 1 || recoveryDecision == 2) return;
+                    if (recoveryDecision == 3) {
+                        startHubHomeFallback(mc);
+                        return;
+                    }
+                }
+                if (HOST_RUNNING.get() && HubSessionRecorder.legacyRecoverySuppressed()) return;
                 boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
                 if (!sameTrustedServer) trustedRejoinCheckPending = false;
                 // Lobby/server recovery is a Host responsibility. A Client session must
@@ -1852,8 +1878,18 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
+        HubSessionRecorder.tick(mc, HOST_RUNNING.get());
+        if (HubSessionRecorder.consumePlaybackFailure()) {
+            startHubHomeFallback(mc);
+            return;
+        }
         tickRelayGlobalEvents(mc);
         tickMinecraftReconnect(mc);
+        if (HubSessionRecorder.isPlaybackActive()) return;
+        if (HubSessionRecorder.consumePlaybackFailure()) {
+            startHubHomeFallback(mc);
+            return;
+        }
         maybeRestoreSession(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
             tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
