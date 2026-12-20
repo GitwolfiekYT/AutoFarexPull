@@ -226,6 +226,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String inspectedLobbyMenuSignature = "";
     private static boolean lobbySelectorRouteClickIssued;
     private static long lobbySelectorRouteClickAt;
+    private static long lobbyRouteVerificationStartedAt;
+    private static boolean lobbyRouteVerificationHandled;
     private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle;
     private static int rememberedLobbyRouteSlot = -1;
     private static volatile String minecraftReconnectState = "CONNECTED";
@@ -1226,6 +1228,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
                             "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
                 }
+                tickLobbyRouteVerification(mc);
                 if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState)) && lobbySelectorDiscoveryEnabled)
                     tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
@@ -2707,6 +2710,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         String targetLabel = target.getStack().getName().getString();
         lobbySelectorRouteClickIssued = true;
         lobbySelectorRouteClickAt = System.currentTimeMillis();
+        lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
+        lobbyRouteVerificationHandled = false;
         rememberedLobbyRouteLabel = targetLabel;
         rememberedLobbyRouteMenuTitle = menuTitle;
         rememberedLobbyRouteSlot = target.id;
@@ -2714,6 +2719,49 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
         feedback("[Minecraft Reconnect] Найдено единственное точное совпадение с сохранённым сервером: «" + targetLabel
                 + "». Отправляю один выбор и проверяю результат подключения.", "yellow");
+    }
+
+    private static void tickLobbyRouteVerification(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null || !lobbySelectorRouteClickIssued
+                || lobbyRouteVerificationStartedAt == 0L || lobbyRouteVerificationHandled) return;
+
+        if (isTrustedReconnectLocation(mc)) {
+            lobbyRouteVerificationHandled = true;
+            trustedRejoinCheckPending = false;
+            lobbySelectorMenuDetected = false;
+            setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
+            feedback("[Minecraft Reconnect] Маршрут восстановлен и проверен по сохранённой позиции.", "green");
+            return;
+        }
+
+        long elapsed = System.currentTimeMillis() - lobbyRouteVerificationStartedAt;
+        if (elapsed < 12_000L) return;
+
+        lobbyRouteVerificationHandled = true;
+        boolean sameServer = false;
+        ServerInfo current = mc.getCurrentServerEntry();
+        if (current != null && current.address != null && lastTrustedServerAddress != null)
+            sameServer = current.address.equalsIgnoreCase(lastTrustedServerAddress);
+
+        if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
+            Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
+            if (dimensionId != null) {
+                Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+                RegistryKey<World> targetDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
+                if (!homeRecoveryActive) {
+                    trustedRejoinCheckPending = true;
+                    setMinecraftReconnectState("LOCATION_MISMATCH",
+                            "Целевой пункт выбран, но исходная позиция не восстановлена. Запускаю проверенный Home Recovery.");
+                    startHomeRecovery(mc, target, targetDimension);
+                    feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
+                    return;
+                }
+            }
+        }
+
+        setMinecraftReconnectState("LOCATION_MISMATCH",
+                "После выбора маршрута исходный сервер и координаты не подтверждены. Автоматический повторный клик и команды /hub не выполняются.");
+        feedback("[Minecraft Reconnect] Проверка маршрута не пройдена за 12 секунд. Не отправляю /hub и не повторяю клик вслепую: требуется ручная проверка меню/сервера.", "red");
     }
 
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
