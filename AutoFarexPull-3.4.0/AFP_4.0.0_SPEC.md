@@ -135,7 +135,7 @@ The following code has been added to the 4.0.0 branch but is **not yet compiled 
 
 - Tactical HUD prototype: encrypted per-peer PING/PONG heartbeat, measured round-trip latency, READY/BUSY status, five-bar signal rendering, OFFLINE timeout, visibility setting and persisted config. Later implementation notes below record the vanilla server-list icon texture, position/refresh controls and transition sounds.
 - Post-pull healing prototype: pauses the Host's return navigation after an accepted remote rescue, finds the requesting player, checks fresh reported max HP with entity fallback, locates splash Regeneration II potions in the main inventory, swaps them into a hotbar slot, aims at the player and throws within bounded limits. Later implementation notes add configurable limits, server-suggested Creative probing/refill and encrypted untrusted command hints. Safe distance/path approach and in-game validation remain outstanding.
-- Relay v2 transport remains generic and ephemeral. Application-level consumers now exist for Panic Lockdown, shared cooldown quorum and Creative command hints; remote stasis observer verification remains outstanding.
+- Relay v2 transport remains generic and ephemeral. Application-level consumers now exist for Panic Lockdown, shared cooldown quorum, Creative command hints and two-stage remote stasis observer verification; all require live multi-Host validation.
 
 Do not mark any of these items complete until a manual Gradle build succeeds and the maintainer verifies the behavior in-game.
 
