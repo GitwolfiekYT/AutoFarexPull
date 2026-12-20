@@ -2614,7 +2614,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
             lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
-            lobbySelectorRouteClickIssued = false;
+            // Do not discard an in-flight route verification when the normal trusted-
+            // location monitor independently reports LOCATION_MISMATCH on the next tick.
+            if (lobbyRouteVerificationStartedAt == 0L || lobbyRouteVerificationHandled)
+                lobbySelectorRouteClickIssued = false;
             inspectedLobbyMenuSignature = "";
             lobbySelectorNextProbeAt = 0L;
             lastLobbySelectorSignature = "";
