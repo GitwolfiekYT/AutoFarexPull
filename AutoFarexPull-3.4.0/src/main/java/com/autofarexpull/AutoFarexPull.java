@@ -1977,7 +1977,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && healingTask == null && player != null && player.isAlive()
-                && !player.isCreative() && !player.isSpectator()
+                && !player.isSpectator()
                 && isSmartInventoryAllowedAtTrustedLocation(mc, player)) tickSmartInventory(mc, player);
         if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) {
             Arrays.fill(previousArmorPresent, false);
@@ -7126,7 +7126,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return true;
         }
         if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
-            task.allowPostHealingRefill = task.threwPotion;
+            task.allowPostHealingRefill = task.threwPotion && !task.postHealingRefillInProgress;
             String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
                 task.stopAfterScreenCloseMessage = stopMessage;
@@ -7514,7 +7514,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void finishPostRescueHealing(MinecraftClient mc, String message) {
         HealingTask task = healingTask;
         if (task != null && mc != null && task.allowPostHealingRefill && task.threwPotion
-                && postPullCreativeRefillEnabled && mc.player != null && mc.getNetworkHandler() != null) {
+                && !task.postHealingRefillInProgress && postPullCreativeRefillEnabled
+                && mc.player != null && mc.getNetworkHandler() != null) {
             task.allowPostHealingRefill = false;
             task.postHealingRefillInProgress = true;
             task.postHealingFinishMessage = message == null ? "Лечение завершено." : message;
