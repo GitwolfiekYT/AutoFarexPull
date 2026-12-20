@@ -1978,7 +1978,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean danger = !handTotem && (hasInventoryTotem
                     ? player.getHealth() <= autoRescueWithTotemHp
                     : player.getHealth() <= autoRescueNoTotemHp);
-            float doctorRecoveryThreshold = Math.min(player.getMaxHealth(), autoRescueHpThreshold + 2.0f);
+            float doctorRecoveryThreshold = Math.min(player.getMaxHealth(),
+                    (hasInventoryTotem ? autoRescueWithTotemHp : autoRescueNoTotemHp) + 2.0f);
             if (doctorAutoRescueSuppressed && player.getHealth() >= doctorRecoveryThreshold)
                 doctorAutoRescueSuppressed = false;
             long now = System.nanoTime();
