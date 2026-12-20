@@ -2530,14 +2530,28 @@ public final class AutoFarexPull implements ClientModInitializer {
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null) continue;
 
-            if (event.length == 4 && "AFP_HOME_COOLDOWN_V1".equals(event[0])) {
+            if ((event.length == 4 && "AFP_HOME_COOLDOWN_V1".equals(event[0]))
+                    || (event.length == 5 && "AFP_HOME_COOLDOWN_V2".equals(event[0]))) {
+                String cacheServerHash;
                 long until;
-                try { until = Long.parseLong(event[3]); } catch (NumberFormatException ignored) { continue; }
-                if (!expectedScope.equals(event[2]) || until <= now || until - now > 86_401_000L) continue;
+                try {
+                    if ("AFP_HOME_COOLDOWN_V2".equals(event[0])) {
+                        if (!expectedScope.equals(event[2])) continue;
+                        cacheServerHash = event[3];
+                        until = Long.parseLong(event[4]);
+                    } else {
+                        // Backward compatibility: v1 carried only the salted cache fingerprint.
+                        cacheServerHash = event[2];
+                        until = Long.parseLong(event[3]);
+                    }
+                } catch (NumberFormatException ignored) { continue; }
+                if (!cacheServerHash.equals(pearlServerFingerprint(mc))
+                        || !cacheServerHash.matches("[a-f0-9]{64}")
+                        || until <= now || until - now > 86_401_000L) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
-                if (mergeHomeCooldown(event[2], until)) {
-                    String frame = "COOLDOWN|" + event[2] + "|" + until;
+                if (mergeHomeCooldown(cacheServerHash, until)) {
+                    String frame = "COOLDOWN|" + cacheServerHash + "|" + until;
                     for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
                 }
                 continue;
@@ -2979,10 +2993,14 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void publishSharedHomeCooldown(String serverHash, long until) {
         RelayHostTransport relay = relayHostTransport;
+        String scopeHash = relayServerScopeHash();
         if (relay == null || hostRelayRoom == null || serverHash == null
-                || !serverHash.matches("[a-f0-9]{64}")) return;
-        String payload = "AFP_HOME_COOLDOWN_V1|" + System.currentTimeMillis()
-                + "|" + serverHash + "|" + until;
+                || !serverHash.matches("[a-f0-9]{64}") || scopeHash == null
+                || !scopeHash.matches("[a-f0-9]{64}")) return;
+        // The Relay routing scope and the application's salted per-server cache key
+        // are intentionally separate hashes and must never be compared as if identical.
+        String payload = "AFP_HOME_COOLDOWN_V2|" + System.currentTimeMillis()
+                + "|" + scopeHash + "|" + serverHash + "|" + until;
         relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
     }
 
