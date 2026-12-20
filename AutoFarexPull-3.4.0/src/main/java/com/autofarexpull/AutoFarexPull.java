@@ -6417,9 +6417,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         BlockState targetState = mc.world.getBlockState(nav.request.pos);
         if (!isValidStasisBlock(targetState)) {
             if (nav.invalidTargetSince == 0L) nav.invalidTargetSince = System.currentTimeMillis();
-            if (System.currentTimeMillis() - nav.invalidTargetSince < 2500L) {
-                if (retryRescuePath(mc, nav)) return;
-            }
+            if (System.currentTimeMillis() - nav.invalidTargetSince < 2500L) return;
             abortRescueNavigation(mc, "Точка спасения не восстановилась после повторной проверки: блок больше не является люком, кнопкой или рычагом.");
             return;
         }
@@ -6901,7 +6899,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     prep.potionsBeforeGive = countStrongRegenerationSplashPotions(player);
                     prep.refillStartedAt = now;
                     prep.refillStarted = true;
-                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:96000}]}] " + amount);
+                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:2147483647}]}] " + amount);
                     feedback("Doctor: заполняю запас взрывной Регенерации II с увеличенной длительностью (" + amount + " шт.).", "aqua");
                     return;
                 }
@@ -7567,7 +7565,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         task.potionCountBeforeGive = countRegenerationThrowPotions(player);
-        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:96000}]}] " + amount);
+        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:2147483647}]}] " + amount);
         task.creativePhase = 2; task.creativePhaseStartedAt = now;
         feedback("Запрашиваю взрывные зелья Регенерации II с увеличенной длительностью...", "aqua");
     }
