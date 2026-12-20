@@ -1869,7 +1869,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 localPearlStatus = scanLocalPearlStatus(mc, player);
                 if ("READY".equals(localPearlStatus)) {
                     pearlAbsenceReminderSent = false;
-                } else if ("EMPTY".equals(localPearlStatus) && !"EMPTY".equals(previousPearlStatus)
+                } else if ("EMPTY".equals(localPearlStatus)
                         && stasisWarningEnabled && !pearlAbsenceReminderSent && lastPearlStasisPosition != null
                         && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
                         && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())) {
