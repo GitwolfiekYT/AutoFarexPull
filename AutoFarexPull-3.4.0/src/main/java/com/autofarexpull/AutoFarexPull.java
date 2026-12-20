@@ -5107,7 +5107,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-            renderBackground(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFFFF);
             context.drawTextWithShadow(textRenderer, Text.literal("Текст сообщения (максимум 256 символов)"),
                     width / 2 - Math.min(220, (width - 40) / 2), 47, 0xFFAAAAAA);
