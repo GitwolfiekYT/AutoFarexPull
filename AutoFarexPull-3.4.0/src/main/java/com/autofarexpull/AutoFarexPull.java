@@ -2704,13 +2704,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 query.chosenRoom = outer[0];
-                boolean hasCandidate = query.candidate != null;
-                Vec3d candidate = hasCandidate ? query.candidate : new Vec3d(0.0, 0.0, 0.0);
+                boolean queryHasCandidate = query.candidate != null;
+                Vec3d candidate = queryHasCandidate ? query.candidate : new Vec3d(0.0, 0.0, 0.0);
                 String verify = "AFP_PEARL_VERIFY_QUERY_V1|" + now + "|" + query.scopeHash + "|"
                         + query.serverHash + "|" + query.queryId + "|" + hostRelayRoom + "|" + query.peerName
                         + "|" + query.dimension + "|" + query.stasis.getX() + "|" + query.stasis.getY()
                         + "|" + query.stasis.getZ() + "|" + candidate.x + "|" + candidate.y + "|"
-                        + candidate.z + "|" + hasCandidate;
+                        + candidate.z + "|" + queryHasCandidate;
                 RelayHostTransport relay = relayHostTransport;
                 if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), verify, outer[0]);
                 continue;
