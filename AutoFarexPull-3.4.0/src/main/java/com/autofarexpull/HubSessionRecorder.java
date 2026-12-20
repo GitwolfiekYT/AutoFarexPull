@@ -813,21 +813,30 @@ public final class HubSessionRecorder {
     }
 
     private static boolean hasMeaningfulRecordedRoute() {
+        Event firstFrame = null;
         int frames = 0;
-        double maxDistanceSquared = 0.0;
+        double maxDistanceFromStartSquared = 0.0;
+        boolean crossedDimension = false;
         for (Event event : recordingEvents) {
             if (event.type != FRAME) continue;
             frames++;
-            if (spawnDimension != null && spawnDimension.equals(event.dimension)) {
-                double dx = event.x - (spawnX + 0.5);
-                double dy = event.y - spawnY;
-                double dz = event.z - (spawnZ + 0.5);
-                maxDistanceSquared = Math.max(maxDistanceSquared, dx * dx + dy * dy + dz * dz);
-            } else if (event.dimension != null && !event.dimension.isBlank()) {
-                maxDistanceSquared = Math.max(maxDistanceSquared, 16.0);
+            if (firstFrame == null) {
+                firstFrame = event;
+                continue;
             }
+            if (!java.util.Objects.equals(firstFrame.dimension, event.dimension)) crossedDimension = true;
+            double dx = event.x - firstFrame.x;
+            double dy = event.y - firstFrame.y;
+            double dz = event.z - firstFrame.z;
+            maxDistanceFromStartSquared = Math.max(maxDistanceFromStartSquared, dx * dx + dy * dy + dz * dz);
         }
-        return frames >= 2 && maxDistanceSquared >= 1.0;
+        if (firstFrame == null || frames < 2 || spawnDimension == null
+                || !spawnDimension.equals(firstFrame.dimension)) return false;
+        double sx = firstFrame.x - (spawnX + 0.5);
+        double sy = firstFrame.y - spawnY;
+        double sz = firstFrame.z - (spawnZ + 0.5);
+        boolean beganAtHubSpawn = sx * sx + sy * sy + sz * sz <= 4.0;
+        return beganAtHubSpawn && (crossedDimension || maxDistanceFromStartSquared >= 1.0);
     }
 
     private static int floor(double value) { return (int) Math.floor(value); }
