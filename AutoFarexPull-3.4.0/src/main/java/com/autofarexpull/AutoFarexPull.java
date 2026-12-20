@@ -1110,8 +1110,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
             String trigger = request.trigger == null ? "unknown" : request.trigger.replace('|', '/').replace('\n', ' ');
-            String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\\n', ' ');
-            String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\\n', ' ');
+            String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\n', ' ');
+            String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\n', ' ');
             rows.add(System.currentTimeMillis() + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|rescued=" + rescuedPosition + "|stasis=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
             if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
             Files.createDirectories(file.getParent());
