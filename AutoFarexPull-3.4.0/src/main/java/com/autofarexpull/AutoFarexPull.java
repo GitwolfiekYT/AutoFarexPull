@@ -2783,7 +2783,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (event.length == 5 && "AFP_CREATIVE_HINT_V1".equals(event[0])) {
                 String hintedCommand = event[4].toLowerCase(Locale.ROOT);
                 if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
-                        || !hintedCommand.matches("[a-z0-9_]{1,32}")) continue;
+                        || !Set.of("gamemode", "gm").contains(hintedCommand)) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 creativeCommandHint = hintedCommand;
@@ -5833,7 +5833,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (value.equals("gamemode") || value.equals("gm")) roots.add(value);
                 }
                 String hint = creativeCommandHint;
-                if (hint != null && hint.matches("[a-z0-9_]{1,32}")
+                if (hint != null && Set.of("gamemode", "gm").contains(hint)
                         && Objects.equals(creativeCommandHintServerHash, pearlServerFingerprint(mc))
                         && roots.contains(hint)) task.creativeCommandCandidates.add(hint);
                 if (roots.contains("gamemode") && !task.creativeCommandCandidates.contains("gamemode")) task.creativeCommandCandidates.add("gamemode");
