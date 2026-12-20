@@ -657,6 +657,7 @@ public final class HubSessionRecorder {
         } catch (Exception e) {
             events.clear();
             hostDimension = null;
+            spawnDimension = null;
             notify(MinecraftClient.getInstance(), "Hub Recovery: сохранённый маршрут повреждён; запись начнётся заново.", "red");
         }
     }
