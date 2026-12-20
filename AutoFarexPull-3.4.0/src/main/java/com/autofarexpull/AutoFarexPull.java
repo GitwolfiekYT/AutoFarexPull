@@ -5045,17 +5045,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             super(Text.literal("AFP Advertisement"));
             this.parent = parent;
             this.selectedUnit = advertisementIntervalUnit;
-            this.selectedInterval = advertisementIntervalValue;
+            this.selectedInterval = Math.max(1, Math.min(100000, advertisementIntervalValue));
         }
 
         @Override protected void init() {
+            int cardWidth = Math.min(500, width - 28);
+            int left = (width - cardWidth) / 2;
             int center = width / 2;
-            int fieldWidth = Math.min(440, width - 40);
-            int left = center - fieldWidth / 2;
+            int messageWidth = cardWidth - 32;
+
             messageField = EditBoxWidget.builder()
-                    .x(left).y(62)
-                    .placeholder(Text.literal("Введите текст, который Farex будет отправлять в игровой чат"))
-                    .build(textRenderer, fieldWidth, 86, Text.literal("Рекламное сообщение"));
+                    .x(left + 16).y(76)
+                    .placeholder(Text.literal("Напишите сообщение для игрового чата..."))
+                    .build(textRenderer, messageWidth, 82, Text.literal("Рекламное сообщение"));
             messageField.setMaxLength(256);
             messageField.setText(advertisementMessage == null ? "" : advertisementMessage);
             messageField.setChangeListener(value -> {
@@ -5064,14 +5066,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             });
             addDrawableChild(messageField);
 
-            intervalField = new TextFieldWidget(textRenderer, center - 115, 190, 70, 20, Text.literal("Интервал"));
+            intervalField = new TextFieldWidget(textRenderer, left + 16, 222, 104, 22, Text.literal("Количество"));
             intervalField.setMaxLength(6);
+            intervalField.setTextPredicate(value -> value.isEmpty() || value.matches("\\d{1,6}"));
             intervalField.setText(Integer.toString(selectedInterval));
             intervalField.setChangedListener(value -> {
+                if (!value.matches("\\d{1,6}")) return;
                 try {
-                    selectedInterval = Math.max(1, Math.min(100000, Integer.parseInt(value)));
-                    advertisementIntervalValue = selectedInterval;
-                    if (intervalSlider != null) intervalSlider.sync(selectedInterval);
+                    int parsed = Integer.parseInt(value);
+                    if (parsed < 1 || parsed > 100000) return;
+                    selectedInterval = parsed;
+                    advertisementIntervalValue = parsed;
+                    if (intervalSlider != null) intervalSlider.sync(parsed);
                     savePersistentSettings();
                 } catch (NumberFormatException ignored) { }
             });
@@ -5087,36 +5093,62 @@ public final class AutoFarexPull implements ClientModInitializer {
                 advertisementIntervalUnit = selectedUnit;
                 button.setMessage(Text.literal(selectedUnit));
                 savePersistentSettings();
-            }).dimensions(center + 5, 190, 110, 20).build());
+            }).dimensions(left + 130, 222, cardWidth - 146, 22).build());
 
-            intervalSlider = new AdvertisementIntervalSlider(center - 115, 222, 230, 20,
+            intervalSlider = new AdvertisementIntervalSlider(left + 16, 258, messageWidth, 20,
                     (selectedInterval - 1) / 99999.0);
             addDrawableChild(intervalSlider);
 
-            toggleButton = addDrawableChild(ButtonWidget.builder(Text.literal("Реклама: " + (advertisementEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            toggleButton = addDrawableChild(ButtonWidget.builder(advertisementToggleLabel(), button -> {
                 advertisementEnabled = !advertisementEnabled;
-                advertisementNextSendAt = advertisementEnabled ? System.currentTimeMillis() + advertisementIntervalMillis() : 0L;
-                button.setMessage(Text.literal("Реклама: " + (advertisementEnabled ? "ВКЛ" : "ВЫКЛ")));
+                advertisementNextSendAt = advertisementEnabled
+                        ? System.currentTimeMillis() + advertisementIntervalMillis() : 0L;
+                button.setMessage(advertisementToggleLabel());
                 savePersistentSettings();
-            }).dimensions(center - 100, height - 58, 200, 22).build());
+            }).dimensions(center - 112, height - 58, 224, 24).build());
 
-            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> {
+            addDrawableChild(ButtonWidget.builder(Text.literal("Готово"), button -> {
                 savePersistentSettings();
                 client.setScreen(parent);
-            }).dimensions(center - 100, height - 28, 200, 20).build());
+            }).dimensions(center - 112, height - 28, 224, 20).build());
+        }
+
+        private Text advertisementToggleLabel() {
+            return Text.literal(advertisementEnabled ? "●  РЕКЛАМА ВКЛЮЧЕНА" : "○  РЕКЛАМА ВЫКЛЮЧЕНА");
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFFFF);
-            context.drawTextWithShadow(textRenderer, Text.literal("Текст сообщения (максимум 256 символов)"),
-                    width / 2 - Math.min(220, (width - 40) / 2), 47, 0xFFAAAAAA);
+            int cardWidth = Math.min(500, width - 28);
+            int left = (width - cardWidth) / 2;
+            int right = left + cardWidth;
+
+            // Calm dark panels and restrained accent lines; widgets are rendered above them.
+            context.fill(left, 44, right, 170, 0xD9141B27);
+            context.fill(left, 180, right, 294, 0xD9141B27);
+            context.fill(left, 44, right, 46, 0xFF55C7B5);
+            context.fill(left, 180, right, 182, 0xFF55C7B5);
+
             super.render(context, mouseX, mouseY, delta);
-            if (messageField != null && messageField.getText().length() >= 256) {
+
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("AFP  •  ADVERTISEMENT"), width / 2, 18, 0xFF72E0D0);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("АВТОМАТИЧЕСКОЕ СООБЩЕНИЕ"), width / 2, 31, 0xFFB8C5D6);
+
+            context.drawTextWithShadow(textRenderer, Text.literal("ТЕКСТ СООБЩЕНИЯ"), left + 16, 55, 0xFFFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Обычное сообщение в игровой чат"), left + 16, 63, 0xFF9EADBF);
+            int messageLength = messageField == null ? 0 : messageField.getText().length();
+            int counterColor = messageLength >= 256 ? 0xFFFF6666 : 0xFF8FA3B8;
+            context.drawTextWithShadow(textRenderer, Text.literal(messageLength + " / 256"), right - 16 - textRenderer.getWidth(messageLength + " / 256"), 55, counterColor);
+            if (messageLength >= 256) {
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Превышен лимит текста в Minecraft").styled(style -> style.withColor(0xFFFF5555)),
-                        width / 2, 158, 0xFFFF5555);
+                        width / 2, 162, 0xFFFF5555);
             }
-            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 176, 0xFFAAAAAA);
+
+            context.drawTextWithShadow(textRenderer, Text.literal("ИНТЕРВАЛ ОТПРАВКИ"), left + 16, 190, 0xFFFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Количество"), left + 16, 210, 0xFF9EADBF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Единицы времени"), left + 130, 210, 0xFF9EADBF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Быстрая настройка"), left + 16, 246, 0xFF9EADBF);
+            context.drawTextWithShadow(textRenderer, Text.literal("1 — 100 000"), right - 16 - textRenderer.getWidth("1 — 100 000"), 246, 0xFF71869D);
         }
 
         @Override public void close() {
@@ -5129,17 +5161,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                 super(x, y, width, height, Text.literal("Интервал"), value);
                 updateMessage();
             }
+
             void sync(int interval) {
                 setValue((Math.max(1, Math.min(100000, interval)) - 1) / 99999.0);
                 updateMessage();
             }
+
             @Override protected void updateMessage() {
                 setMessage(Text.literal("Интервал: " + (1 + (int) Math.round(value * 99999))));
             }
+
             @Override protected void applyValue() {
-                selectedInterval = 1 + (int) Math.round(value * 59);
+                selectedInterval = 1 + (int) Math.round(value * 99999);
                 advertisementIntervalValue = selectedInterval;
-                if (intervalField != null) intervalField.setText(Integer.toString(selectedInterval));
+                if (intervalField != null && !intervalField.getText().equals(Integer.toString(selectedInterval))) {
+                    intervalField.setText(Integer.toString(selectedInterval));
+                }
                 savePersistentSettings();
             }
         }
