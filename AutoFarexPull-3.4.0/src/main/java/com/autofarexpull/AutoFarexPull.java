@@ -2965,7 +2965,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
     }
 
-    private static void setMinecraftReconnectState(String state, String notice) {    private static void setMinecraftReconnectState(String state, String notice) {
+    private static void setMinecraftReconnectState(String state, String notice) {
         if (!reconnectStateDetectionEnabled || state == null || state.isBlank()) return;
         long now = System.currentTimeMillis();
         boolean changed = !state.equals(minecraftReconnectState);
