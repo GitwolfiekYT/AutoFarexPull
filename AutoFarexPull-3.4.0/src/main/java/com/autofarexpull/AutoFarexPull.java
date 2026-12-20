@@ -954,6 +954,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 if (mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), 0.45f,
                                         "READY".equals(nextState) ? 1.35f : "BUSY".equals(nextState) ? 0.85f : 0.55f);
                             });
+                            String notice = switch (nextState) {
+                                case "READY" -> "OFFLINE".equals(previousState) ? "Host переподключился и готов." : "Host готов к работе.";
+                                case "BUSY" -> "OFFLINE".equals(previousState) ? "Host переподключился, сейчас занят спасением." : "Host занят: выполняется спасение.";
+                                default -> "Host отключился или перестал отвечать.";
+                            };
+                            feedback(notice, "READY".equals(nextState) ? "green" : "BUSY".equals(nextState) ? "yellow" : "red");
                         }
                     }
                 } else if (line.equals("HEALTH?")) {
@@ -1565,6 +1571,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 tacticalHostState = "OFFLINE"; tacticalHostPing = -1L;
                 if (tacticalHudSoundsEnabled && mc.player != null) mc.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), 0.45f, 0.55f);
                 lastTacticalStateSound = "OFFLINE";
+                feedback("Host отключился или перестал отвечать.", "red");
             }
         }
         if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
