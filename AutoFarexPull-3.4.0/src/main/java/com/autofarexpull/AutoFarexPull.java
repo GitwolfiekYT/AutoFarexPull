@@ -1048,7 +1048,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!isValidStasisBlock(mc.world.getBlockState(localStasis))) return "UNKNOWN";
         // A loaded chunk alone does not guarantee that the server is tracking entities
         // this far from the player; absence is only evidence when the chamber is nearby.
-        if (player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(localStasis)) > 1024.0) return "UNKNOWN";
+        if (player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(localStasis)) > 256.0) return "UNKNOWN";
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
         List<EnderPearlEntity> allPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> true);
         boolean unresolvedOwner = false;
@@ -1172,7 +1172,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
-            if (mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 1024.0)
+            if (mc.player == null || mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 256.0)
                 return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
             List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
@@ -2736,7 +2736,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         });
                         if (!matches.isEmpty()) status = "READY";
                     } else if (!hasCandidate
-                            && mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 1024.0) {
+                            && mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 256.0) {
                         Box chamber = Box.of(Vec3d.ofCenter(stasis), 8.0, 8.0, 8.0);
                         List<EnderPearlEntity> pearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
                         boolean unresolved = false;
