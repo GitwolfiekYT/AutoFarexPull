@@ -6666,6 +6666,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 task.creativePhase = 0;
                 if (task.postHealingRefillInProgress)
                     finishPostRescueHealing(mc, task.postHealingFinishMessage);
+                else if (task.resumeHealingAfterRefill) {
+                    task.resumeHealingAfterRefill = false;
+                    task.throwsUsed = 0;
+                    task.creativeProbeAttempted = false;
+                    task.nextActionAt = now + 900L;
+                    feedback("Возврат в Survival подтверждён. Продолжаю лечение до достижения 90% HP.", "green");
+                }
             }
             return false;
         }
