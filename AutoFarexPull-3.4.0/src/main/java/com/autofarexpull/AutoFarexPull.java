@@ -221,6 +221,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String localPearlStatus = "UNKNOWN";
     private static UUID localPearlCandidateId;
     private static Vec3d localPearlCandidatePos;
+    // Last confirmed stable stasis-pearl location survives entity unloads and game restarts.
+    private static Vec3d lastPearlStasisPosition;
+    private static String lastPearlStasisDimension;
+    private static long lastPearlStasisAt;
+    private static boolean pearlAbsenceReminderSent;
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
     private static boolean localPearlSawBubble;
@@ -1225,8 +1230,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlPreviousVelocityY = velocityY;
             localPearlCandidatePos = pos;
         }
-        return localPearlSawDescent && localPearlSawBubble && localPearlBounceCount >= 2
-                && now - localPearlStableSince >= 1500L ? "READY" : "UNKNOWN";
+        boolean ready = localPearlSawDescent && localPearlSawBubble && localPearlBounceCount >= 2
+                && now - localPearlStableSince >= 1500L;
+        if (ready && (lastPearlStasisPosition == null
+                || !Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())
+                || lastPearlStasisPosition.squaredDistanceTo(pos) > 0.25)) {
+            lastPearlStasisPosition = pos;
+            lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
+            lastPearlStasisAt = now;
+            savePersistentSettings();
+        }
+        return ready ? "READY" : "UNKNOWN";
     }
 
     private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
@@ -1759,7 +1773,23 @@ public final class AutoFarexPull implements ClientModInitializer {
             long pearlNow = System.currentTimeMillis();
             if (pearlNow - lastPearlScanAt >= 250L) {
                 lastPearlScanAt = pearlNow;
+                String previousPearlStatus = localPearlStatus;
                 localPearlStatus = scanLocalPearlStatus(mc, player);
+                if ("READY".equals(localPearlStatus)) {
+                    pearlAbsenceReminderSent = false;
+                } else if ("EMPTY".equals(localPearlStatus) && !"EMPTY".equals(previousPearlStatus)
+                        && stasisWarningEnabled && !pearlAbsenceReminderSent) {
+                    pearlAbsenceReminderSent = true;
+                    if (lastPearlStasisPosition != null) {
+                        String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
+                                lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
+                        feedback("Жемчуг отсутствует в стазис-камере. Последнее подтверждённое положение: "
+                                + coords + " (" + (lastPearlStasisDimension == null ? "измерение неизвестно" : lastPearlStasisDimension)
+                                + "). Проверь это место и верни жемчуг в камеру.", "red");
+                    } else {
+                        feedback("Жемчуг отсутствует в стазис-камере. Последнее место приземления ещё не было подтверждено; проверь камеру и верни жемчуг.", "red");
+                    }
+                }
             }
             if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled
                     && pearlNow - lastPearlPublishAt >= 1000L) {
@@ -4251,6 +4281,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Integer.parseInt(p.getProperty("stasis.y", "0")),
                         Integer.parseInt(p.getProperty("stasis.z", "0")));
             }
+            if (Boolean.parseBoolean(p.getProperty("pearl.last.set", "false"))) {
+                try {
+                    lastPearlStasisPosition = new Vec3d(
+                            Double.parseDouble(p.getProperty("pearl.last.x", "0")),
+                            Double.parseDouble(p.getProperty("pearl.last.y", "0")),
+                            Double.parseDouble(p.getProperty("pearl.last.z", "0")));
+                    lastPearlStasisDimension = p.getProperty("pearl.last.dimension", "unknown");
+                    lastPearlStasisAt = Long.parseLong(p.getProperty("pearl.last.timestamp", "0"));
+                } catch (RuntimeException invalidPearlPosition) {
+                    lastPearlStasisPosition = null;
+                    lastPearlStasisDimension = null;
+                    lastPearlStasisAt = 0L;
+                }
+            }
             preferredRecoveryHome = p.getProperty("home.recovery.name");
             lastConnectedHostName = p.getProperty("discover.last.name");
             lastConnectedRoom = p.getProperty("discover.last.room");
@@ -4328,6 +4372,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("hud.tactical.position", Integer.toString(tacticalHudPosition));
             p.setProperty("stasis.warning.enabled", Boolean.toString(stasisWarningEnabled));
             p.setProperty("stasis.warning.repeatMillis", Long.toString(stasisWarningRepeatMillis));
+            p.setProperty("pearl.last.set", Boolean.toString(lastPearlStasisPosition != null));
+            if (lastPearlStasisPosition != null) {
+                p.setProperty("pearl.last.x", Double.toString(lastPearlStasisPosition.x));
+                p.setProperty("pearl.last.y", Double.toString(lastPearlStasisPosition.y));
+                p.setProperty("pearl.last.z", Double.toString(lastPearlStasisPosition.z));
+                put(p, "pearl.last.dimension", lastPearlStasisDimension);
+                p.setProperty("pearl.last.timestamp", Long.toString(lastPearlStasisAt));
+            }
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.postPullCreativeRefill", Boolean.toString(postPullCreativeRefillEnabled));
             p.setProperty("host.postPullCreativeRefillCount", Integer.toString(postPullCreativeRefillCount));
