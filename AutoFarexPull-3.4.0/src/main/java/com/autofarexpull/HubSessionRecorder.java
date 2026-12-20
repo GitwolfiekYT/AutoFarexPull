@@ -159,15 +159,25 @@ public final class HubSessionRecorder {
             saveProfile();
             return;
         }
-        if (recording) recordFrame(mc);
+        boolean wasRecording = recording;
+        if (wasRecording) recordFrame(mc);
+        boolean sameSavedAnchor = hostDimension != null && hostDimension.equals(dimension(mc))
+                && floor(hostX) == floor(mc.player.getX())
+                && floor(hostY) == floor(mc.player.getY())
+                && floor(hostZ) == floor(mc.player.getZ());
         recording = false;
-        events.clear();
-        events.addAll(recordingEvents);
+        if (wasRecording || !recordingEvents.isEmpty()) {
+            events.clear();
+            events.addAll(recordingEvents);
+        } else if (!sameSavedAnchor) {
+            events.clear();
+        }
         recordingEvents.clear();
         hostX = mc.player.getX();
         hostY = mc.player.getY();
         hostZ = mc.player.getZ();
         hostDimension = dimension(mc);
+        playbackFinished = false;
         saveProfile();
         notify(mc, "Hub Recovery: маршрут обучения сохранён (" + events.size() + " событий).", "green");
     }
@@ -342,6 +352,7 @@ public final class HubSessionRecorder {
         if (!featureEnabled || playback || recording) return;
         recordingEvents.clear();
         recordTick = 0;
+        playbackFinished = false;
         recording = true;
         lastScreen = "none";
     }
