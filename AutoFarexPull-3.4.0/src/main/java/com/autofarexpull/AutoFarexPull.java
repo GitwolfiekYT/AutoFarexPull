@@ -131,6 +131,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, ClientPeer> PEERS = new ConcurrentHashMap<>();
     private static final Map<String, SquadStatusEntry> SQUAD_LAST_KNOWN = new ConcurrentHashMap<>();
     private static final Map<String, SquadStatusEntry> SQUAD_VIEW = new ConcurrentHashMap<>();
+    private static final List<String> incomingRescueHistory = Collections.synchronizedList(new ArrayList<>());
+    private static volatile long lastRescueHistorySyncAt;
+    private static volatile boolean rescueHistorySyncInProgress;
     private static final Queue<RescueRequest> RESCUE_QUEUE = new ConcurrentLinkedQueue<>();
     // Opaque authenticated AFP 4.x host-to-host events delivered by Relay v2.
     private static final Queue<String> RELAY_GLOBAL_EVENTS = new ConcurrentLinkedQueue<>();
@@ -915,6 +918,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("PLAYERSINFO")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> sendPlayersInfo(connection));
+                } else if (line.equals("HISTORY_GET")) {
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> sendRescueHistory(connection));
                 } else if (line.equals("ESCAPE")) {
                     if (peer.stasis == null) {
                         connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
@@ -1155,6 +1161,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                             SQUAD_VIEW.put(entry.name(), entry);
                         } catch (NumberFormatException ignored) { }
                     }
+                } else if (line.startsWith("HISTORY_BEGIN|")) {
+                    incomingRescueHistory.clear();
+                    rescueHistorySyncInProgress = true;
+                } else if (line.startsWith("HISTORY_ENTRY|") && rescueHistorySyncInProgress) {
+                    try {
+                        String encoded = line.substring("HISTORY_ENTRY|".length());
+                        String row = new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+                        if (incomingRescueHistory.size() < 200) incomingRescueHistory.add(row);
+                    } catch (IllegalArgumentException ignored) { }
+                } else if (line.equals("HISTORY_END")) {
+                    List<String> snapshot;
+                    synchronized (incomingRescueHistory) { snapshot = new ArrayList<>(incomingRescueHistory); }
+                    rescueHistorySyncInProgress = false;
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> saveSharedRescueHistory(snapshot));
                 } else if (line.startsWith("NOTICE|")) {
                     String notice = line.substring(7);
                     if (notice.startsWith("[AFP PANIC]")) playAfpSound("PANIC");
@@ -1193,6 +1214,41 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static Path rescueHistoryFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-history.log"); }
+
+    private static void sendRescueHistory(LineConnection connection) {
+        if (connection == null) return;
+        try {
+            Path file = rescueHistoryFile();
+            List<String> rows = Files.exists(file)
+                    ? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8)) : new ArrayList<>();
+            if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
+            connection.writeLine("HISTORY_BEGIN|" + rows.size());
+            for (String row : rows)
+                connection.writeLine("HISTORY_ENTRY|" + Base64.getEncoder().encodeToString(row.getBytes(StandardCharsets.UTF_8)));
+            connection.writeLine("HISTORY_END");
+        } catch (Exception e) {
+            System.out.println(TAG + "Could not send rescue history: " + e.getMessage());
+        }
+    }
+
+    private static void saveSharedRescueHistory(List<String> rows) {
+        try {
+            List<String> safeRows = rows == null ? List.of() : rows.stream().filter(row -> row != null && !row.isBlank()).limit(200).toList();
+            Path file = rescueHistoryFile();
+            Files.createDirectories(file.getParent());
+            Files.write(file, safeRows, StandardCharsets.UTF_8);
+            lastRescueHistorySyncAt = System.currentTimeMillis();
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (mc != null && mc.currentScreen instanceof RescueHistoryScreen screen) screen.reloadEntries();
+        } catch (Exception e) {
+            System.out.println(TAG + "Could not save shared rescue history: " + e.getMessage());
+        }
+    }
+
+    private static void requestSharedRescueHistory() {
+        if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null) sendClient("HISTORY_GET");
+    }
+
     private static void recordRescueHistory(MinecraftClient mc, RescueRequest request, String outcome) {
         if (request == null) return;
         if (outcome != null) {
@@ -1215,9 +1271,29 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             String dimension = mc != null && mc.world != null ? mc.world.getRegistryKey().getValue().toString() : "unknown";
             String trigger = request.trigger == null ? "unknown" : request.trigger.replace('|', '/').replace('\n', ' ');
-            String owner = request.owner == null ? "unknown" : request.owner.replace('|', '/').replace('\n', ' ');
+            String owner = request.owner == null ? "unknown"
+                    : ("HOST".equalsIgnoreCase(request.owner) ? currentPlayerName() : request.owner).replace('|', '/').replace('\n', ' ');
             String result = outcome == null ? "unknown" : outcome.replace('|', '/').replace('\n', ' ');
-            rows.add(System.currentTimeMillis() + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|rescued=" + rescuedPosition + "|stasis=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            long now = System.currentTimeMillis();
+            boolean updatedExisting = false;
+            if (result.startsWith("START")) {
+                rows.add(now + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|rescued=" + rescuedPosition + "|stasis=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            } else {
+                for (int i = rows.size() - 1; i >= 0; i--) {
+                    try {
+                        RescueHistoryEntry previous = RescueHistoryEntry.parse(rows.get(i));
+                        if (previous.owner().equalsIgnoreCase(owner) && previous.trigger().equals(trigger)
+                                && previous.outcome().startsWith("START") && now - previous.timestamp() <= 300_000L) {
+                            rows.set(i, previous.timestamp() + "|" + owner + "|trigger=" + trigger
+                                    + "|host=" + previous.hostPosition() + "|rescued=" + previous.rescuedPosition()
+                                    + "|stasis=" + previous.targetPosition() + "|dimension=" + previous.dimension() + "|" + result);
+                            updatedExisting = true;
+                            break;
+                        }
+                    } catch (RuntimeException ignored) { }
+                }
+                if (!updatedExisting) rows.add(now + "|" + owner + "|trigger=" + trigger + "|host=" + hostPosition + "|rescued=" + rescuedPosition + "|stasis=" + request.pos.toShortString() + "|dimension=" + dimension + "|" + result);
+            }
             if (rows.size() > 200) rows = new ArrayList<>(rows.subList(rows.size() - 200, rows.size()));
             Files.createDirectories(file.getParent());
             Files.write(file, rows, StandardCharsets.UTF_8);
@@ -5502,6 +5578,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private TextFieldWidget search;
         private int scroll;
         private long lastRefreshAt;
+        private final List<PlayerHistoryHitbox> historyHitboxes = new ArrayList<>();
 
         SquadStatusScreen(Screen parent) {
             super(Text.literal("AFP — Состав команды"));
@@ -5564,8 +5641,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<SquadStatusEntry> entries = filteredEntries();
             long online = entries.stream().filter(SquadStatusEntry::online).count();
             long offline = entries.size() - online;
-            int maxCards = Math.max(1, (height - 180) / 52);
+            int maxCards = Math.max(1, (height - 190) / 78);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, entries.size() - maxCards)));
+            historyHitboxes.clear();
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("ONLINE: " + online + "    OFFLINE: " + offline + "    •    Поиск и прокрутка"),
@@ -5583,7 +5661,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 previousOnline = entry.online();
                 int left = 20, right = width - 20;
-                context.fill(left, y, right, y + 46, entry.online() ? 0xAA202C32 : 0xAA292929);
+                context.fill(left, y, right, y + 72, entry.online() ? 0xAA202C32 : 0xAA292929);
                 var network = client == null ? null : client.getNetworkHandler();
                 var playerEntry = entry.online() && network != null ? network.getPlayerListEntry(entry.name()) : null;
                 if (playerEntry != null) PlayerSkinDrawer.draw(context, playerEntry.getSkinTextures(), left + 8, y + 7, 24);
@@ -5600,7 +5678,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String pearl = "Стазис: " + pearlLabel(entry.pearl());
                 context.drawTextWithShadow(textRenderer, Text.literal(pearl), right - textRenderer.getWidth(pearl) - 8, y + 32,
                         "READY".equals(entry.pearl()) ? 0xFF55FF55 : "EMPTY".equals(entry.pearl()) ? 0xFFFF5555 : 0xFFAAAAAA);
-                y += 52;
+                int buttonLeft = left + 34, buttonTop = y + 49, buttonRight = Math.min(right - 8, buttonLeft + 188);
+                context.fill(buttonLeft, buttonTop, buttonRight, buttonTop + 18, 0xFF344C59);
+                context.drawCenteredTextWithShadow(textRenderer, Text.literal("Смотреть историю спасений"),
+                        (buttonLeft + buttonRight) / 2, buttonTop + 5, 0xFFFFFFFF);
+                historyHitboxes.add(new PlayerHistoryHitbox(buttonLeft, buttonTop, buttonRight, buttonTop + 18, entry.name()));
+                y += 78;
             }
             if (entries.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(search != null && !search.getText().isBlank() ? "Ничего не найдено." : "Ожидаю данные от Host..."),
@@ -5611,10 +5694,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int maxCards = Math.max(1, (height - 180) / 52);
+            int maxCards = Math.max(1, (height - 190) / 78);
             int count = filteredEntries().size();
             scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
+        }
+
+        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            if (button == 0) for (PlayerHistoryHitbox hitbox : historyHitboxes) {
+                if (mouseX >= hitbox.left() && mouseX <= hitbox.right()
+                        && mouseY >= hitbox.top() && mouseY <= hitbox.bottom()) {
+                    client.setScreen(new RescueHistoryScreen(this, hitbox.player()));
+                    return true;
+                }
+            }
+            return super.mouseClicked(mouseX, mouseY, button);
         }
 
         @Override public void close() { client.setScreen(parent); }
@@ -5622,13 +5716,18 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static final class RescueHistoryScreen extends Screen {
         private final Screen parent;
+        private final String playerFilter;
         private TextFieldWidget search;
         private final List<RescueHistoryEntry> entries = new ArrayList<>();
         private int scroll;
+        private long lastRefreshAt;
 
-        RescueHistoryScreen(Screen parent) {
-            super(Text.literal("AFP — История спасений"));
+        RescueHistoryScreen(Screen parent) { this(parent, null); }
+
+        RescueHistoryScreen(Screen parent, String playerFilter) {
+            super(Text.literal(playerFilter == null ? "AFP — История спасений" : "AFP — История спасений: " + playerFilter));
             this.parent = parent;
+            this.playerFilter = playerFilter;
             reloadEntries();
         }
 
@@ -5646,49 +5745,66 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override protected void init() {
-            search = new TextFieldWidget(textRenderer, 18, 36, Math.max(100, width - 36), 20, Text.literal("Поиск по игроку, причине или результату"));
+            search = new TextFieldWidget(textRenderer, 18, 36, Math.max(100, width - 36), 20, Text.literal("Поиск по игроку, причине или координатам"));
             search.setMaxLength(80);
             addDrawableChild(search);
             addDrawableChild(ButtonWidget.builder(Text.literal("Экспорт"), b -> exportRescueHistory())
                     .dimensions(width / 2 - 154, height - 28, 96, 20).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Очистить"), b -> {
+            if (HOST_RUNNING.get()) addDrawableChild(ButtonWidget.builder(Text.literal("Очистить"), b -> {
                 clearRescueHistory(); reloadEntries(); scroll = 0;
             }).dimensions(width / 2 - 50, height - 28, 96, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
-                    .dimensions(width / 2 + 54, height - 28, 100, 20).build());
+                    .dimensions(width / 2 + (HOST_RUNNING.get() ? 54 : -50), height - 28, 100, 20).build());
+            requestSharedRescueHistory();
+        }
+
+        @Override public void tick() {
+            super.tick();
+            long now = System.currentTimeMillis();
+            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && now - lastRefreshAt >= 5000L) {
+                lastRefreshAt = now;
+                requestSharedRescueHistory();
+            }
         }
 
         private List<RescueHistoryEntry> filteredEntries() {
             String query = search == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
-            if (query.isEmpty()) return entries;
-            return entries.stream().filter(entry -> (entry.owner() + " " + entry.trigger() + " " + entry.outcome()
-                    + " " + entry.dimension() + " " + entry.targetPosition()).toLowerCase(Locale.ROOT).contains(query)).toList();
+            return entries.stream()
+                    .filter(entry -> playerFilter == null || entry.owner().equalsIgnoreCase(playerFilter))
+                    .filter(entry -> query.isEmpty() || (entry.owner() + " " + entry.trigger() + " " + entry.outcome()
+                            + " " + entry.dimension() + " " + entry.rescuedPosition() + " " + entry.targetPosition())
+                            .toLowerCase(Locale.ROOT).contains(query))
+                    .toList();
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             List<RescueHistoryEntry> filtered = filteredEntries();
-            int maxCards = Math.max(1, (height - 160) / 80);
+            int maxCards = Math.max(1, (height - 170) / 82);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - maxCards)));
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
+            String scope = playerFilter == null ? "Общая история команды" : "Только игрок: " + playerFilter;
             context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal("Всего записей: " + entries.size() + "  •  Показано: " + filtered.size() + "  •  Новые сверху"),
-                    width / 2, 62, 0xFF55FFFF);
+                    Text.literal(scope + "  •  Записей: " + filtered.size() + "  •  Новые сверху"), width / 2, 62, 0xFF55FFFF);
             int y = 78;
             int end = Math.min(filtered.size(), scroll + maxCards);
+            var network = client == null ? null : client.getNetworkHandler();
             for (int i = scroll; i < end; i++) {
                 RescueHistoryEntry entry = filtered.get(i);
                 int left = 18, right = width - 18;
-                context.fill(left, y, right, y + 74, 0xAA202C32);
+                context.fill(left, y, right, y + 76, 0xAA202C32);
+                var playerEntry = network == null ? null : network.getPlayerListEntry(entry.owner());
+                if (playerEntry != null) PlayerSkinDrawer.draw(context, playerEntry.getSkinTextures(), left + 8, y + 8, 24);
+                else context.drawItem(new ItemStack(Items.PLAYER_HEAD), left + 8, y + 8);
                 String date = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss").format(new java.util.Date(entry.timestamp()));
-                context.drawTextWithShadow(textRenderer, Text.literal(date + "  •  " + entry.owner()), left + 8, y + 5, 0xFFFFFFFF);
-                context.drawTextWithShadow(textRenderer, Text.literal("Причина: " + entry.trigger()), left + 8, y + 18, 0xFF55FFFF);
-                context.drawTextWithShadow(textRenderer, Text.literal("Позиция игрока: " + entry.rescuedPosition()), left + 8, y + 31, 0xFFDDDDDD);
-                context.drawTextWithShadow(textRenderer, Text.literal("Host: " + entry.hostPosition() + "  •  Точка стазиса: " + entry.targetPosition()), left + 8, y + 44, 0xFFBBBBBB);
+                context.drawTextWithShadow(textRenderer, Text.literal(entry.owner() + "  •  " + date), left + 40, y + 5, 0xFFFFFFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Причина: " + entry.trigger()), left + 40, y + 19, 0xFF55FFFF);
+                context.drawTextWithShadow(textRenderer, Text.literal("Откуда телепортирован: " + entry.rescuedPosition()), left + 40, y + 33, 0xFFDDDDDD);
                 String outcome = entry.outcome();
                 int outcomeColor = outcome.startsWith("SUCCESS") ? 0xFF55FF55 : outcome.startsWith("FAILED") ? 0xFFFF5555 : 0xFFFFDD55;
-                context.drawTextWithShadow(textRenderer, Text.literal("Измерение: " + entry.dimension() + "  •  " + outcome), left + 8, y + 57, outcomeColor);
-                y += 80;
+                context.drawTextWithShadow(textRenderer, Text.literal("Результат: " + outcome + "  •  " + entry.dimension()), left + 40, y + 47, outcomeColor);
+                context.drawTextWithShadow(textRenderer, Text.literal("Точка спасения: " + entry.targetPosition()), left + 40, y + 61, 0xFFAAAAAA);
+                y += 82;
             }
             if (filtered.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(entries.isEmpty() ? "История пока пуста." : "По запросу ничего не найдено."),
@@ -5699,7 +5815,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int maxCards = Math.max(1, (height - 160) / 80);
+            int maxCards = Math.max(1, (height - 170) / 82);
             int count = filteredEntries().size();
             scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
@@ -8201,6 +8317,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.nextActionAt = System.currentTimeMillis() + 700L;
         }
     }
+    private record PlayerHistoryHitbox(int left, int top, int right, int bottom, String player) { }
     private record SquadStatusEntry(String name, float health, float maxHealth, int totems, String armor, String pearl, boolean online, long updatedAt) {
         SquadStatusEntry withOnline(boolean value) { return new SquadStatusEntry(name, health, maxHealth, totems, armor, pearl, value, updatedAt); }
     }
