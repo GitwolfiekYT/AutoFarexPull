@@ -3835,7 +3835,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean lobbyTransitionFromOurHubCommand = "LOBBY".equals(state)
                     && "LOCATION_MISMATCH".equals(minecraftReconnectState)
                     && reconnectHubCommandInFlight != null;
-            if (!reconnectHubRetryUsed && !lobbyTransitionFromOurHubCommand) lobbySelectorTried.clear();
+            boolean sameLobbyRecovery = "LOBBY".equals(minecraftReconnectState)
+                    && "LOCATION_MISMATCH".equals(state);
+            if (!reconnectHubRetryUsed && !lobbyTransitionFromOurHubCommand && !sameLobbyRecovery)
+                lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
             // Do not discard an in-flight route verification when the normal trusted-
             // location monitor independently reports LOCATION_MISMATCH on the next tick.
