@@ -1281,7 +1281,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 tickLobbyHubFallback(mc);
                 if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
                         && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
-                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
+                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending
+                        && (!reconnectHubFallbackAttempted || reconnectHubRetryUsed))
                     tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
