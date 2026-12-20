@@ -68,6 +68,7 @@ import org.lwjgl.glfw.GLFW;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.KeyAgreement;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -93,6 +94,11 @@ import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -123,6 +129,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Queue<RescueRequest> RESCUE_QUEUE = new ConcurrentLinkedQueue<>();
     // Opaque authenticated AFP 4.x host-to-host events delivered by Relay v2.
     private static final Queue<String> RELAY_GLOBAL_EVENTS = new ConcurrentLinkedQueue<>();
+    private static final Map<String, Long> RELAY_GLOBAL_EVENT_SEEN = new ConcurrentHashMap<>();
     private static volatile String localLogin;
     private static volatile ServerSocket hostServer;
     private static volatile String localPassword;
