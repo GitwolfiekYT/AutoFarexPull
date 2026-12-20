@@ -189,6 +189,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
     private static String pendingHealingRestoreMode, pendingHealingRestoreCommand, pendingHealingRestoreServer;
+    private static String pendingHealingRestoreOwner;
     private static long pendingHealingRestoreNextAt, pendingHealingRestoreStartedAt;
     private static int pendingHealingRestoreAttempts;
     private static int locationWatchdogFailures;
@@ -6466,7 +6467,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
         rescueInteractionActive = false;
-        setRemoteRescueHold(nav.request.owner, false);
+        releaseRescueHoldWhenReady(nav.request.owner);
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
@@ -6478,7 +6479,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
         RescueNavigation nav = rescueNavigation;
-        if (nav != null) setRemoteRescueHold(nav.request.owner, false);
+        if (nav != null) releaseRescueHoldWhenReady(nav.request.owner);
         rescueInteractionActive = false;
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
@@ -7135,6 +7136,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         pendingHealingRestoreNextAt = now + 1500L;
     }
 
+    private static void releaseRescueHoldWhenReady(String owner) {
+        if (owner == null || owner.isBlank() || "HOST".equalsIgnoreCase(owner)) return;
+        if (pendingHealingRestoreMode != null) {
+            pendingHealingRestoreOwner = owner;
+            return;
+        }
+        setRemoteRescueHold(owner, false);
+    }
+
     private static void clearPendingHealingModeRestore() {
         pendingHealingRestoreMode = null;
         pendingHealingRestoreCommand = null;
@@ -7142,6 +7152,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         pendingHealingRestoreAttempts = 0;
         pendingHealingRestoreNextAt = 0L;
         pendingHealingRestoreStartedAt = 0L;
+        if (pendingHealingRestoreOwner != null) {
+            setRemoteRescueHold(pendingHealingRestoreOwner, false);
+            pendingHealingRestoreOwner = null;
+        }
     }
 
     private static void aimHorizontallyAt(ClientPlayerEntity player, Vec3d target) {
