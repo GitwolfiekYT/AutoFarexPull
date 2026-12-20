@@ -474,6 +474,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                             localPearlBounceCount = 0;
                             localPearlPreviousVelocityY = 0.0;
                             localPearlStatus = "UNKNOWN";
+                            // A newly selected chamber must receive its own immediate
+                            // absence reminder; do not inherit the previous chamber's
+                            // repeat-delay window.
+                            pearlAbsenceReminderSent = false;
+                            lastPearlReminderAt = 0L;
                             lastStasisWarningShownAt = 0L;
                             stasisWarningVisibleUntil = 0L;
                             savePersistentSettings();
