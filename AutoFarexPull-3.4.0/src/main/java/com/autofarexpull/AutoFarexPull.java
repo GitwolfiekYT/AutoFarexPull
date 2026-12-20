@@ -2303,8 +2303,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && Math.abs(actual.y - homeRecoveryTarget.y) <= 6.0;
         if (walkableOffset) {
             rememberPendingLobbyRoute();
-            preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
-            savePersistentSettings();
+            boolean homeMovedPlayer = homeRecoveryCommandStartPosition != null
+                    && actual.squaredDistanceTo(homeRecoveryCommandStartPosition) > 0.25;
+            String candidateHome = homeRecoveryNames.get(homeRecoveryIndex);
+            if (homeMovedPlayer) {
+                preferredRecoveryHome = candidateHome;
+                savePersistentSettings();
+            }
             hostAnchor = homeRecoveryTarget;
             hostAnchorDimension = homeRecoveryDimension;
             homeRecoveryActive = false;
@@ -2329,8 +2334,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyMenuEntryCurrentExact = false;
             lobbySelectorRetryPending = false;
             markHomeRecoveryPositionHandled(mc);
-            feedback("Дом /home " + preferredRecoveryHome
-                    + " вернул Farex рядом с исходной точкой. Возвращаюсь пешком к точным XYZ.", "yellow");
+            feedback(homeMovedPlayer
+                    ? "Дом /home " + candidateHome + " вернул Farex рядом с исходной точкой. Возвращаюсь пешком к точным XYZ."
+                    : "Farex уже находится в пределах безопасного пешего маршрута к исходной точке. Возвращаюсь к точным XYZ без сохранения неподтверждённого дома.",
+                    "yellow");
             return;
         }
         if (now < homeRecoveryNextActionAt) return;
