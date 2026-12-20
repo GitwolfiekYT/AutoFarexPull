@@ -7916,7 +7916,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.originalPitch = player.getPitch();
             this.originalCreativeMode = player.isCreative();
             MinecraftClient mc = MinecraftClient.getInstance();
-            this.restoreToCreative = this.originalCreativeMode || (creativeModePreviouslyObserved
+            this.restoreToCreative = postPullCreativeRefillEnabled || this.originalCreativeMode
+                    || (creativeModePreviouslyObserved
                     && Objects.equals(creativeModeKnownServerHash, pearlServerFingerprint(mc)));
             this.originalGameModeCommand = currentGameModeCommand(player);
             this.initialSurvivalModeChecked = "survival".equals(currentGameModeCommand(player));
