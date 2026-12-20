@@ -22,6 +22,15 @@ public abstract class ClientPlayerInteractionManagerMixin {
         HubSessionRecorder.recordSlotClick(syncId, slotId, button, actionType, player);
     }
 
+    @Inject(method = "attackBlock", at = @At("HEAD"))
+    private void autofarexpull$recordBlockAttack(net.minecraft.util.math.BlockPos pos,
+                                                  net.minecraft.util.math.Direction direction,
+                                                  CallbackInfoReturnable<Boolean> cir) {
+        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+        if (mc != null && mc.player != null)
+            HubSessionRecorder.recordBlockAttack(pos, direction, mc.player);
+    }
+
     @Inject(method = "interactItem", at = @At("HEAD"))
     private void autofarexpull$recordItemUse(PlayerEntity player, Hand hand,
                                              CallbackInfoReturnable<ActionResult> cir) {
