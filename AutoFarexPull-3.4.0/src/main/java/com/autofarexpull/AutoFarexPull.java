@@ -4115,7 +4115,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(hostAnchor==null||hostAnchorDimension==null)return;
         if(hubReplayActive){tickHubReplay(mc);return;}
         if(homeRecoveryActive)return;
-        if(hubAtTarget(mc)){if(hubRecoveryTriggered)finishHubRecovery(mc);return;}
+        if(hubAtTarget(mc)){
+            if(hubRecoveryTriggered) finishHubRecovery(mc);
+            else if (!Objects.equals(lastTrustedServerAddress, address)
+                    || !Objects.equals(lastTrustedDimension, mc.world.getRegistryKey().getValue().toString())
+                    || mc.player.getBlockPos().getX() != lastTrustedX
+                    || mc.player.getBlockPos().getY() != lastTrustedY
+                    || mc.player.getBlockPos().getZ() != lastTrustedZ) persistTrustedLocation(mc);
+            return;
+        }
         String dim=mc.world.getRegistryKey().getValue().toString();
         if(hubTargetDimension==null||dim.equals(hubTargetDimension)||hubRecoveryTriggered)return;
         hubRecoveryTriggered=true;
