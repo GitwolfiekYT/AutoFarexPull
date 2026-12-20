@@ -1110,13 +1110,56 @@ public final class AutoFarexPull implements ClientModInitializer {
         sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s|%s", pos.x, pos.y, pos.z, dimension, serverHash));
     }
 
+    private static String remotePearlVerification(ClientPeer peer) {
+        return peer != null && peer.lastRemotePearlAt > 0L
+                && System.currentTimeMillis() - peer.lastRemotePearlAt <= 5000L
+                ? peer.remotePearlStatus : "UNKNOWN";
+    }
+
+    private static void requestRemotePearlObserver(MinecraftClient mc, ClientPeer peer) {
+        RelayHostTransport relay = relayHostTransport;
+        if (mc == null || mc.world == null || peer == null || peer.stasis == null || relay == null
+                || hostRelayRoom == null || !HOST_RUNNING.get()) return;
+        long now = System.currentTimeMillis();
+        PearlObserverQuery existing = PEARL_OBSERVER_QUERIES.get(peer.name);
+        if (existing != null && now - existing.startedAt <= 5000L) return;
+        if (now - lastPearlObserverQueryAt.getOrDefault(peer.name, 0L) < 10_000L) return;
+        String scope = relayServerScopeHash();
+        String serverHash = pearlServerFingerprint(mc);
+        String dimension = mc.world.getRegistryKey().getValue().toString();
+        if (scope == null || !serverHash.equals(peer.pearlServerHash) || !dimension.equals(peer.pearlDimension)) return;
+        Set<String> observers = relay.busPeerRooms();
+        if (observers.isEmpty()) return;
+        String queryId = UUID.randomUUID().toString().replace("-", "");
+        PearlObserverQuery query = new PearlObserverQuery(queryId, peer.name, serverHash, dimension,
+                peer.stasis, peer.pearlPos, peer.lastPearlAt, now, observers);
+        PEARL_OBSERVER_QUERIES.put(peer.name, query);
+        lastPearlObserverQueryAt.put(peer.name, now);
+        BlockPos candidateBlock = peer.pearlPos == null ? null : BlockPos.ofFloored(peer.pearlPos);
+        String payload = "AFP_PEARL_OBSERVER_DISCOVER_V1|" + now + "|" + scope + "|" + serverHash
+                + "|" + queryId + "|" + hostRelayRoom + "|" + dimension + "|"
+                + (peer.stasis.getX() >> 4) + "|" + (peer.stasis.getZ() >> 4) + "|"
+                + (candidateBlock == null ? -1 : candidateBlock.getX() >> 4) + "|"
+                + (candidateBlock == null ? -1 : candidateBlock.getZ() >> 4);
+        relay.publishGlobalEvent(queryId, payload);
+    }
+
     private static String verifyPeerPearl(MinecraftClient mc, ClientPeer peer) {
         if (mc == null || mc.world == null || peer == null || peer.pearlStatus == null) return "UNKNOWN";
         if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
         if (!mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
         if (!pearlServerFingerprint(mc).equals(peer.pearlServerHash)) return "UNKNOWN";
-        if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)
-                || !isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
+        if (peer.stasis == null) return "UNKNOWN";
+        boolean stasisLoaded = mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4);
+        boolean candidateLoaded = peer.pearlPos == null
+                || mc.world.isChunkLoaded(BlockPos.ofFloored(peer.pearlPos).getX() >> 4, BlockPos.ofFloored(peer.pearlPos).getZ() >> 4);
+        if (!stasisLoaded || !candidateLoaded) {
+            String remote = remotePearlVerification(peer);
+            if (!"UNKNOWN".equals(remote)) return remote;
+            requestRemotePearlObserver(mc, peer);
+            return "UNKNOWN";
+        }
+        if (!isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
             List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
@@ -1129,9 +1172,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
         if (!"READY".equals(peer.pearlStatus) || peer.pearlPos == null) return "UNKNOWN";
-        BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
-        if (!mc.world.isChunkLoaded(candidate.getX() >> 4, candidate.getZ() >> 4)) return "UNKNOWN";
         if (peer.pearlPos.squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 64.0) return "UNKNOWN";
+        BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
         Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
@@ -6041,14 +6083,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String queryId, peerName, serverHash, dimension;
         final BlockPos stasis;
         final Vec3d candidate;
-        final long startedAt;
+        final long sourcePearlAt, startedAt;
         final Set<String> expectedRooms;
         volatile String chosenRoom;
         PearlObserverQuery(String queryId, String peerName, String serverHash, String dimension,
-                           BlockPos stasis, Vec3d candidate, long startedAt, Set<String> expectedRooms) {
+                           BlockPos stasis, Vec3d candidate, long sourcePearlAt, long startedAt, Set<String> expectedRooms) {
             this.queryId = queryId; this.peerName = peerName; this.serverHash = serverHash;
             this.dimension = dimension; this.stasis = stasis.toImmutable(); this.candidate = candidate;
-            this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
+            this.sourcePearlAt = sourcePearlAt; this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
         }
     }
 
