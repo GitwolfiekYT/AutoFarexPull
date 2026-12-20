@@ -4109,6 +4109,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)&&(hostAnchor==null||hostAnchorDimension==null)){
             Identifier id=Identifier.tryParse(savedHostDimension);if(id!=null){hostAnchor=new Vec3d(savedHostX,savedHostY,savedHostZ);hostAnchorDimension=RegistryKey.of(RegistryKeys.WORLD,id);}
         }
+        boolean routeServerMatches = hubRouteServerAddress != null && address.equalsIgnoreCase(hubRouteServerAddress);
+        if (!routeServerMatches) {
+            hubRoute.clear();
+            hubRouteFinalized = false;
+            hubSpawnDimension = null;
+            if (savedHostDimension != null) {
+                hubTargetDimension = savedHostDimension;
+                hubTargetX = savedHostX; hubTargetY = savedHostY; hubTargetZ = savedHostZ;
+            }
+        }
         if(hubTargetDimension==null&&savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)){
             hubTargetDimension=savedHostDimension;hubTargetX=savedHostX;hubTargetY=savedHostY;hubTargetZ=savedHostZ;
         }
@@ -4125,7 +4135,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         String dim=mc.world.getRegistryKey().getValue().toString();
-        if(hubTargetDimension==null||dim.equals(hubTargetDimension)||hubRecoveryTriggered)return;
+        if (hubTargetDimension == null || hubRecoveryTriggered) return;
+        if (dim.equals(hubTargetDimension)) {
+            double dx = Math.abs(mc.player.getX() - hubTargetX);
+            double dy = Math.abs(mc.player.getY() - hubTargetY);
+            double dz = Math.abs(mc.player.getZ() - hubTargetZ);
+            boolean walkableDrift = dx <= 24.0 && dz <= 24.0 && dy <= 6.0;
+            if (!walkableDrift) {
+                hubRecoveryTriggered = true;
+                startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
+            }
+            return;
+        }
         hubRecoveryTriggered=true;
         boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
                 &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
