@@ -1294,7 +1294,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s|%s", pos.x, pos.y, pos.z, dimension, serverHash));
         }
         String trajectoryStatus = pos == null ? status : ("READY".equals(status) ? "READY" : "TRACKING");
-        int flags = (localPearlSawDescent ? 1 : 0) | (localPearlSawBubble ? 2 : 0);
+        int flags = (localPearlSawDescent ? 1 : 0) | (localPearlSawBubble ? 2 : 0)
+                | (localPearlThrowDirectionValid ? 4 : 0);
         long stableMillis = localPearlStableSince <= 0L ? 0L
                 : Math.max(0L, Math.min(60_000L, System.currentTimeMillis() - localPearlStableSince));
         double velocityY = pos == null ? 0.0 : localPearlPreviousVelocityY;
@@ -1356,7 +1357,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if ("READY".equals(peer.pearlStatus)
                     && (!"READY".equals(peer.pearlTrajectoryStatus) || peer.pearlTrajectoryPos == null
                     || peer.pearlPos == null || peer.pearlTrajectoryPos.squaredDistanceTo(peer.pearlPos) > 0.25
-                    || (peer.pearlTrajectoryFlags & 3) != 3 || peer.pearlTrajectoryBounceCount < 2
+                    || (peer.pearlTrajectoryFlags & 7) != 7 || peer.pearlTrajectoryBounceCount < 2
                     || peer.pearlTrajectoryStableMillis < 1500L)) return "UNKNOWN";
             if ("EMPTY".equals(peer.pearlStatus) && !"EMPTY".equals(peer.pearlTrajectoryStatus)) return "UNKNOWN";
         }
