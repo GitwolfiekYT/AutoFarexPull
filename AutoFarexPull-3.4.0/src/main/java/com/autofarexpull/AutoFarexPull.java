@@ -2992,7 +2992,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("minecraft.reconnect.stateDetection", Boolean.toString(reconnectStateDetectionEnabled));
             p.setProperty("minecraft.reconnect.selectorDiscovery", Boolean.toString(lobbySelectorDiscoveryEnabled));
             if (rememberedLobbySelectorItemId != null) p.setProperty("minecraft.reconnect.selector.itemId", rememberedLobbySelectorItemId);
+            else p.remove("minecraft.reconnect.selector.itemId");
             if (rememberedLobbySelectorName != null) p.setProperty("minecraft.reconnect.selector.itemName", rememberedLobbySelectorName);
+            else p.remove("minecraft.reconnect.selector.itemName");
             p.setProperty("minecraft.reconnect.selector.slot", Integer.toString(rememberedLobbySelectorSlot));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
