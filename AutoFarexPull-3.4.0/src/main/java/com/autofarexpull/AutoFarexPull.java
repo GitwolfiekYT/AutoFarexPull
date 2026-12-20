@@ -1891,7 +1891,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
-        HubSessionRecorder.tick(mc, HOST_RUNNING.get());
+        HubSessionRecorder.tick(mc, HOST_RUNNING.get(), homeRecoveryActive);
         if (HubSessionRecorder.consumePlaybackFailure()) {
             startHubHomeFallback(mc);
             return;
