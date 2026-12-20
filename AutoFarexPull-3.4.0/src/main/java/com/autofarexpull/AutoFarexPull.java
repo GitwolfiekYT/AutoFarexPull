@@ -291,6 +291,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static RegistryKey<World> lastObservedDimension;
     private static boolean lastObservedAlive;
     private static volatile boolean homeRecoveryActive;
+    private static volatile boolean homeCooldownSharingEnabled = true;
     private static boolean homeRecoveryCooldownPending;
     private static long homeRecoveryCommandStartedAt;
     private static final Map<String, Long> HOME_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
@@ -4000,6 +4001,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             squadTelemetrySharingEnabled = Boolean.parseBoolean(p.getProperty("privacy.squadTelemetrySharing", "true"));
             antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
+            homeCooldownSharingEnabled = Boolean.parseBoolean(p.getProperty("recovery.homeCooldownSharing", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
             panicBlockBreakAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicBlockBreakAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
@@ -4092,6 +4094,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("privacy.squadTelemetrySharing", Boolean.toString(squadTelemetrySharingEnabled));
             p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
+            p.setProperty("recovery.homeCooldownSharing", Boolean.toString(homeCooldownSharingEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
             p.setProperty("host.panicBlockBreakAlerts", Boolean.toString(panicBlockBreakAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
@@ -4670,6 +4673,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
                 savePersistentSettings();
             }).dimensions(center - 145, 362, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                homeCooldownSharingEnabled = !homeCooldownSharingEnabled;
+                button.setMessage(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")));
+                if (!homeCooldownSharingEnabled) activeCooldownQuorum = null;
+                savePersistentSettings();
+            }).dimensions(center - 145, 386, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
