@@ -3422,9 +3422,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception ignored) { }
     }
 
-        } catch (Exception ignored) { }
-    }
-
     private static Path squadCacheFile() {
         return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-squad-cache.properties");
     }
