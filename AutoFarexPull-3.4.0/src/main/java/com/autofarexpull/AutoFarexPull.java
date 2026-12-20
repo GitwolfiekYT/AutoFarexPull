@@ -2663,8 +2663,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 PearlObserverQuery query = PEARL_OBSERVER_QUERIES.values().stream()
                         .filter(value -> value.queryId.equals(event[4])).findFirst().orElse(null);
                 if (query == null || query.chosenRoom != null || !query.expectedRooms.contains(outer[0])
-                        || !event[5].equals(hostRelayRoom) || !query.scopeHash.equals(event[2])
-                        || !query.serverHash.equals(event[3]) || !query.dimension.equals(event[6])
+                        || !event[5].equals(hostRelayRoom) || !expectedScope.equals(event[2])
+                        || !query.scopeHash.equals(event[2]) || !query.serverHash.equals(event[3])
+                        || !query.serverHash.equals(pearlServerFingerprint(mc))
+                        || !query.dimension.equals(mc.world.getRegistryKey().getValue().toString())
+                        || !query.dimension.equals(event[6])
                         || sx != (query.stasis.getX() >> 4) || sz != (query.stasis.getZ() >> 4)
                         || hasCandidate != (query.candidate != null)
                         || cx != (query.candidate == null ? -1 : BlockPos.ofFloored(query.candidate).getX() >> 4)
@@ -2746,7 +2749,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String status = event[7];
                 if (query == null || query.chosenRoom == null || !query.chosenRoom.equals(outer[0])
                         || !event[5].equals(hostRelayRoom) || !query.peerName.equals(event[6])
-                        || !query.scopeHash.equals(event[2]) || !query.serverHash.equals(event[3])
+                        || !expectedScope.equals(event[2]) || !query.scopeHash.equals(event[2])
+                        || !query.serverHash.equals(event[3]) || !query.serverHash.equals(pearlServerFingerprint(mc))
+                        || !query.dimension.equals(mc.world.getRegistryKey().getValue().toString())
                         || !Set.of("READY", "EMPTY", "UNKNOWN").contains(status)) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
