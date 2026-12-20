@@ -224,6 +224,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static Vec3d lobbySelectorProbePosition;
     private static boolean lobbySelectorMenuDetected;
     private static String inspectedLobbyMenuSignature = "";
+    private static boolean lobbySelectorRouteClickIssued;
+    private static long lobbySelectorRouteClickAt;
+    private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle;
+    private static int rememberedLobbyRouteSlot = -1;
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -2603,11 +2607,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
             lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
+            lobbySelectorRouteClickIssued = false;
+            inspectedLobbyMenuSignature = "";
             lobbySelectorNextProbeAt = 0L;
             lastLobbySelectorSignature = "";
         }
         if (changed && "CONNECTED".equals(state)) {
             lobbySelectorMenuDetected = false;
+            lobbySelectorRouteClickIssued = false;
+            inspectedLobbyMenuSignature = "";
             lobbySelectorTried.clear();
         }
         minecraftReconnectState = state;
@@ -2647,10 +2655,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         lobbySelectorProbeOriginalSlot = -1;
     }
 
-    private static void inspectLobbySelectorMenu(HandledScreen<?> screen) {
-        if (screen == null) return;
+    private static String normalizeReconnectLabel(String value) {
+        return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}._:-]+", " ").trim();
+    }
+
+    private static void inspectLobbySelectorMenu(MinecraftClient mc, HandledScreen<?> screen) {
+        if (screen == null || mc == null || mc.player == null) return;
+        String menuTitle = screen.getTitle().getString().replaceAll("\\s+", " ").trim();
         StringBuilder snapshot = new StringBuilder();
-        snapshot.append("title=").append(screen.getTitle().getString().replaceAll("\\s+", " ").trim());
+        snapshot.append("title=").append(menuTitle);
+        List<net.minecraft.screen.slot.Slot> serverEntries = new ArrayList<>();
         int inspected = 0;
         for (var slot : screen.getScreenHandler().slots) {
             if (inspected >= 54) break;
@@ -2661,11 +2675,45 @@ public final class AutoFarexPull implements ClientModInitializer {
             snapshot.append("; slot ").append(slot.id).append(": ").append(name)
                     .append(" [").append(itemId).append("]");
             inspected++;
+            if (slot.inventory != mc.player.getInventory()) serverEntries.add(slot);
         }
         String signature = snapshot.toString();
-        if (signature.equals(inspectedLobbyMenuSignature)) return;
-        inspectedLobbyMenuSignature = signature;
-        feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
+        if (!signature.equals(inspectedLobbyMenuSignature)) {
+            inspectedLobbyMenuSignature = signature;
+            feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
+        }
+
+        // Only a unique, explicit match to the previously saved server label/address is eligible.
+        // Proxy addresses often hide the backend server name, so ambiguity means no click.
+        String savedName = normalizeReconnectLabel(lastMinecraftServerName);
+        String savedAddress = normalizeReconnectLabel(lastMinecraftServerAddress);
+        if (savedName.isBlank() && savedAddress.isBlank()) return;
+        List<net.minecraft.screen.slot.Slot> matches = new ArrayList<>();
+        for (var slot : serverEntries) {
+            String label = normalizeReconnectLabel(slot.getStack().getName().getString());
+            boolean nameMatch = !savedName.isBlank() && label.contains(savedName);
+            boolean addressMatch = !savedAddress.isBlank() && label.contains(savedAddress);
+            if (nameMatch || addressMatch) matches.add(slot);
+        }
+        if (matches.size() != 1) {
+            if (matches.size() > 1 && !lobbySelectorRouteClickIssued) {
+                lobbySelectorRouteClickIssued = true;
+                feedback("[Minecraft Reconnect] В меню несколько совпадений с сохранённым сервером. Автоматический выбор отменён.", "yellow");
+            }
+            return;
+        }
+        if (lobbySelectorRouteClickIssued) return;
+        var target = matches.get(0);
+        String targetLabel = target.getStack().getName().getString();
+        lobbySelectorRouteClickIssued = true;
+        lobbySelectorRouteClickAt = System.currentTimeMillis();
+        rememberedLobbyRouteLabel = targetLabel;
+        rememberedLobbyRouteMenuTitle = menuTitle;
+        rememberedLobbyRouteSlot = target.id;
+        savePersistentSettings();
+        mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
+        feedback("[Minecraft Reconnect] Найдено единственное точное совпадение с сохранённым сервером: «" + targetLabel
+                + "». Отправляю один выбор и проверяю результат подключения.", "yellow");
     }
 
     private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
@@ -2700,7 +2748,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         if (lobbySelectorMenuDetected) {
-            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) inspectLobbySelectorMenu(handledScreen);
+            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) inspectLobbySelectorMenu(mc, handledScreen);
             return;
         }
         if (now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
