@@ -1179,7 +1179,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) return "UNKNOWN";
-        Vec3d pos = pearl.getPos();
+        Vec3d pos = pearl.getEntityPos();
         long now = System.currentTimeMillis();
         if (!pearl.getUuid().equals(localPearlCandidateId)) {
             localPearlCandidateId = pearl.getUuid(); localPearlCandidatePos = pos;
@@ -1323,7 +1323,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
             return owner != null && owner.getName().getString().equalsIgnoreCase(peer.name)
-                    && pearl.getPos().squaredDistanceTo(peer.pearlPos) <= 0.75
+                    && pearl.getEntityPos().squaredDistanceTo(peer.pearlPos) <= 0.75
                     && (!peer.pearlTrajectoryExpected || pearl.getUuid().toString().equals(peer.pearlTrajectoryCandidateId));
         });
         return matches.isEmpty() ? "UNKNOWN" : "READY";
@@ -1470,7 +1470,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             final boolean teammate;
             if (entity instanceof PlayerEntity breaker) {
                 if (breaker.getUuid().equals(mc.player.getUuid())) return;
-                String candidateName = breaker.getGameProfile().getName();
+                String candidateName = breaker.getGameProfile().name();
                 name = candidateName == null || candidateName.isBlank()
                         ? breaker.getName().getString() : candidateName;
                 teammate = PEERS.values().stream().anyMatch(peer -> peer.name.equalsIgnoreCase(name));
@@ -2898,7 +2898,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
                             net.minecraft.entity.Entity owner = pearl.getOwner();
                             return owner != null && owner.getName().getString().equalsIgnoreCase(ownerName)
-                                    && pearl.getPos().squaredDistanceTo(candidate) <= 0.75
+                                    && pearl.getEntityPos().squaredDistanceTo(candidate) <= 0.75
                                     && ("-".equals(expectedPearlId) || pearl.getUuid().toString().equals(expectedPearlId));
                         });
                         if (!matches.isEmpty()) {
@@ -6280,7 +6280,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else return false;
         }
         PlayerEntity target = mc.world.getPlayers().stream()
-                .filter(p -> p.getGameProfile().getName().equalsIgnoreCase(task.targetName))
+                .filter(p -> p.getGameProfile().name().equalsIgnoreCase(task.targetName))
                 .findFirst().orElse(null);
         if (target == null) {
             if (now - task.startedAt > 5000L) finishPostRescueHealing(mc, "Не удалось найти спасённого игрока для лечения: " + task.targetName + ".");
