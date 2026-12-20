@@ -1690,7 +1690,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (HOST_RUNNING.get()) {
                     tickLobbyRouteVerification(mc);
                     tickLobbyHubFallback(mc);
-                    if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                    boolean lobbyState = "LOBBY".equals(minecraftReconnectState);
+                    boolean mismatchNeedsSelector = "LOCATION_MISMATCH".equals(minecraftReconnectState)
+                            && (!sameTrustedServer || !Objects.equals(lastTrustedDimension, currentDimension));
+                    if ((lobbyState || mismatchNeedsSelector)
                             && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
                             && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
                         tickLobbySelectorDiscovery(mc);
