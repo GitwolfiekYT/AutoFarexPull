@@ -5312,19 +5312,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 306, 290, 20).build());
-            addScrollable(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Размер партии лечебных зелий: " + postPullCreativeRefillCount), button -> {
                 postPullCreativeRefillCount = switch (postPullCreativeRefillCount) { case 4 -> 8; case 8 -> 16; default -> 4; };
-                button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
+                button.setMessage(Text.literal("Размер партии лечебных зелий: " + postPullCreativeRefillCount));
                 savePersistentSettings();
             }).dimensions(center - 145, 330, 290, 20).build());
-            addScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Таймаут без прогресса HP: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
                 postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
-                button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
+                button.setMessage(Text.literal("Таймаут без прогресса HP: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 378, 290, 20).build());
-            addScrollable(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Бросков до пополнения: " + postPullHealingMaxThrows), button -> {
                 postPullHealingMaxThrows = switch (postPullHealingMaxThrows) { case 4 -> 8; case 8 -> 12; default -> 4; };
-                button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
+                button.setMessage(Text.literal("Бросков до пополнения: " + postPullHealingMaxThrows));
                 savePersistentSettings();
             }).dimensions(center - 145, 402, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
