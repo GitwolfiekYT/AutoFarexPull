@@ -6296,10 +6296,41 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static boolean reserveEmptyHealingHand(MinecraftClient mc) {
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || mc.interactionManager == null
+                || mc.currentScreen != null || player.currentScreenHandler != player.playerScreenHandler) return false;
+        int selected = player.getInventory().getSelectedSlot();
+        if (player.getInventory().getStack(selected).isEmpty()) return true;
+        int destination = -1;
+        for (int slot = 0; slot < 36; slot++) {
+            if (slot != selected && player.getInventory().getStack(slot).isEmpty()) {
+                destination = slot;
+                break;
+            }
+        }
+        if (destination < 0) {
+            destination = findLowestValueDiscardSlot(player, selected);
+            if (destination < 0) return false;
+            mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
+                    inventoryIndexToHandlerSlot(destination), 1, SlotActionType.THROW, player);
+            feedback("Smart Inventory: освободил слот для лечения, выбросив целый стак с минимальной ценностью.", "yellow");
+        }
+        int syncId = player.playerScreenHandler.syncId;
+        mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
+        mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(destination), 0, SlotActionType.PICKUP, player);
+        lastSmartInventoryAction = System.currentTimeMillis();
+        return player.getInventory().getStack(selected).isEmpty();
+    }
+
     private static void startPostRescueHealing(String targetName) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
+        if (!reserveEmptyHealingHand(mc)) {
+            feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
+            return;
+        }
         UUID targetUuid = null;
         if (mc.world != null) {
             for (PlayerEntity candidate : mc.world.getPlayers()) {
