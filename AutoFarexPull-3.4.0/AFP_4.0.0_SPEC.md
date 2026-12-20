@@ -133,9 +133,9 @@ Every feature above receives its own setting(s), grouped into General, Client, H
 
 The following code has been added to the 4.0.0 branch but is **not yet compiled or verified in-game**:
 
-- Tactical HUD prototype: encrypted per-peer PING/PONG heartbeat, measured round-trip latency, READY/BUSY status, five-bar signal rendering, OFFLINE timeout, visibility setting and persisted config. Still outstanding: vanilla server-list icon texture, position/refresh controls and transition sounds.
-- Post-pull healing prototype: pauses the Host's return navigation after an accepted remote rescue, finds the requesting player, checks fresh reported max HP with entity fallback, locates splash Regeneration II potions in the main inventory, swaps them into a hotbar slot, aims at the player and throws within a bounded time/attempt limit. Restores the selected hotbar slot and view afterward. Still outstanding: creative permission probing/refill, configurable limits, robust distance/path approach and in-game validation.
-- Existing Relay v2 transport remains deployed and unchanged by these Java changes. Host-to-host application-level authenticated event consumers are still outstanding.
+- Tactical HUD prototype: encrypted per-peer PING/PONG heartbeat, measured round-trip latency, READY/BUSY status, five-bar signal rendering, OFFLINE timeout, visibility setting and persisted config. Later implementation notes below record the vanilla server-list icon texture, position/refresh controls and transition sounds.
+- Post-pull healing prototype: pauses the Host's return navigation after an accepted remote rescue, finds the requesting player, checks fresh reported max HP with entity fallback, locates splash Regeneration II potions in the main inventory, swaps them into a hotbar slot, aims at the player and throws within bounded limits. Later implementation notes add configurable limits, server-suggested Creative probing/refill and encrypted untrusted command hints. Safe distance/path approach and in-game validation remain outstanding.
+- Relay v2 transport remains generic and ephemeral. Application-level consumers now exist for Panic Lockdown, shared cooldown quorum and Creative command hints; remote stasis observer verification remains outstanding.
 
 Do not mark any of these items complete until a manual Gradle build succeeds and the maintainer verifies the behavior in-game.
 
@@ -150,7 +150,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 - Squad Status now draws actual online player skins using Minecraft's player-skin GUI renderer; offline players retain a safe placeholder head.
 - Added per-client Squad telemetry sharing control (health, max HP, totems and armor). The preference persists locally, is sent on authenticated connect and can be changed live. Turning sharing off clears the Host's cached telemetry for that player rather than continuing to display stale private values.
-- Manual `/afp panic` command was already present in the current branch and broadcasts to authenticated clients in the same Host room. Cross-host Relay panic distribution remains blocked until application-level event authentication/encryption is implemented.
+- Manual `/afp panic` command broadcasts to authenticated clients in the same Host room and now also publishes an encrypted, same-server-scope Relay event when eligible Host peers are online. Runtime multi-Host validation remains outstanding.
 
 ### Follow-up corrections
 
@@ -164,9 +164,9 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 - Added client chat/game-message parsing for common English and Russian cooldown responses, including seconds/minutes forms.
 - Parsed cooldowns are cached by a SHA-256 server fingerprint in the local config directory. Home Recovery respects an unexpired cached cooldown and, when the server rejects an in-flight `/home`, waits for the reported duration plus a one-second safety margin and retries the same home rather than cycling to a different home.
-- Cross-Host quorum/gossip through Relay v2 is still outstanding. The Relay bus is deliberately not used for cooldown decisions until the AFP application-layer trust/authentication design is implemented.
+- Cross-Host cooldown quorum/gossip is implemented in the later `Shared /home cooldown quorum query` section using the authenticated encrypted Relay bus; it remains uncompiled and untested.
 - Host-observed cooldowns are also shared with authenticated clients in the same AFP room using the encrypted peer channel. Each receiving client verifies the server fingerprint before caching; clients cannot submit cooldown values that the Host blindly trusts.
-- Host broadcasts its observed cooldown to authenticated clients in the same room over their encrypted session. Receivers accept the cache update only when its server fingerprint matches their current Minecraft server. Cross-room/cross-Host quorum remains pending.
+- Host broadcasts observed cooldowns to authenticated clients in the same room and uses the Relay quorum query described below to synchronize cache observations across unique Host rooms. Receivers validate server fingerprints and quorum freshness.
 - Post-pull healing now explicitly requests fresh max-HP telemetry from the rescued client when the last report is older than five seconds; requests are rate-limited and respect the client's telemetry-sharing preference.
 
 ### Creative refill progress (opt-in, uncompiled)
@@ -189,7 +189,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The alert is emitted only if a matching subsequent block-update packet reports that the block became air within 2.5 seconds. The message describes the packet's player attribution as an association with the breaking animation, not proof of malicious intent.
 - Authenticated AFP teammates are excluded from ordinary block-break alerts by matching their authenticated room nickname. Host damage alerts are not suppressed for teammates, as required.
 - Pending candidates are bounded to 64 entries; alerts are deduplicated per player/block and globally rate-limited. If two different players are associated with the same pending block before its update, that candidate is marked ambiguous and suppressed. No attribution is invented when the breaker entity is not a visible player or when the packet sequence cannot be correlated.
-- This client-side method cannot reliably attribute explosions, pistons, bulk/multi-block changes, or servers that omit block-breaking progress packets. Those cases intentionally produce no player accusation. Cross-host Relay panic distribution remains unavailable until the separate authenticated Relay event bus is implemented.
+- This client-side method cannot reliably attribute explosions, pistons, bulk/multi-block changes, or servers that omit block-breaking progress packets. Those cases intentionally produce no player accusation. Cross-host panic alerts use the encrypted Relay event bus described above; multi-Host runtime validation remains outstanding.
 - Not compiled or tested in-game. Packet ordering, server-specific visibility and false-positive behavior require manual testing.
 
 ### Vanilla sound system progress (uncompiled)
@@ -205,7 +205,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - AFP remembers the last external multiplayer server name and address in the existing settings file while the player is actually connected. Singleplayer is excluded.
 - When Minecraft presents its disconnected screen, AFP can automatically retry that exact server every 10 seconds using the normal `ConnectScreen` flow. A failed attempt returns to the disconnected screen and is retried after the interval.
 - Added a persistent `Minecraft Reconnect` toggle in General settings. It defaults ON for the requested recovery workflow. The feature does not trigger from the main menu, does not act in singleplayer, and does not attempt arbitrary selector-item interactions.
-- Lobby detection, `/hub` aliases, safe server-selector discovery/cycling, jail-message handling, and persisted last-trusted XYZ/dimension are still pending. This is only the first reconnect stage.
+- This was the initial reconnect groundwork. Later sections document lobby/state detection, guarded selector discovery, menu matching, saved-route selection, `/hub`/`/lobby` fallback and post-selection verification. Full runtime validation remains outstanding.
 - The reconnect groundwork now also persists the last trusted block position, dimension and server address. On rejoin to that same server it restores the prior trusted location before accepting the new position; a large displacement or dimension mismatch is left for the existing Location Watchdog/Home Recovery path. The trusted point is refreshed after a verified Home Recovery, not merely because the player spawned somewhere else.
 
 ### Reconnect state detection progress (implementation added; uncompiled)
@@ -213,7 +213,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added a dedicated Recovery settings tab with an independently persisted toggle for server-state detection.
 - Incoming English/Russian chat and game messages are classified as lobby/hub, queue, captcha/verification, jail/restriction, maintenance/restart, or successful join. Notifications are transition-based and rate-limited to avoid chat spam.
 - The trusted-location rejoin check also reports an unexpected location/dimension after reconnect, without blindly interacting with inventory selectors or issuing server commands.
-- This is the detection/reporting stage only. Safe selector discovery, remembered selector-route execution, /hub fallback and verified return-to-game flow remain outstanding. Not compiled or tested in-game.
+- This is the detection/reporting stage; subsequent selector, route matching, `/hub` fallback and post-selection verification sections extend the workflow. Not compiled or tested in-game.
 
 ### Lobby selector discovery progress (implementation added; uncompiled)
 
@@ -234,7 +234,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 
 - After a previously identified selector opens a handled-container screen, AFP reads the menu title and up to 54 non-empty menu slots, recording each visible entry's handler slot index, display name and item ID.
 - The snapshot is reported once per changed menu contents and retained only for the current client session. AFP does not click, shift-click, drag, swap or otherwise activate any menu entry.
-- This is discovery only: matching an entry to the previously trusted game server, selecting it, and verifying the returned server/location remain outstanding. Not compiled or tested in-game.
+- This is the read-only menu-inspection stage; subsequent saved-server route matching, one-shot selection and trusted-location verification sections extend it. Not compiled or tested in-game.
 
 
 ### Saved-server selector route matching progress (implementation added; uncompiled)
