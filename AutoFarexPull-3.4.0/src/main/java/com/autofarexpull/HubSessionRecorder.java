@@ -664,6 +664,7 @@ public final class HubSessionRecorder {
         mc.options.sneakKey.setPressed(false);
         mc.options.sprintKey.setPressed(false);
         mc.options.attackKey.setPressed(false);
+        mc.options.useKey.setPressed(false);
     }
 
     private static int movementMask(MinecraftClient mc) {
