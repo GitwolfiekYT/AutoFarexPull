@@ -350,7 +350,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             ScreenMouseEvents.afterMouseClick(screen).register((clickedScreen, context, consumed) -> {
-                if (!consumed) recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button());
+                recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button());
                 return false;
             });
             if (screen instanceof AccessibilityOptionsScreen) {
@@ -634,6 +634,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             finalizeHubRoute(MinecraftClient.getInstance());
         }
         savePersistentSettings();
+        if (!captureProfile && savedHostDimension != null) {
+            Identifier savedDimension = Identifier.tryParse(savedHostDimension);
+            if (savedDimension != null) {
+                hostAnchor = new Vec3d(savedHostX, savedHostY, savedHostZ);
+                hostAnchorDimension = RegistryKey.of(RegistryKeys.WORLD, savedDimension);
+            }
+        }
         Thread t = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
                 hostServer = server;
@@ -641,8 +648,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
-                        hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
-                        hostAnchorDimension = mc.world.getRegistryKey();
+                        if (captureProfile || hostAnchor == null || hostAnchorDimension == null) {
+                            hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
+                            hostAnchorDimension = mc.world.getRegistryKey();
+                        }
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
                     }
                 });
@@ -2443,8 +2452,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc == null || mc.world == null || player == null || !HOST_RUNNING.get()) return false;
         if (isTrustedReconnectLocation(mc)) {
             trustedRejoinCheckPending = false;
-            if ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                setMinecraftReconnectState("CONNECTED", "Подтверждены прежний сервер и координаты. Smart Inventory возобновлён.");
         }
         if (homeRecoveryActive || homeRecoveryWalkPending || trustedRejoinCheckPending
                 || rescueNavigation != null || returningToAnchor || healingTask != null
@@ -4021,7 +4028,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(!homeRecoveryActive){feedback("Farex оказался не на точке появления HUB. Использую /home для возврата к Host.","yellow");startHomeRecovery(mc,target,dimension);}
     }
     private static void startHubReplay(MinecraftClient mc) {
-        if(hubRoute.isEmpty()){startHubHomeFallback(mc,new Vec3d(hubTargetX,hubTargetY,hubTargetZ),RegistryKey.of(RegistryKeys.WORLD,Identifier.of(hubTargetDimension)));return;}
+        if(hubRoute.isEmpty()){startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);return;}
         releaseHubReplayKeys(mc);hubReplayActive=true;hubRecoveryTriggered=true;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
         feedback("Обнаружен HUB. Воспроизвожу записанные действия до точки Host...","aqua");
     }
@@ -4032,13 +4039,25 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(hubReplayIndex>=hubRoute.size()){releaseHubReplayKeys(mc);hubReplayIndex=0;hubReplayTicksLeft=0;return;}
         HubAction a=hubRoute.get(hubReplayIndex);
         if(a.menuSlot>=0){
-            releaseHubReplayKeys(mc);if(!(mc.currentScreen instanceof HandledScreen<?> menu))return;
-            if(!menu.getTitle().getString().equals(a.menuTitle))return;
+            releaseHubReplayKeys(mc);
+            if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
+            if (!(mc.currentScreen instanceof HandledScreen<?> menu)
+                    || !menu.getTitle().getString().equals(a.menuTitle)) {
+                if (System.currentTimeMillis() - hubReplayWaitStartedAt > 12000L) {
+                    hubReplayIndex = 0; hubReplayTicksLeft = 0; hubReplayWaitStartedAt = 0L;
+                }
+                return;
+            }
             net.minecraft.screen.slot.Slot target=null;
             for(net.minecraft.screen.slot.Slot slot:menu.getScreenHandler().slots){ItemStack stack=slot.getStack();
                 if(!stack.isEmpty()&&Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
                         &&stack.getName().getString().equals(a.menuItemName)){target=slot;break;}}
-            if(target==null)return;
+            if(target==null){
+                if (System.currentTimeMillis() - hubReplayWaitStartedAt > 12000L) {
+                    hubReplayIndex = 0; hubReplayTicksLeft = 0; hubReplayWaitStartedAt = 0L;
+                }
+                return;
+            }
             mc.interactionManager.clickSlot(menu.getScreenHandler().syncId,target.id,Math.max(0,Math.min(1,a.menuButton)),SlotActionType.PICKUP,mc.player);
             hubReplayIndex++;hubReplayWaitStartedAt=0L;return;
         }
@@ -4072,7 +4091,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubRecoveryTriggered=true;
         boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
                 &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
-        if(spawn&&hubRouteFinalized&&!hubRoute.isEmpty())startHubReplay(mc);
+        boolean routeServerMatches = hubRouteServerAddress != null && address.equalsIgnoreCase(hubRouteServerAddress);
+        if (spawn && routeServerMatches && hubRouteFinalized && !hubRoute.isEmpty()) startHubReplay(mc);
         else startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);
     }
 
@@ -4363,8 +4383,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientAddress = p.getProperty("client.address");
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
             reconnectStateDetectionEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.stateDetection", "true"));
-            if (rememberedLobbyRouteServerAddress != null && !ServerAddress.isValid(rememberedLobbyRouteServerAddress))
-                rememberedLobbyRouteServerAddress = null;
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -4526,7 +4544,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 + " около " + mc.player.getBlockPos().toShortString(), "light_purple");
     }
 
-    private static void maybeRestoreSession(MinecraftClient mc) {
+        private static void maybeRestoreSession(MinecraftClient mc) {
         if (mc.player == null || mc.world == null) {
             sessionRestoreChecked = false;
             sessionRestoreStartedAt = 0L;
@@ -4536,25 +4554,23 @@ public final class AutoFarexPull implements ClientModInitializer {
         if ("HOST".equals(savedRole) && autoHostEnabled && savedHostLogin != null && savedHostPassword != null) {
             if (sessionRestoreStartedAt == 0L) sessionRestoreStartedAt = System.currentTimeMillis();
             ServerInfo entry = mc.getCurrentServerEntry();
-            if (entry != null && savedHostServer != null && savedHostDimension != null) {
-                String server = entry.address.trim().toLowerCase(Locale.ROOT);
-                String dimension = mc.world.getRegistryKey().getValue().toString();
-                boolean sameWorld = savedHostServer.equals(server) && savedHostDimension.equals(dimension);
-                boolean samePosition = Math.abs(mc.player.getX() - savedHostX) <= 2.0
+            if (entry != null && entry.address != null && savedHostServer != null
+                    && savedHostServer.equalsIgnoreCase(entry.address.trim().toLowerCase(Locale.ROOT))) {
+                sessionRestoreChecked = true;
+                boolean atHost = savedHostDimension != null
+                        && savedHostDimension.equals(mc.world.getRegistryKey().getValue().toString())
+                        && Math.abs(mc.player.getX() - savedHostX) <= 2.0
                         && Math.abs(mc.player.getY() - savedHostY) <= 2.0
                         && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
-                if (sameWorld && samePosition) {
-                    sessionRestoreChecked = true;
-                    feedback("Узнал прежний мир и позицию. Восстанавливаю Host и комнату...", "green");
-                    startHost(savedHostPassword, false);
-                    return;
-                }
+                feedback(atHost ? "Узнал прежний мир и позицию. Восстанавливаю Host и комнату..."
+                        : "Сервер узнан. Запускаю Host и проверяю возвращение из HUB...",
+                        atHost ? "green" : "aqua");
+                startHost(savedHostPassword, false);
+                return;
             }
-            // Some servers first place the player in a hub and teleport them into the saved world.
-            // Keep checking briefly after join, but never start Host at a mismatched hub spawn.
             if (System.currentTimeMillis() - sessionRestoreStartedAt > 30000L) {
                 sessionRestoreChecked = true;
-                feedback("Авто-Host не запущен: за 30 секунд не совпали сервер, измерение и координаты. Защита от хаба сработала.", "yellow");
+                feedback("Авто-Host не запущен: сохранённый сервер не совпал за 30 секунд.", "yellow");
             }
             return;
         }
