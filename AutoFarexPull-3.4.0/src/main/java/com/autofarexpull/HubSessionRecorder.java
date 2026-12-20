@@ -41,7 +41,7 @@ public final class HubSessionRecorder {
     private static final int MAGIC = 0x41465048; // AFPH
     private static final int FORMAT = 3;
     private static final int MAX_EVENTS = 120_000;
-    private static final int MAX_REPLAY_WAIT_TICKS = 100;
+    private static final int MAX_REPLAY_WAIT_TICKS = 200;
     private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
 
     private static String activeServerKey;
