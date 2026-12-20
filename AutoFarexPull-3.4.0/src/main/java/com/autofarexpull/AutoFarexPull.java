@@ -7074,8 +7074,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (emptySlots <= 1) {
             int discardSlot = findLowestValueDiscardSlot(player, player.getInventory().getSelectedSlot());
             if (discardSlot >= 0) {
+                float originalYaw = player.getYaw();
+                player.setYaw(originalYaw + 90.0f);
                 mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
                         inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+                player.setYaw(originalYaw);
+                lastSmartInventoryAction = System.currentTimeMillis();
                 emptySlots = countEmptyMainInventorySlots(player);
                 feedback("Smart Inventory: освободил дополнительный слот под лечебное зелье, сохранив пустую ведущую руку.", "yellow");
             }
