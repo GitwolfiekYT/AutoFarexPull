@@ -1013,6 +1013,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             else if (owner.getUuid().equals(player.getUuid())) owned.add(pearl);
         }
         if (owned.isEmpty()) {
+            // Do not call the chamber EMPTY while the owner's pearl may still be in flight.
+            // A loaded pearl near the player but outside the chamber keeps the state UNKNOWN.
+            Box flightArea = Box.of(player.getEntityPos(), 256.0, 256.0, 256.0);
+            List<EnderPearlEntity> nearbyFlight = mc.world.getEntitiesByClass(EnderPearlEntity.class, flightArea, pearl -> true);
+            for (EnderPearlEntity inFlight : nearbyFlight) {
+                net.minecraft.entity.Entity owner = inFlight.getOwner();
+                if (owner == null || owner.getUuid().equals(player.getUuid())) return "UNKNOWN";
+            }
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
