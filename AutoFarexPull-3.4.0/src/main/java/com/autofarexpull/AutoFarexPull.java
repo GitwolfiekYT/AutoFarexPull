@@ -4701,7 +4701,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
             advertisementMessage = p.getProperty("advertisement.message", "");
             advertisementEnabled = Boolean.parseBoolean(p.getProperty("advertisement.enabled", "false"));
-            advertisementIntervalValue = Math.max(1, Math.min(100000, Integer.parseInt(p.getProperty("advertisement.interval", "1"))));
+            advertisementIntervalValue = Math.max(1, Math.min(60, Integer.parseInt(p.getProperty("advertisement.interval", "1"))));
             advertisementIntervalUnit = switch (p.getProperty("advertisement.unit", "минуты")) {
                 case "секунды", "часы", "дни" -> p.getProperty("advertisement.unit", "минуты");
                 default -> "минуты";
@@ -5061,11 +5061,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             addDrawableChild(messageField);
 
             intervalField = new TextFieldWidget(textRenderer, center - 115, 145, 70, 20, Text.literal("Интервал"));
-            intervalField.setMaxLength(6);
+            intervalField.setMaxLength(2);
             intervalField.setText(Integer.toString(selectedInterval));
             intervalField.setChangedListener(value -> {
                 try {
-                    selectedInterval = Math.max(1, Math.min(100000, Integer.parseInt(value)));
+                    selectedInterval = Math.max(1, Math.min(60, Integer.parseInt(value)));
                     advertisementIntervalValue = selectedInterval;
                     if (intervalSlider != null) intervalSlider.setValue((selectedInterval - 1) / 59.0);
                     savePersistentSettings();
@@ -6049,6 +6049,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "/afp help — открыть справку на разделе HELP.",
                 "/afp info — открыть описание мода на разделе INFO.",
                 "/afp settings — открыть настройки.",
+                "/afp advertisement — настроить автоматическую рекламу в игровом чате.",
                 "/afp clients — показать подключённых клиентов Host.",
                 "/afp playersinfo — запросить состояние команды (HP, тотемы, броня).",
                 "/afp history — открыть общую историю спасений команды; /afp history export — экспортировать; /afp history clear — очистить на Host.",
