@@ -323,3 +323,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - New Relay cooldown events use `AFP_HOME_COOLDOWN_V2` and carry both hashes separately. Receivers require the Relay scope to match the locally registered scope and the cache fingerprint to match the current Minecraft server before merging.
 - The receiver retains guarded compatibility for V1 cooldown events by validating their single fingerprint against the current local cache fingerprint. The Relay's authenticated same-scope routing remains required.
 - This fixes a condition where V1 events could be rejected because the two distinct hashes were compared as though they were identical. Not compiled or tested against live Render.
+
+
+### Location Watchdog recovery retry backoff (implementation added; uncompiled)
+
+- Added a 10-second retry backoff after a failed recovery observation and after the three-stage no-progress escalation starts Home Recovery.
+- Large displacements and dimension mismatches no longer restart Home Recovery every client tick while the previous attempt is unresolved or has just failed. Normal small-drift return steering remains available.
+- Reaching the trusted anchor clears the failure count and backoff. Not compiled or tested in-game; validate repeated failed /home recovery and recovery after the backoff expires.
