@@ -396,3 +396,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Selector route labels are now persisted only after the selected entry restores the trusted server/dimension/location directly, or after Home Recovery successfully restores that trusted location. Failed route attempts do not overwrite the remembered route.
 - If a later selector menu has no unique saved server-name/address match, AFP may fall back only to the previously stored route label and only when the menu title matches the previously verified menu. Duplicate labels remain ambiguous and cause no click. This supports proxy menus whose backend server address is hidden without guessing unrelated entries.
 - Not compiled or tested against real proxy menus; verify changed menu ordering, duplicate labels, stale old-version route labels and Home Recovery success/failure.
+
+### Source-audit corrections (implementation added; uncompiled)
+
+- Lobby selector recovery now releases its menu lock when an unmatched menu is closed, marks failed selector items, and continues through other explicitly named selector items after a verified route mismatch. If the server does not offer an exact `/hub` or `/lobby` suggestion, AFP does not guess a command and proceeds to other discovered selectors.
+- Remembered lobby menu routes are now scoped to the trusted Minecraft server address, preventing a route learned on one server from being reused as a fallback on another server.
+- AFP settings content controls now support mouse-wheel scrolling and reflow their visible positions when the screen is resized; fixed tabs and footer controls remain stationary.
+- Location Watchdog no longer announces a suspected attack merely because three A* walking replans failed. That event now falls back to Home Recovery; team escalation is reserved for three independently observed failed Home Recovery cycles. A missing saved-home suggestion failure is included in that failure counter.
+- These are source-level corrections only. Manual Gradle compilation, UI testing at multiple GUI scales, selector-proxy testing, and multi-Host Relay validation remain required before release acceptance.
