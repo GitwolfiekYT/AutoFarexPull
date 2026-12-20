@@ -589,7 +589,7 @@ public final class HubSessionRecorder {
         if (mc.options.rightKey.isPressed()) mask |= 8;
         if (mc.options.jumpKey.isPressed()) mask |= 16;
         if (mc.options.sneakKey.isPressed()) mask |= 32;
-        if (mc.options.sprintKey.isPressed()) mask |= 64;
+        if (mc.options.sprintKey.isPressed() || mc.player.isSprinting()) mask |= 64;
         if (mc.options.attackKey.isPressed()) mask |= 128;
         return mask;
     }
