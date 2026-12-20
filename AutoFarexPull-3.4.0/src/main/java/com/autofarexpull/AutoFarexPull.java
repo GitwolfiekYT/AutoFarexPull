@@ -4043,7 +4043,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (var candidate : candidates) {
             if (!isSafeLobbyEntry(candidate.getStack())) continue;
             String label = candidate.getStack().getName().getString();
-            String key = "MENU|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id
+            String key = "MENU|" + normalizeReconnectLabel(menuTitle)
                     + "|" + normalizeReconnectLabel(label);
             if (lobbySelectorTried.contains(key)) continue;
             target = candidate;
