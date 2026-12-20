@@ -2610,6 +2610,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         long now = System.currentTimeMillis();
         RELAY_GLOBAL_EVENT_SEEN.entrySet().removeIf(entry -> now - entry.getValue() > 60_000L);
         PEARL_OBSERVER_QUERIES.entrySet().removeIf(entry -> now - entry.getValue().startedAt > 5000L);
+        lastPearlObserverQueryAt.entrySet().removeIf(entry -> now - entry.getValue() > 60_000L);
         String queued;
         while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
             String[] outer = queued.split("\\|", 3);
@@ -2637,7 +2638,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         || !event[4].matches("[A-Za-z0-9_-]{8,64}") || !event[5].equals(outer[0])
                         || !event[6].equals(mc.world.getRegistryKey().getValue().toString())
                         || Math.abs(sx) > 1_875_000 || Math.abs(sz) > 1_875_000
-                        || (hasCandidate && (Math.abs(cx) > 1_875_000 || Math.abs(cz) > 1_875_000))
+                        || (hasCandidate && (cx < -1_875_000 || cx > 1_875_000 || cz < -1_875_000 || cz > 1_875_000))
                         || !mc.world.isChunkLoaded(sx, sz)
                         || (hasCandidate && !mc.world.isChunkLoaded(cx, cz))) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
@@ -2697,7 +2698,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 BlockPos stasis = new BlockPos(sx, sy, sz);
                 Vec3d candidate = new Vec3d(px, py, pz);
                 String status = "UNKNOWN";
-                boolean safeCoordinates = Math.abs(sx) <= 30_000_000 && Math.abs(sy) <= 4096 && Math.abs(sz) <= 30_000_000
+                boolean safeCoordinates = sx >= -30_000_000 && sx <= 30_000_000 && sy >= -4096 && sy <= 4096
+                        && sz >= -30_000_000 && sz <= 30_000_000
                         && Double.isFinite(px) && Double.isFinite(py) && Double.isFinite(pz)
                         && Math.abs(px) <= 30_000_000 && Math.abs(py) <= 4096 && Math.abs(pz) <= 30_000_000;
                 if (expectedScope.equals(event[2]) && event[3].equals(pearlServerFingerprint(mc))
