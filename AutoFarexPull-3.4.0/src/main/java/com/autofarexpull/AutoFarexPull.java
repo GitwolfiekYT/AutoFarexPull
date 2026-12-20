@@ -7063,20 +7063,30 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void finishPostRescueHealing(MinecraftClient mc, String message) {
         HealingTask task = healingTask;
         healingTask = null;
-        if (task != null && mc != null && mc.player != null) {
-            if (task.approachNavigation != null) releaseReturnKeys(mc);
-            if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted)
-                    && mc.getNetworkHandler() != null
-                    && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand)) {
-                pendingHealingRestoreMode = task.originalGameModeCommand;
-                pendingHealingRestoreCommand = creativeRestoreCommand(task);
-                ServerInfo server = mc.getCurrentServerEntry();
-                pendingHealingRestoreServer = server == null ? "singleplayer" : server.address.trim().toLowerCase(Locale.ROOT);
-                pendingHealingRestoreAttempts = 1;
-                pendingHealingRestoreStartedAt = System.currentTimeMillis();
-                pendingHealingRestoreNextAt = pendingHealingRestoreStartedAt + 1500L;
-                mc.getNetworkHandler().sendChatCommand(pendingHealingRestoreCommand);
-                feedback("Запросил возврат исходного режима " + pendingHealingRestoreMode + ". Проверяю фактическую смену режима.", "aqua");
+        if (task != null && mc != null) {
+            if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
+            if (task.creativeCommandAttempted || task.survivalModeSwitchAttempted) {
+                String currentMode = mc.player == null ? "unknown" : currentGameModeCommand(mc.player);
+                if (mc.player == null || mc.getNetworkHandler() == null
+                        || !currentMode.equals(task.originalGameModeCommand)) {
+                    pendingHealingRestoreMode = task.originalGameModeCommand;
+                    pendingHealingRestoreCommand = creativeRestoreCommand(task);
+                    ServerInfo server = mc.getCurrentServerEntry();
+                    String serverAddress = server != null && server.address != null
+                            ? server.address : lastMinecraftServerAddress;
+                    pendingHealingRestoreServer = serverAddress == null
+                            ? "singleplayer" : serverAddress.trim().toLowerCase(Locale.ROOT);
+                    pendingHealingRestoreAttempts = 0;
+                    pendingHealingRestoreStartedAt = System.currentTimeMillis();
+                    pendingHealingRestoreNextAt = pendingHealingRestoreStartedAt
+                            + (mc.getNetworkHandler() == null ? 1000L : 1500L);
+                    if (mc.getNetworkHandler() != null) {
+                        mc.getNetworkHandler().sendChatCommand(pendingHealingRestoreCommand);
+                        pendingHealingRestoreAttempts = 1;
+                    }
+                    feedback("Запросил возврат исходного режима " + pendingHealingRestoreMode
+                            + ". Проверяю фактическую смену режима после восстановления соединения.", "aqua");
+                }
             }
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
@@ -7107,7 +7117,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (pendingHealingRestoreMode == null) return;
         long now = System.currentTimeMillis();
         if (mc == null || mc.player == null || mc.getNetworkHandler() == null) {
-            if (now - pendingHealingRestoreStartedAt > 15_000L) {
+            if (now - pendingHealingRestoreStartedAt > 120_000L) {
                 feedback("Не удалось проверить возврат исходного игрового режима: соединение недоступно.", "red");
                 clearPendingHealingModeRestore();
             }
