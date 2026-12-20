@@ -5049,6 +5049,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     minecraftReconnectState = "DISCONNECTED";
                     reconnectHubFallbackAttempted = false;
                     reconnectHubRetryUsed = false;
+                    reconnectHubSuggestionsPending = false;
+                    reconnectHubCompletionId = -1;
+                    reconnectHubCommandInFlight = null;
+                    reconnectHubVerificationDeadline = 0L;
+                    lobbyRouteVerificationStartedAt = 0L;
+                    lobbyRouteVerificationHandled = false;
+                    lobbySelectorRouteClickIssued = false;
+                    lobbySelectorMenuDetected = false;
+                    lobbySelectorRetryPending = false;
                     feedback("Minecraft Reconnect возобновлён вручную.", "aqua");
                 }
                 button.setMessage(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")));
