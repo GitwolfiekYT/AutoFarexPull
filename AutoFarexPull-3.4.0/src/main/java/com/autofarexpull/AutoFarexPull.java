@@ -179,7 +179,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean hubActionReplayEnabled = true;
     private static volatile boolean postPullCreativeRefillEnabled = true;
     private static volatile int postPullCreativeRefillCount = 8;
-    private static volatile long postPullHealingTimeoutMillis = 25_000L;
+    private static volatile long postPullHealingTimeoutMillis = 60_000L;
     private static volatile int postPullHealingMaxThrows = 8;
     private static volatile boolean antiAfkReminderEnabled;
     private static volatile boolean squadTelemetrySharingEnabled = true;
@@ -5098,7 +5098,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             creativeModePreviouslyObserved = Boolean.parseBoolean(p.getProperty("host.creativePreviouslyObserved", "false"));
             creativeModeKnownServerHash = p.getProperty("host.creativeKnownServerHash");
             postPullCreativeRefillCount = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullCreativeRefillCount", "8"))));
-            postPullHealingTimeoutMillis = Math.max(10_000L, Math.min(60_000L, Long.parseLong(p.getProperty("host.postPullHealingTimeoutMillis", "25000"))));
+            postPullHealingTimeoutMillis = Math.max(10_000L, Math.min(60_000L, Long.parseLong(p.getProperty("host.postPullHealingTimeoutMillis", "60000"))));
             postPullHealingMaxThrows = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullHealingMaxThrows", "8"))));
             antiAfkReminderEnabled = Boolean.parseBoolean(p.getProperty("host.antiAfkReminder", "false"));
             squadTelemetrySharingEnabled = Boolean.parseBoolean(p.getProperty("privacy.squadTelemetrySharing", "true"));
@@ -5486,7 +5486,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     hubActionReplayEnabled = true;
                     postPullCreativeRefillEnabled = true;
                     postPullCreativeRefillCount = 8;
-                    postPullHealingTimeoutMillis = 25_000L;
+                    postPullHealingTimeoutMillis = 60_000L;
                     postPullHealingMaxThrows = 8;
                     antiAfkReminderEnabled = false;
                     antiAfkReminderIntervalMillis = 900_000L;
@@ -5869,7 +5869,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 savePersistentSettings();
             }).dimensions(center - 145, 330, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
-                postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
+                postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 25 -> 40_000L; case 40 -> 60_000L; default -> 25_000L; };
                 button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
                 savePersistentSettings();
             }).dimensions(center - 145, 378, 290, 20).build());
