@@ -271,3 +271,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - If the same server is reached but the old position/dimension is still missing, Host mode hands the saved target to the existing verified Home Recovery routine. A successful Home Recovery now marks the reconnect state CONNECTED and persists the verified location.
 - If the route cannot be verified, AFP reports LOCATION_MISMATCH and does not issue blind /hub commands, repeat menu clicks, or guess server aliases. Non-Host sessions are left for manual recovery rather than invoking a Host-only Home Recovery routine.
 - This is an implementation milestone only. The existing Home Recovery and the new route-verification integration remain uncompiled and untested in-game.
+
+### Anti-AFK reminder hardening (implementation added; uncompiled)
+
+- Retains the existing opt-in Host-side inactivity reminder and configurable 5/10/15/30-minute interval.
+- Movement, rotation and held movement/action keys reset the inactivity timer.
+- While any Minecraft screen is open (inventory, chat, container, menu, etc.) or the player is sleeping, reminders are suspended and the activity baseline is refreshed. This avoids warnings while the player is intentionally using a GUI or sleeping.
+- The feature is reminder-only: it does not synthesize keyboard/mouse input, move the player, send artificial activity packets, or attempt to evade server AFK/anti-cheat systems.
+- Not compiled or tested in-game. Maintainer should verify reminder timing, GUI suspension and persistence of the existing settings.
