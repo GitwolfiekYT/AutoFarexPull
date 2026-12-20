@@ -4149,7 +4149,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 restoreLobbyProbeSlot(mc);
                 lobbySelectorMenuDetected = false;
                 lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
-                if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 12) {
+                if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 54) {
                     lobbyMenuReopenAttempts++;
                     reconnectHubFallbackAttempted = false;
                     reconnectHubRetryUsed = false;
@@ -4160,7 +4160,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lobbySelectorRetryPending = false;
                     beginLobbyHubFallback(mc);
                     feedback("[Minecraft Reconnect] Меню закрылось после неудачного пункта. Повторно открываю его только через подтверждённую сервером команду /hub или /lobby.", "yellow");
-                } else if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts >= 12 && sameServer
+                } else if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts >= 54 && sameServer
                         && lastTrustedDimension != null && !homeRecoveryActive) {
                     Identifier savedDimension = Identifier.tryParse(lastTrustedDimension);
                     if (savedDimension != null) {
@@ -4225,7 +4225,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
             lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
         }
-        if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 12) {
+        if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 54) {
             lobbyMenuReopenAttempts++;
             reconnectHubFallbackAttempted = false;
             reconnectHubRetryUsed = false;
