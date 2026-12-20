@@ -4175,6 +4175,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         String dim=mc.world.getRegistryKey().getValue().toString();
         if (hubTargetDimension == null || hubRecoveryTriggered) return;
+        // A server HUB can use the same dimension as the saved Host location.
+        // Detect the recorded HUB spawn before applying the same-dimension drift
+        // shortcut; otherwise a nearby HUB is silently treated as normal gameplay.
+        boolean atRecordedHubSpawn = hubSpawnDimension != null
+                && dim.equals(hubSpawnDimension)
+                && mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX, hubSpawnY, hubSpawnZ)) <= 64.0;
+        if (atRecordedHubSpawn && routeServerMatches) {
+            hubRecoveryTriggered = true;
+            if (hubRouteFinalized && hubRouteHasUsefulActions()) startHubReplay(mc);
+            else startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
+            return;
+        }
         if (dim.equals(hubTargetDimension)) {
             double dx = Math.abs(mc.player.getX() - hubTargetX);
             double dy = Math.abs(mc.player.getY() - hubTargetY);
@@ -4186,11 +4198,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        hubRecoveryTriggered=true;
-        boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
-                &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
-        if (spawn && routeServerMatches && hubRouteFinalized && hubRouteHasUsefulActions()) startHubReplay(mc);
-        else startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);
+        hubRecoveryTriggered = true;
+        startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
     }
 
     private static void setMinecraftReconnectState(String state, String notice) {
@@ -6837,7 +6846,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return false;
             }
             if (task.creativePhase == 2) {
-                if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
+                if (countRegenerationThrowPotions(host) > task.potionCountBeforeGive) {
                     if (!reserveEmptyHealingHand(mc, true)) {
                         finishPostRescueHealing(mc, "Пополнение прошло, но не удалось сохранить пустую ведущую руку. Броски отменены.");
                         return true;
@@ -6887,7 +6896,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return healingTask == null;
             }
         }
-        int potionSlot = findRegenerationTwoSplashPotion(host);
+        int potionSlot = findRegenerationThrowPotion(host);
         if (potionSlot < 0 && postPullCreativeRefillEnabled && !task.creativeProbeAttempted) {
             task.creativeProbeAttempted = true;
             if (mc.getNetworkHandler() != null) {
@@ -6905,7 +6914,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (potionSlot < 0) {
             task.allowPostHealingRefill = task.threwPotion;
-            finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено splash-зелий Регенерации II; лечение пропущено.");
+            finishPostRescueHealing(mc, task.threwPotion ? "Запас зелий Регенерации II закончился до полного восстановления " + task.targetName + "." : "Не найдено бросаемых зелий Регенерации; лечение пропущено.");
             return healingTask == null;
         }
         int hotbarSlot = potionSlot;
@@ -7105,33 +7114,41 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        task.potionCountBeforeGive = countRegenerationTwoSplashPotions(player);
+        task.potionCountBeforeGive = countRegenerationThrowPotions(player);
         mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + amount);
         task.creativePhase = 2; task.creativePhaseStartedAt = now;
         feedback("Проверяю выдачу " + amount + " лечебных зелий...", "aqua");
     }
 
-    private static boolean isRegenerationTwoSplashPotion(ItemStack stack) {
-        if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) return false;
+    private static boolean isRegenerationThrowPotion(ItemStack stack) {
+        if (stack.isEmpty() || (!stack.isOf(Items.SPLASH_POTION) && !stack.isOf(Items.LINGERING_POTION))) return false;
         PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
         if (contents == null) return false;
         for (StatusEffectInstance effect : contents.getEffects())
-            if (effect.getEffectType().equals(StatusEffects.REGENERATION) && effect.getAmplifier() >= 1) return true;
+            if (effect.getEffectType().equals(StatusEffects.REGENERATION)) return true;
         return false;
     }
 
-    private static int countRegenerationTwoSplashPotions(ClientPlayerEntity player) {
+    private static int countRegenerationThrowPotions(ClientPlayerEntity player) {
         int total = 0;
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (isRegenerationTwoSplashPotion(stack)) total += stack.getCount();
+            if (isRegenerationThrowPotion(stack)) total += stack.getCount();
         }
         return total;
     }
 
-    private static int findRegenerationTwoSplashPotion(ClientPlayerEntity player) {
-        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
-            if (isRegenerationTwoSplashPotion(player.getInventory().getStack(slot))) return slot;
+    private static int findRegenerationThrowPotion(ClientPlayerEntity player) {
+        // Prefer splash potions over lingering potions: they deliver the effect
+        // immediately and do not leave a cloud that can affect unrelated players.
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (stack.isOf(Items.SPLASH_POTION) && isRegenerationThrowPotion(stack)) return slot;
+        }
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (stack.isOf(Items.LINGERING_POTION) && isRegenerationThrowPotion(stack)) return slot;
+        }
         return -1;
     }
 
