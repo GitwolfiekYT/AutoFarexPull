@@ -3614,6 +3614,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         ServerInfo current = mc.getCurrentServerEntry();
         if (current != null && current.address != null && lastTrustedServerAddress != null)
             sameServer = current.address.equalsIgnoreCase(lastTrustedServerAddress);
+        if (!sameServer && current != null && current.address != null && lastTrustedServerAddress != null) {
+            rememberedLobbyRouteLabel = null;
+            rememberedLobbyRouteMenuTitle = null;
+            rememberedLobbyRouteSlot = -1;
+            rememberedLobbyRouteServerAddress = null;
+            savePersistentSettings();
+            feedback("[Minecraft Reconnect] Сохранённый маршрут селектора сброшен после подтверждённого несовпадения адреса сервера.", "yellow");
+        }
 
         if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
             Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
