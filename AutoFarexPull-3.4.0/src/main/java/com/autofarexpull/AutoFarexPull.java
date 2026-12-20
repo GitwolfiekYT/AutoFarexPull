@@ -6916,21 +6916,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, task.stopAfterScreenCloseMessage);
             return healingTask == null;
         }
-        if (!task.postHealingRefillInProgress
-                && (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows)) {
-            task.allowPostHealingRefill = task.threwPotion && !task.postHealingRefillInProgress;
-            String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
-            if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
-                task.stopAfterScreenCloseMessage = stopMessage;
-                if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
-                        && !currentGameModeCommand(host).equals(desiredHealingRestoreMode(task)))
-                    mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
-                if (task.approachNavigation != null) releaseReturnKeys(mc);
-                return false;
-            }
-            finishPostRescueHealing(mc, stopMessage);
-            return healingTask == null;
-        }
         if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
             return false;
@@ -6988,12 +6973,45 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
         task.lastKnownMaxHealth = maxHealth;
+        float currentTargetHealth = target.getHealth();
+        if (task.lastObservedTargetHealth < 0.0f) {
+            task.lastObservedTargetHealth = currentTargetHealth;
+        } else if (currentTargetHealth > task.lastObservedTargetHealth + 0.1f) {
+            task.lastObservedTargetHealth = currentTargetHealth;
+            task.lastHealthProgressAt = now;
+        } else if (currentTargetHealth < task.lastObservedTargetHealth - 0.1f) {
+            task.lastObservedTargetHealth = currentTargetHealth;
+        }
         float healingGoal = maxHealth * 0.90f;
-        if (target.getHealth() >= healingGoal && !task.postHealingRefillInProgress) {
+        if (currentTargetHealth >= healingGoal && !task.postHealingRefillInProgress) {
             task.allowPostHealingRefill = true;
             finishPostRescueHealing(mc, "Doctor: здоровье " + task.targetName + " восстановлено до "
                     + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/"
                     + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP (цель 90%).");
+            return healingTask == null;
+        }
+        if (!task.postHealingRefillInProgress && task.throwsUsed >= postPullHealingMaxThrows) {
+            if (task.threwPotion && postPullCreativeRefillEnabled && mc.getNetworkHandler() != null) {
+                task.resumeHealingAfterRefill = true;
+                task.creativePhaseAfterRefillMode = "survival";
+                task.creativeRefillPending = true;
+                task.throwsUsed = 0;
+                feedback("Партия зелий израсходована, но цель 90% ещё не достигнута. Пополняю запас и продолжаю лечение.", "yellow");
+                if (host.isCreative()) {
+                    task.creativeRefillPending = false;
+                    requestCreativePotionRefill(mc, task, now);
+                } else {
+                    beginHealingModeSwitch(mc, task, "creative");
+                }
+                return false;
+            }
+            finishPostRescueHealing(mc, "Doctor не смог достичь 90% HP: запас лечебных зелий исчерпан или пополнение отключено.");
+            return healingTask == null;
+        }
+        if (!task.postHealingRefillInProgress && task.threwPotion
+                && now - task.lastHealthProgressAt > postPullHealingTimeoutMillis) {
+            finishPostRescueHealing(mc, "Doctor остановлен: здоровье " + task.targetName
+                    + " не увеличивалось " + (postPullHealingTimeoutMillis / 1000L) + " секунд. Цель 90% не подтверждена.");
             return healingTask == null;
         }
         if (now < task.nextActionAt) return false;
@@ -7046,6 +7064,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                         finishPostRescueHealing(mc, task.postHealingFinishMessage);
                         return healingTask == null;
                     }
+                    if (task.resumeHealingAfterRefill) {
+                        task.resumeHealingAfterRefill = false;
+                        task.throwsUsed = 0;
+                        task.creativeProbeAttempted = false;
+                        task.nextActionAt = now + 900L;
+                        feedback("Запас пополнен. Продолжаю лечение до достижения 90% HP.", "green");
+                        return false;
+                    }
                     feedback("Зелья получены. Возврат в режим " + returnMode + " подтверждён.", "green");
                     return false;
                 }
@@ -7073,7 +7099,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (task.modeSwitchTarget != null) return false;
                 if (task.postHealingRefillInProgress)
                     finishPostRescueHealing(mc, task.postHealingFinishMessage);
-                else task.creativePhase = 0;
+                else if (task.resumeHealingAfterRefill) {
+                    task.resumeHealingAfterRefill = false;
+                    task.throwsUsed = 0;
+                    task.creativeProbeAttempted = false;
+                    task.creativePhase = 0;
+                    task.nextActionAt = now + 900L;
+                    feedback("Возврат в Survival подтверждён. Продолжаю лечение до 90% HP.", "green");
+                } else task.creativePhase = 0;
                 return healingTask == null;
             }
         }
@@ -7865,8 +7898,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
 
         int throwsUsed;
-        float lastKnownMaxHealth = -1.0f;
-        boolean threwPotion;
+        float lastKnownMaxHealth = -1.0f, lastObservedTargetHealth = -1.0f;
+        long lastHealthProgressAt = startedAt;
+        boolean resumeHealingAfterRefill, threwPotion;
         HealingTask(String targetName, UUID targetUuid, ClientPlayerEntity player) {
             this.targetName = targetName;
             this.targetUuid = targetUuid;
