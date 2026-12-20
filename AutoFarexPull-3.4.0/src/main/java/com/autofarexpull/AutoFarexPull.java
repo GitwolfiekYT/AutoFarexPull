@@ -2054,8 +2054,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String pearlServerHashNow = pearlServerFingerprint(mc);
                 String pearlDimensionNow = mc.world.getRegistryKey().getValue().toString();
                 if ("READY".equals(localPearlStatus)) {
-                    pearlAbsenceReminderSent = false;
-                    lastPearlReminderAt = 0L;
+                    if (!pearlReturnReminderPending) {
+                        pearlAbsenceReminderSent = false;
+                        lastPearlReminderAt = 0L;
+                    }
                     if (pearlReturnReminderPending
                             && Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow)
                             && (pearlReturnReminderDimension == null
@@ -2063,12 +2065,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                         pearlReturnReminderPending = false;
                         pearlReturnReminderServerHash = null;
                         pearlReturnReminderDimension = null;
+                        pearlAbsenceReminderSent = false;
+                        lastPearlReminderAt = 0L;
                         stasisWarningVisibleUntil = 0L;
                         lastStasisWarningShownAt = 0L;
                         savePersistentSettings();
                         feedback("Эндер-жемчуг снова стабильно находится в стазис-камере. Напоминание снято.", "green");
                     }
-                } else {
+                }
+                if (!"READY".equals(localPearlStatus) || pearlReturnReminderPending) {
                     if ("EMPTY".equals(localPearlStatus)
                             && (!pearlReturnReminderPending
                             || !Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow))) {
