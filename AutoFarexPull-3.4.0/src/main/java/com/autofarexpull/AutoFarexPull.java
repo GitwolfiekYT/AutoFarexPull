@@ -3976,15 +3976,20 @@ public final class AutoFarexPull implements ClientModInitializer {
         // eligible only when its title explicitly identifies a server/lobby selector,
         // or its entries contain the exact saved server name/address.
         String menuContext = (menuTitle + " " + snapshot).toString().toLowerCase(Locale.ROOT);
-        boolean donationMenu = menuContext.contains("донат") || menuContext.contains("donate")
-                || menuContext.contains("магазин") || menuContext.contains("store")
-                || menuContext.contains("shop") || menuContext.contains("косметик");
+        String lowerMenuTitle = menuTitle.toLowerCase(Locale.ROOT);
         String savedNameProbe = normalizeReconnectLabel(lastMinecraftServerName);
         String savedAddressProbe = normalizeReconnectLabel(lastMinecraftServerAddress);
         boolean savedTargetListed = !savedNameProbe.isBlank() && menuContext.contains(savedNameProbe)
                 || !savedAddressProbe.isBlank() && menuContext.contains(savedAddressProbe);
-        boolean selectorTitle = menuTitle.toLowerCase(Locale.ROOT).matches(
+        boolean selectorTitle = lowerMenuTitle.matches(
                 "(?s).*(server|сервер|lobby|лобби|выбор игры|выбор режима|режим|играть|мини.?игр|select game|game selector|navigator|навигатор|навигац|compass|компас).*");
+        boolean donationTitle = lowerMenuTitle.contains("донат") || lowerMenuTitle.contains("donate")
+                || lowerMenuTitle.contains("магазин") || lowerMenuTitle.contains("store")
+                || lowerMenuTitle.contains("shop") || lowerMenuTitle.contains("косметик");
+        boolean donationMenu = donationTitle || (!selectorTitle && !savedTargetListed
+                && (menuContext.contains("донат") || menuContext.contains("donate")
+                || menuContext.contains("магазин") || menuContext.contains("store")
+                || menuContext.contains("shop") || menuContext.contains("косметик")));
         if (donationMenu || (!selectorTitle && !savedTargetListed)) {
             String itemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
             if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(itemKey);
