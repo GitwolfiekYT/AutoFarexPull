@@ -132,6 +132,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, Long> RELAY_GLOBAL_EVENT_SEEN = new ConcurrentHashMap<>();
     private static final Map<String, PearlObserverQuery> PEARL_OBSERVER_QUERIES = new ConcurrentHashMap<>();
     private static final Map<String, Long> lastPearlObserverQueryAt = new ConcurrentHashMap<>();
+    private static long lastPearlObserverQueryGlobalAt;
     private static volatile String localLogin;
     private static volatile ServerSocket hostServer;
     private static volatile String localPassword;
@@ -1130,7 +1131,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         long now = System.currentTimeMillis();
         PearlObserverQuery existing = PEARL_OBSERVER_QUERIES.get(peer.name);
         if (existing != null && now - existing.startedAt <= 5000L) return;
-        if (now - lastPearlObserverQueryAt.getOrDefault(peer.name, 0L) < 10_000L) return;
+        if (now - lastPearlObserverQueryAt.getOrDefault(peer.name, 0L) < 10_000L
+                || now - lastPearlObserverQueryGlobalAt < 5000L) return;
         String scope = relayServerScopeHash();
         String serverHash = pearlServerFingerprint(mc);
         String dimension = mc.world.getRegistryKey().getValue().toString();
@@ -1142,6 +1144,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 peer.pearlStatus, peer.stasis, peer.pearlPos, now, observers);
         PEARL_OBSERVER_QUERIES.put(peer.name, query);
         lastPearlObserverQueryAt.put(peer.name, now);
+        lastPearlObserverQueryGlobalAt = now;
         BlockPos candidateBlock = peer.pearlPos == null ? null : BlockPos.ofFloored(peer.pearlPos);
         String payload = "AFP_PEARL_OBSERVER_DISCOVER_V1|" + now + "|" + scope + "|" + serverHash
                 + "|" + queryId + "|" + hostRelayRoom + "|" + dimension + "|"
