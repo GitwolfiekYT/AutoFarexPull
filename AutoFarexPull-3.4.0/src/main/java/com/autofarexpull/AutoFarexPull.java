@@ -662,7 +662,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
-                        HubSessionRecorder.onHostStarting(mc);
+                        if (captureProfile) HubSessionRecorder.onHostStarting(mc);
                         hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
                         hostAnchorDimension = mc.world.getRegistryKey();
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
@@ -1747,7 +1747,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void startHubHomeFallback(MinecraftClient mc) {
         Vec3d target = HubSessionRecorder.hostPosition();
-        Identifier dimensionId = Identifier.tryParse(HubSessionRecorder.hostDimension());
+        String savedDimension = HubSessionRecorder.hostDimension();
+        Identifier dimensionId = savedDimension == null || savedDimension.isBlank() ? null : Identifier.tryParse(savedDimension);
         if (mc == null || mc.player == null || target == null || dimensionId == null) {
             if (mc != null && mc.getNetworkHandler() != null) {
                 mc.getNetworkHandler().sendChatCommand("home");
