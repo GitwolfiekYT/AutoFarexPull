@@ -2059,8 +2059,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                         && doctorLastRescuedOwner != null && request.owner != null
                         && request.owner.equalsIgnoreCase(doctorLastRescuedOwner);
                 if (duplicateDoctorPull) {
+                    // Drain already queued repeats for this rescued player in one pass;
+                    // otherwise each tick prints another identical "already handled" notice.
+                    RESCUE_QUEUE.removeIf(queued -> queued.owner != null && request.owner != null
+                            && queued.owner.equalsIgnoreCase(request.owner));
                     setRemoteRescueHold(request.owner, false);
-                    feedback("Повторный Pull пропущен: Doctor уже обработал эту точку спасения.", "yellow");
+                    feedback("Повторные Pull пропущены: Doctor уже обрабатывает или недавно обработал этого игрока.", "yellow");
                 } else {
                     aimAndInteract(mc, request);
                     // If validation/path planning rejected the request before a navigation
