@@ -6516,7 +6516,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
-    private static boolean reserveEmptyHealingHand(MinecraftClient mc) {
+    private static boolean reserveEmptyHealingHand(MinecraftClient mc, boolean protectSelected) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || mc.interactionManager == null
                 || mc.currentScreen != null || player.currentScreenHandler != player.playerScreenHandler) return false;
@@ -6530,11 +6530,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (destination < 0) {
-            destination = findLowestValueDiscardSlot(player, selected);
-            if (destination < 0) return false;
+            int discardSlot = findLowestValueDiscardSlot(player, protectSelected ? selected : -1);
+            if (discardSlot < 0) return false;
+            float originalYaw = player.getYaw();
+            player.setYaw(originalYaw + 90.0f);
             mc.interactionManager.clickSlot(player.playerScreenHandler.syncId,
-                    inventoryIndexToHandlerSlot(destination), 1, SlotActionType.THROW, player);
-            feedback("Smart Inventory: освободил слот для лечения, выбросив целый стак с минимальной ценностью.", "yellow");
+                    inventoryIndexToHandlerSlot(discardSlot), 1, SlotActionType.THROW, player);
+            player.setYaw(originalYaw);
+            feedback("Smart Inventory: выбросил целый стак с минимальной ценностью, чтобы освободить место для лечения.", "yellow");
+            if (discardSlot == selected) return player.getInventory().getStack(selected).isEmpty();
+            destination = discardSlot;
         }
         int syncId = player.playerScreenHandler.syncId;
         mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(selected), 0, SlotActionType.PICKUP, player);
@@ -6547,7 +6552,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
-        if (!reserveEmptyHealingHand(mc)) {
+        if (!reserveEmptyHealingHand(mc, false)) {
             feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
             return;
         }
@@ -6791,7 +6796,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
                     // /give may place the first potion into the selected hotbar slot.
                     // Move it back into storage before any waiting or mode transition.
-                    if (!reserveEmptyHealingHand(mc)) {
+                    if (!reserveEmptyHealingHand(mc, true)) {
                         finishPostRescueHealing(mc, "Пополнение прошло, но не удалось сохранить пустую ведущую руку. Броски отменены.");
                         return true;
                     }
