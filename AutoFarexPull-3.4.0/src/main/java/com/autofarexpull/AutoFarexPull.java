@@ -3937,8 +3937,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (elapsed < 12_000L) return;
 
         lobbyRouteVerificationHandled = true;
-        if (mc.currentScreen != null) mc.setScreen(null);
-        restoreLobbyProbeSlot(mc);
         boolean sameServer = false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (current != null && current.address != null && lastTrustedServerAddress != null)
@@ -3954,25 +3952,34 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         if (sameServer && lobbyMenuEntryCurrentKey != null && !lobbyMenuEntryCurrentExact) {
             // A generic mode/server entry did not restore the expected server location.
-            // Re-open the same verified selector and test its next safe entry instead
-            // of incorrectly treating the first option as the only possible route.
+            // If the server keeps its selector open, inspect it again immediately and
+            // choose the next untested safe entry. Otherwise reopen discovery via inventory.
             String failedEntry = pendingLobbyRouteLabel == null ? "неизвестный пункт" : pendingLobbyRouteLabel;
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
             lobbySelectorRouteClickIssued = false;
             lobbyRouteVerificationStartedAt = 0L;
             lobbyRouteVerificationHandled = false;
-            lobbySelectorMenuDetected = false;
             inspectedLobbyMenuSignature = "";
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
-            lobbySelectorRetryPending = true;
-            restoreLobbyProbeSlot(mc);
+            if (mc.currentScreen instanceof HandledScreen<?> currentMenu) {
+                lobbySelectorMenuDetected = true;
+                lobbySelectorRetryPending = false;
+                inspectLobbySelectorMenu(mc, currentMenu);
+            } else {
+                if (mc.currentScreen != null) mc.setScreen(null);
+                restoreLobbyProbeSlot(mc);
+                lobbySelectorMenuDetected = false;
+                lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
+                lobbySelectorRetryPending = true;
+            }
             feedback("[Minecraft Reconnect] Пункт «" + failedEntry
                     + "» не восстановил сохранённую позицию. Проверяю следующий пункт селектора.", "yellow");
             return;
         }
 
         if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
+            if (mc.currentScreen != null) mc.setScreen(null);
+            restoreLobbyProbeSlot(mc);
             Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
             if (dimensionId != null) {
                 Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
@@ -4000,6 +4007,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
+        if (mc.currentScreen != null) mc.setScreen(null);
+        restoreLobbyProbeSlot(mc);
         lobbySelectorMenuDetected = false;
         lobbyMenuEntryCurrentKey = null;
         lobbyMenuEntryCurrentExact = false;
