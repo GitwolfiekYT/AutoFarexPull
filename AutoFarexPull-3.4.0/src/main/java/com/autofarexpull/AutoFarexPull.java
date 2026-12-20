@@ -314,6 +314,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean homeRecoveryActive;
     private static volatile boolean homeCooldownSharingEnabled = true;
     private static boolean homeRecoveryCooldownPending;
+    private static boolean homeRecoveryWalkPending;
     private static long homeRecoveryCommandStartedAt;
     private static final Map<String, Long> HOME_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
     private static volatile CooldownQuorum activeCooldownQuorum;
@@ -2054,6 +2055,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
             feedback("Home Recovery приостановлен: сетевое соединение недоступно. Продолжу после переподключения.", "yellow");
             return;
+        }
+        if (homeRecoveryWalkPending) {
+            homeRecoveryWalkPending = false;
+            registerLocationWatchdogFailure("пеший возврат после /home не достиг исходной XYZ");
         }
         homeRecoveryActive = true;
         playAfpSound("RECOVERY");
