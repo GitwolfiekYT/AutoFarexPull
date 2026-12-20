@@ -1441,9 +1441,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (lastHostHealth >= 0.0f && panicLockdownEnabled && panicDamageAlertsEnabled
                     && health < lastHostHealth - 0.1f && System.currentTimeMillis() - lastPanicAlertAt > 3000L) {
                 lastPanicAlertAt = System.currentTimeMillis();
+                var recentDamage = player.getRecentDamageSource();
+                var attacker = recentDamage == null ? null : recentDamage.getAttacker();
+                String source = attacker instanceof PlayerEntity attackerPlayer
+                        ? "Источник по данным Minecraft: игрок " + attackerPlayer.getName().getString() + "."
+                        : "Источник не определён: возможен урон от окружения или неатрибутированный игрок.";
                 broadcastHostAlert("ТРЕВОГА: Host потерял здоровье (" + String.format(Locale.ROOT, "%.1f", lastHostHealth)
                         + " → " + String.format(Locale.ROOT, "%.1f", health)
-                        + " HP). Источник урона не определён клиентом; возможен урон от окружения или игрока. Проверьте базу.");
+                        + " HP). " + source + " Проверьте базу.");
             }
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
