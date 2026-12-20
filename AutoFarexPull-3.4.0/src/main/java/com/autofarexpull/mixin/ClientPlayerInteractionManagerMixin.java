@@ -46,24 +46,26 @@ public abstract class ClientPlayerInteractionManagerMixin {
             HubSessionRecorder.recordEntityUse(entity, hand, hit.getPos(), player, true);
     }
 
-    @Inject(method = "attackBlock", at = @At("HEAD"))
+    @Inject(method = "attackBlock", at = @At("RETURN"))
     private void autofarexpull$recordBlockAttack(net.minecraft.util.math.BlockPos pos,
                                                   net.minecraft.util.math.Direction direction,
                                                   CallbackInfoReturnable<Boolean> cir) {
         net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
-        if (mc != null && mc.player != null)
+        if (cir.getReturnValue() && mc != null && mc.player != null)
             HubSessionRecorder.recordBlockAttack(pos, direction, mc.player);
     }
 
-    @Inject(method = "interactItem", at = @At("HEAD"))
+    @Inject(method = "interactItem", at = @At("RETURN"))
     private void autofarexpull$recordItemUse(PlayerEntity player, Hand hand,
                                              CallbackInfoReturnable<ActionResult> cir) {
-        HubSessionRecorder.recordItemUse(hand, player);
+        if (cir.getReturnValue() != null && cir.getReturnValue().isAccepted())
+            HubSessionRecorder.recordItemUse(hand, player);
     }
 
-    @Inject(method = "interactBlock", at = @At("HEAD"))
+    @Inject(method = "interactBlock", at = @At("RETURN"))
     private void autofarexpull$recordBlockUse(ClientPlayerEntity player, Hand hand, BlockHitResult hit,
                                               CallbackInfoReturnable<ActionResult> cir) {
-        HubSessionRecorder.recordBlockUse(hand, hit, player);
+        if (cir.getReturnValue() != null && cir.getReturnValue().isAccepted())
+            HubSessionRecorder.recordBlockUse(hand, hit, player);
     }
 }
