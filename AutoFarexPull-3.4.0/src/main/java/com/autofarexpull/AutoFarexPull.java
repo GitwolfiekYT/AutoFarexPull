@@ -1134,7 +1134,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (observers.isEmpty()) return;
         String queryId = UUID.randomUUID().toString().replace("-", "");
         PearlObserverQuery query = new PearlObserverQuery(queryId, peer.name, scope, serverHash, dimension,
-                peer.stasis, peer.pearlPos, peer.lastPearlAt, now, observers);
+                peer.pearlStatus, peer.stasis, peer.pearlPos, now, observers);
         PEARL_OBSERVER_QUERIES.put(peer.name, query);
         lastPearlObserverQueryAt.put(peer.name, now);
         BlockPos candidateBlock = peer.pearlPos == null ? null : BlockPos.ofFloored(peer.pearlPos);
@@ -2756,8 +2756,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 ClientPeer peer = PEERS.values().stream().filter(value -> value.name.equalsIgnoreCase(query.peerName)).findFirst().orElse(null);
-                if (peer != null && peer.lastPearlAt == query.sourcePearlAt && Objects.equals(peer.stasis, query.stasis)
-                        && Objects.equals(peer.pearlPos, query.candidate) && query.serverHash.equals(pearlServerFingerprint(mc))) {
+                boolean sameCandidate = peer != null && (query.candidate == null ? peer.pearlPos == null
+                        : peer.pearlPos != null && peer.pearlPos.squaredDistanceTo(query.candidate) <= 4.0);
+                if (peer != null && query.sourceStatus.equals(peer.pearlStatus) && Objects.equals(peer.stasis, query.stasis)
+                        && sameCandidate && query.serverHash.equals(pearlServerFingerprint(mc))) {
                     peer.remotePearlStatus = status;
                     peer.lastRemotePearlAt = now;
                 }
@@ -6225,17 +6227,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         })), false); });
     }
     private static final class PearlObserverQuery {
-        final String queryId, peerName, scopeHash, serverHash, dimension;
+        final String queryId, peerName, scopeHash, serverHash, dimension, sourceStatus;
         final BlockPos stasis;
         final Vec3d candidate;
         final long sourcePearlAt, startedAt;
         final Set<String> expectedRooms;
         volatile String chosenRoom;
         PearlObserverQuery(String queryId, String peerName, String scopeHash, String serverHash, String dimension,
-                           BlockPos stasis, Vec3d candidate, long sourcePearlAt, long startedAt, Set<String> expectedRooms) {
+                           String sourceStatus, BlockPos stasis, Vec3d candidate, long startedAt, Set<String> expectedRooms) {
             this.queryId = queryId; this.peerName = peerName; this.scopeHash = scopeHash; this.serverHash = serverHash;
-            this.dimension = dimension; this.stasis = stasis.toImmutable(); this.candidate = candidate;
-            this.sourcePearlAt = sourcePearlAt; this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
+            this.dimension = dimension; this.sourceStatus = sourceStatus; this.stasis = stasis.toImmutable(); this.candidate = candidate;
+            this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
         }
     }
 
