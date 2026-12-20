@@ -1944,7 +1944,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                             && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
                             && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString());
                     Vec3d reminderPosition = hasVerifiedLastPosition
-                            ? lastPearlStasisPosition : Vec3d.ofCenter(localStasis);
+                            ? lastPearlStasisPosition : new Vec3d(localStasis.getX() + 0.5,
+                                    localStasis.getY() + 0.5, localStasis.getZ() + 0.5);
                     String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
                             reminderPosition.x, reminderPosition.y, reminderPosition.z);
                     feedback((hasVerifiedLastPosition
@@ -7123,9 +7124,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return false;
             }
             finishPostRescueHealing(mc, task.stopAfterScreenCloseMessage);
-            return true;
+            return healingTask == null;
         }
-        if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
+        if (!task.postHealingRefillInProgress
+                && (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows)) {
             task.allowPostHealingRefill = task.threwPotion && !task.postHealingRefillInProgress;
             String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
@@ -7137,7 +7139,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return false;
             }
             finishPostRescueHealing(mc, stopMessage);
-            return true;
+            return healingTask == null;
         }
         if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
@@ -7467,7 +7469,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         int amount = Math.min(postPullCreativeRefillCount, Math.max(0, emptySlots - 1));
         if (amount <= 0) {
-            feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустую ведущую руку.", "yellow");
+            feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустой ведущей руки.", "yellow");
             task.creativeRefillPending = false;
             String returnMode = task.creativePhaseAfterRefillMode == null
                     ? "survival" : task.creativePhaseAfterRefillMode;
