@@ -1736,7 +1736,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                             && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
                         tickLobbySelectorDiscovery(mc);
                 }
-                if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
+                boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
+                        || hostAnchorDimension.equals(mc.world.getRegistryKey())
+                        && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
+                boolean stableTrustedPosition = (mc.player.isOnGround() || mc.player.isTouchingWater())
+                        && !mc.player.hasVehicle() && canStandAt(mc.world, mc.player.getBlockPos())
+                        && atHostAnchor && !returningToAnchor && rescueNavigation == null && healingTask == null;
+                if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive() && stableTrustedPosition) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
                     boolean locationChanged = !Objects.equals(lastTrustedServerAddress, current.address)
                             || !Objects.equals(lastTrustedDimension, currentDimension)
@@ -3772,7 +3778,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         ServerInfo current = mc.getCurrentServerEntry();
         if (current == null || current.address == null || !current.address.equalsIgnoreCase(lastTrustedServerAddress)) return false;
         if (!mc.world.getRegistryKey().getValue().toString().equals(lastTrustedDimension)) return false;
-        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) <= 1.0;
+        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) <= 1.0
+                && canStandAt(mc.world, mc.player.getBlockPos());
     }
 
     private static boolean isSafeLobbyEntry(ItemStack stack) {
@@ -6069,7 +6076,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         double distance = player.getEntityPos().distanceTo(hostAnchor);
-        if (distance <= 0.9) {
+        if (distance <= 0.9 && canStandAt(mc.world, player.getBlockPos())) {
             if (returningToAnchor) {
                 releaseReturnKeys(mc);
                 player.setYaw(returnSavedYaw);
