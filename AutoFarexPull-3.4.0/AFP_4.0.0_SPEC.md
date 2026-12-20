@@ -170,6 +170,17 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added in-screen Export, Clear, and Close controls. Storage remains local and bounded to 200 rows.
 - New rows distinguish the rescued player's observed position from the Host position and stasis target. The reader remains compatible with both the original six-field log format and the intermediate seven-field format, so existing local history files are not discarded.
 
+### Panic Lockdown detection progress (implementation added; uncompiled)
+
+- Existing Host health polling remains the damage signal. Alerts now explicitly state that the client cannot determine the damage source and that environmental damage is also possible; a 3-second global cooldown limits repeated health-loss notices. This does not claim that every health loss is an attack.
+- Added a separate persisted Host setting for nearby block-break alerts. It defaults ON for compatibility with the enabled Panic Lockdown master setting and can be disabled independently in Host settings.
+- Detection uses Minecraft's server-sent block-breaking progress packet. AFP records only final-stage (progress 9) events attributed by the packet to a visible PlayerEntity, and only within 16 blocks of the Host's current session anchor in the same dimension.
+- The alert is emitted only if a matching subsequent block-update packet reports that the block became air within 2.5 seconds. The message describes the packet's player attribution as an association with the breaking animation, not proof of malicious intent.
+- Authenticated AFP teammates are excluded from ordinary block-break alerts by matching their authenticated room nickname. Host damage alerts are not suppressed for teammates, as required.
+- Pending candidates are bounded to 64 entries; alerts are deduplicated per player/block and globally rate-limited. No attribution is invented when the breaker entity is not a visible player or when the packet sequence cannot be correlated.
+- This client-side method cannot reliably attribute explosions, pistons, bulk/multi-block changes, or servers that omit block-breaking progress packets. Those cases intentionally produce no player accusation. Cross-host Relay panic distribution remains unavailable until the separate authenticated Relay event bus is implemented.
+- Not compiled or tested in-game. Packet ordering, server-specific visibility and false-positive behavior require manual testing.
+
 ### Vanilla sound system progress (uncompiled)
 
 - Added a dedicated **Звуки** settings tab with a master switch, individual toggles for pull, success, failure, connection, Panic Lockdown, stasis warning, UI and Home Recovery, plus global volume (25/50/75/100%) and pitch (75/100/125/150%) cycles.
