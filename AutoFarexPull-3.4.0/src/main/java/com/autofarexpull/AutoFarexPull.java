@@ -2863,6 +2863,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 BlockPos stasis = new BlockPos(sx, sy, sz);
                 Vec3d candidate = new Vec3d(px, py, pz);
                 String status = "UNKNOWN";
+                String matchedPearlId = "-";
                 boolean safeCoordinates = sx >= -30_000_000 && sx <= 30_000_000 && sy >= -4096 && sy <= 4096
                         && sz >= -30_000_000 && sz <= 30_000_000
                         && Double.isFinite(px) && Double.isFinite(py) && Double.isFinite(pz)
@@ -2884,7 +2885,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                             return owner != null && owner.getName().getString().equalsIgnoreCase(ownerName)
                                     && pearl.getPos().squaredDistanceTo(candidate) <= 0.75;
                         });
-                        if (!matches.isEmpty()) status = "READY";
+                        if (!matches.isEmpty()) {
+                            status = "READY";
+                            matchedPearlId = matches.get(0).getUuid().toString();
+                        }
                     } else if (!hasCandidate
                             && mc.player.getEntityPos().squaredDistanceTo(Vec3d.ofCenter(stasis)) <= 256.0) {
                         Box chamber = Box.of(Vec3d.ofCenter(stasis), 8.0, 8.0, 8.0);
@@ -2902,16 +2906,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                 trimRelayGlobalEventSeen();
                 String result = "AFP_PEARL_VERIFY_RESULT_V1|" + now + "|" + expectedScope + "|"
                         + pearlServerFingerprint(mc) + "|" + event[4] + "|" + event[5] + "|"
-                        + ownerName + "|" + status;
+                        + ownerName + "|" + status + "|" + matchedPearlId;
                 RelayHostTransport relay = relayHostTransport;
                 if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), result, outer[0]);
                 continue;
             }
 
-            if (event.length == 8 && "AFP_PEARL_VERIFY_RESULT_V1".equals(event[0])) {
+            if ((event.length == 8 || event.length == 9) && "AFP_PEARL_VERIFY_RESULT_V1".equals(event[0])) {
                 PearlObserverQuery query = PEARL_OBSERVER_QUERIES.values().stream()
                         .filter(value -> value.queryId.equals(event[4])).findFirst().orElse(null);
                 String status = event[7];
+                String observedPearlId = event.length == 9 ? event[8] : "-";
+                if (("READY".equals(status) && !observedPearlId.matches("[0-9a-fA-F-]{36}"))
+                        || (!"READY".equals(status) && !"-".equals(observedPearlId))) continue;
                 if (query == null || query.chosenRoom == null || !query.chosenRoom.equals(outer[0])
                         || !event[5].equals(hostRelayRoom) || !query.peerName.equals(event[6])
                         || !expectedScope.equals(event[2]) || !query.scopeHash.equals(event[2])
@@ -2925,6 +2932,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         : peer.pearlPos != null && peer.pearlPos.squaredDistanceTo(query.candidate) <= 4.0);
                 if (peer != null && query.sourceStatus.equals(peer.pearlStatus) && Objects.equals(peer.stasis, query.stasis)
                         && sameCandidate && query.serverHash.equals(pearlServerFingerprint(mc))) {
+                    if (peer.pearlTrajectoryExpected && "READY".equals(status)
+                            && !observedPearlId.equals(peer.pearlTrajectoryCandidateId)) status = "UNKNOWN";
                     peer.remotePearlStatus = status;
                     peer.lastRemotePearlAt = now;
                 }
