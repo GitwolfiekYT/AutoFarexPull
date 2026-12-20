@@ -6929,6 +6929,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 nav.waitingForAimSync = false;
                 rescueInteractionActive = false;
                 autoRescueSuppressedUntilNanos = System.nanoTime() + 30_000_000_000L;
+                if (nav.request.owner == null || nav.request.owner.isBlank()
+                        || "HOST".equalsIgnoreCase(nav.request.owner))
+                    RESCUE_QUEUE.removeIf(request -> "HOST".equalsIgnoreCase(request.owner));
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
                 if (localStasis != null && localStasis.equals(nav.request.pos)
