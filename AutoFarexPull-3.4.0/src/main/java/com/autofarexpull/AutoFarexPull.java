@@ -1745,7 +1745,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void syncSavedHubHostAnchor() {
+        Vec3d savedAnchor = HubSessionRecorder.hostPosition();
+        String savedDimension = HubSessionRecorder.hostDimension();
+        Identifier dimensionId = savedDimension == null || savedDimension.isBlank() ? null : Identifier.tryParse(savedDimension);
+        if (savedAnchor != null && dimensionId != null) {
+            hostAnchor = savedAnchor;
+            hostAnchorDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
+        }
+    }
+
     private static void startHubHomeFallback(MinecraftClient mc) {
+        syncSavedHubHostAnchor();
         Vec3d target = HubSessionRecorder.hostPosition();
         String savedDimension = HubSessionRecorder.hostDimension();
         Identifier dimensionId = savedDimension == null || savedDimension.isBlank() ? null : Identifier.tryParse(savedDimension);
@@ -1774,6 +1785,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
                 if (HOST_RUNNING.get() && HubSessionRecorder.reconnectDecisionPending()) {
+                    syncSavedHubHostAnchor();
                     int recoveryDecision = HubSessionRecorder.evaluateReconnect(mc);
                     if (recoveryDecision == 1 || recoveryDecision == 2) return;
                     if (recoveryDecision == 3) {
