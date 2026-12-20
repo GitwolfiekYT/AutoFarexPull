@@ -3944,6 +3944,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private AttemptsSlider reconnectAttemptsSlider;
         private ReconnectIntervalSlider reconnectIntervalSlider;
         private ButtonWidget reconnectUnitButton;
+        private boolean resetArmed;
 
         RelaySettingsScreen(Screen parent) { this(parent, "general"); }
         RelaySettingsScreen(Screen parent, String tab) {
@@ -3971,8 +3972,87 @@ public final class AutoFarexPull implements ClientModInitializer {
             else if ("recovery".equals(tab)) initRecovery(center);
             else initSounds(center);
 
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сброс вкладки"), button -> {
+                if (!resetArmed) {
+                    resetArmed = true;
+                    button.setMessage(Text.literal("Подтвердить сброс?"));
+                    return;
+                }
+                resetSettingsTab(tab);
+                playAfpSound("UI");
+                client.setScreen(new RelaySettingsScreen(parent, tab));
+            }).dimensions(center - 145, height - 28, 140, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> client.setScreen(parent))
-                    .dimensions(center - 100, height - 28, 200, 20).build());
+                    .dimensions(center + 5, height - 28, 140, 20).build());
+        }
+
+        private void resetSettingsTab(String selectedTab) {
+            switch (selectedTab) {
+                case "general" -> {
+                    autoReconnectMinecraftEnabled = true;
+                    reconnectAttempts = 3;
+                    reconnectIntervalMillis = 10_000L;
+                    lastMinecraftReconnectAttemptAt = 0L;
+                }
+                case "client" -> {
+                    autoResumeClient = true;
+                    autoEnabled = false;
+                    autoRescueNoTotemHp = 12;
+                    autoRescueWithTotemHp = 9;
+                    armorBreakRescueEnabled = false;
+                    squadTelemetrySharingEnabled = true;
+                    tacticalHudEnabled = true;
+                    tacticalHudSoundsEnabled = true;
+                    tacticalHudRefreshMillis = 2_000L;
+                    tacticalHudPosition = 0;
+                    stasisWarningEnabled = true;
+                    stasisWarningRepeatMillis = 60_000L;
+                    stasisWarningVisibleUntil = 0L;
+                    Arrays.fill(previousArmorPresent, false);
+                    if (clientSessionAuthenticated) sendClient("SHARE|1");
+                }
+                case "host" -> {
+                    locationWatchdogEnabled = true;
+                    panicLockdownEnabled = true;
+                    panicDamageAlertsEnabled = true;
+                    panicBlockBreakAlertsEnabled = true;
+                    postPullHealingEnabled = true;
+                    postPullCreativeRefillEnabled = false;
+                    postPullCreativeRefillCount = 8;
+                    postPullHealingTimeoutMillis = 25_000L;
+                    postPullHealingMaxThrows = 8;
+                    antiAfkReminderEnabled = false;
+                    antiAfkReminderIntervalMillis = 900_000L;
+                    rescueHistoryEnabled = true;
+                    autoHostEnabled = true;
+                    spyMode = false;
+                    spySneakForced = false;
+                    if (client != null && client.options != null) client.options.sneakKey.setPressed(false);
+                    lastAfkActivityAt = System.currentTimeMillis();
+                    lastAfkReminderAt = 0L;
+                    afkActivityBaselineReady = false;
+                }
+                case "recovery" -> {
+                    reconnectStateDetectionEnabled = true;
+                    lobbySelectorDiscoveryEnabled = true;
+                    lastLobbySelectorSignature = "";
+                }
+                case "sounds" -> {
+                    afpSoundsEnabled = true;
+                    soundPullEnabled = true;
+                    soundSuccessEnabled = true;
+                    soundFailureEnabled = true;
+                    soundConnectionEnabled = true;
+                    soundPanicEnabled = true;
+                    soundStasisEnabled = true;
+                    soundUiEnabled = true;
+                    soundRecoveryEnabled = true;
+                    afpSoundVolume = 0.65f;
+                    afpSoundPitchMultiplier = 1.0f;
+                }
+            }
+            savePersistentSettings();
+            feedback("Настройки вкладки «" + selectedTab + "» возвращены к значениям по умолчанию.", "green");
         }
 
         private void openTab(String next) { playAfpSound("UI"); client.setScreen(new RelaySettingsScreen(parent, next)); }
