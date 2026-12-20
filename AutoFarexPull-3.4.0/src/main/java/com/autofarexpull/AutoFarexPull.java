@@ -4531,7 +4531,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (now - lastRefreshAt < 1000L) return;
             lastRefreshAt = now;
             if (HOST_RUNNING.get()) refreshLocalSquadView();
-            else if (clientSessionAuthenticated && clientConnection != null) sendClient("PLAYERSINFO");
+            else if (clientSessionAuthenticated && clientConnection != null
+                    && tacticalLastStatusAt > 0L && now - tacticalLastStatusAt <= tacticalHudOfflineTimeoutMillis())
+                sendClient("PLAYERSINFO");
         }
 
         @Override protected void init() {
