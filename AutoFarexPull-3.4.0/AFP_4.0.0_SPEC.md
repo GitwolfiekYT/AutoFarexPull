@@ -290,3 +290,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - This shares observed server-side restrictions; it does not bypass a server cooldown or claim majority consensus. The actual server response remains authoritative.
 - Relay server routing is unchanged: its existing authenticated Host scope and encrypted BUS transport route events only between Host sessions that registered the same server scope. No coordinates or player location data are included.
 - Not compiled or tested against a live Render Relay. Verify multi-Host propagation, same-server isolation, reconnect behavior, expiry, and rejection of stale/replayed events during integration testing.
+
+
+### Location Watchdog failure debounce (implementation added; uncompiled)
+
+- Hardened the shared failure counter so repeated dimension/world-state callbacks cannot count the same recovery failure every client tick.
+- Failure observations are now rate-limited to one per 8-second window before contributing to the three-failure escalation alert. The existing successful return-to-anchor path still resets the consecutive failure counter.
+- This is a false-positive/spam guard only; it does not yet constitute runtime verification of teleport detection or recovery. The watchdog and Home Recovery flow still require an in-game test after compilation.
+- Not compiled or tested.
