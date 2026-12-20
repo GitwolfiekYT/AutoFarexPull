@@ -6330,9 +6330,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         String lowerMessage = message == null ? "" : message.toLowerCase(Locale.ROOT);
         boolean doctorFailure = lowerMessage.contains("doctor не запущен")
                 || lowerMessage.contains("лечение не удалось") || lowerMessage.contains("лечение пропущено")
-                || lowerMessage.contains("не найден") || lowerMessage.contains("не удалось")
-                || lowerMessage.contains("ошиб") || lowerMessage.contains("таймаут")
-                || lowerMessage.contains("превышено") || lowerMessage.contains("не отвечает");
+                || lowerMessage.contains("не найден") || lowerMessage.contains("не нашлось")
+                || lowerMessage.contains("не удалось") || lowerMessage.contains("не ответил")
+                || lowerMessage.contains("не подтверд") || lowerMessage.contains("недоступ")
+                || lowerMessage.contains("отклонил") || lowerMessage.contains("остановлено")
+                || lowerMessage.contains("отменено") || lowerMessage.contains("ошиб")
+                || lowerMessage.contains("таймаут") || lowerMessage.contains("превышено")
+                || lowerMessage.contains("не отвечает") || lowerMessage.contains("закончился до полного");
         recordRescueHistory(mc, nav.request, (doctorFailure ? "PARTIAL: " : "SUCCESS: ") + message);
         feedback(message, doctorFailure ? "yellow" : "green");
     }
