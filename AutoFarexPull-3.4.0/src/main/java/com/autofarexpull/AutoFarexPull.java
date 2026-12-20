@@ -6629,9 +6629,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rescueInteractionActive = false;
                 feedback("Спасение: " + nav.request.owner + " — взаимодействие с "
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
-                if (postPullHealingEnabled && !"HOST".equalsIgnoreCase(nav.request.owner)) {
+                if (postPullHealingEnabled) {
                     nav.waitingForHealing = true;
-                    startPostRescueHealing(nav.request.owner);
+                    String healingTarget = "HOST".equalsIgnoreCase(nav.request.owner)
+                            ? player.getGameProfile().name() : nav.request.owner;
+                    startPostRescueHealing(healingTarget);
                 } else beginRescueReturn(mc, nav);
                 return true;
             }
