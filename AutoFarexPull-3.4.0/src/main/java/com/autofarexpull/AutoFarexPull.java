@@ -5081,8 +5081,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastPearlStasisDimension = p.getProperty("pearl.last.dimension", "unknown");
                     lastPearlStasisServerHash = p.getProperty("pearl.last.serverHash");
                     lastPearlStasisAt = Long.parseLong(p.getProperty("pearl.last.timestamp", "0"));
-                    pearlReturnReminderPending = Boolean.parseBoolean(p.getProperty("pearl.return.pending", "false"));
-                    pearlReturnReminderServerHash = p.getProperty("pearl.return.serverHash");
                 } catch (RuntimeException invalidPearlPosition) {
                     lastPearlStasisPosition = null;
                     lastPearlStasisDimension = null;
@@ -5090,6 +5088,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastPearlStasisAt = 0L;
                 }
             }
+            pearlReturnReminderPending = Boolean.parseBoolean(p.getProperty("pearl.return.pending", "false"));
+            pearlReturnReminderServerHash = p.getProperty("pearl.return.serverHash");
             preferredRecoveryHome = p.getProperty("home.recovery.name");
             lastConnectedHostName = p.getProperty("discover.last.name");
             lastConnectedRoom = p.getProperty("discover.last.room");
