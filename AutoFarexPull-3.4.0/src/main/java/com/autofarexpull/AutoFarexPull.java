@@ -4612,7 +4612,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = mc.player.getInventory().getStack(slot);
             String itemId = Registries.ITEM.getId(stack.getItem()).toString();
             String itemName = stack.getName().getString();
-            String key = itemId + "|" + normalizeReconnectLabel(itemDisplayContext(stack)) + "|" + slot;
+            String key = itemId + "|" + itemName + "|" + slot;
             if (lobbySelectorTried.contains(key)) continue;
             lobbySelectorProbeSlot = slot;
             lobbySelectorProbeOriginalSlot = mc.player.getInventory().getSelectedSlot();
@@ -4661,7 +4661,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
             ItemStack stack = mc.player.getInventory().getStack(slot);
             if (stack.isEmpty() || !isExplicitSelectorName(stack)) continue;
-            String key = Registries.ITEM.getId(stack.getItem()) + "|" + normalizeReconnectLabel(itemDisplayContext(stack)) + "|" + slot;
+            String key = Registries.ITEM.getId(stack.getItem()) + "|" + stack.getName().getString() + "|" + slot;
             if (!lobbySelectorTried.contains(key)) { hasUntestedSelectorItem = true; break; }
         }
         if (!hasUntestedSelectorItem && HOST_RUNNING.get() && !homeRecoveryActive
@@ -7453,7 +7453,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception ignored) {
             task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
             task.creativeProbeAttempted = true;
+            task.creativeRefillPending = false;
             feedback("Не удалось получить список серверных команд. Creative-пополнение пропущено.", "yellow");
+            if (task.postHealingRefillInProgress)
+                finishPostRescueHealing(mc, task.postHealingFinishMessage + " Не удалось проверить Creative-команды.");
         }
     }
 
@@ -7505,7 +7508,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (task.creativeCommandCandidates.isEmpty()) {
                     task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
                     task.creativeProbeAttempted = true;
+                    task.creativeRefillPending = false;
                     feedback("Сервер не предложил /gamemode или /gm. Creative-пополнение пропущено.", "yellow");
+                    if (task.postHealingRefillInProgress)
+                        finishPostRescueHealing(mc, task.postHealingFinishMessage + " Creative-команда не найдена в TAB-подсказках.");
                 } else requestCreativeArgumentSuggestions(mc, task);
                 return;
             }
