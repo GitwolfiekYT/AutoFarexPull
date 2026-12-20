@@ -229,6 +229,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     // Last confirmed stable stasis-pearl location survives entity unloads and game restarts.
     private static Vec3d lastPearlStasisPosition;
     private static String lastPearlStasisDimension;
+    private static String lastPearlStasisServerHash;
     private static long lastPearlStasisAt;
     private static boolean pearlAbsenceReminderSent;
     private static long localPearlStableSince;
@@ -1240,6 +1241,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (localPearlCandidatePos != null && localPearlCandidateId != null) {
                 lastPearlStasisPosition = localPearlCandidatePos;
                 lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
+                lastPearlStasisServerHash = pearlServerFingerprint(mc);
                 lastPearlStasisAt = System.currentTimeMillis();
                 savePersistentSettings();
             }
@@ -1290,6 +1292,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || lastPearlStasisPosition.squaredDistanceTo(pos) > 0.25)) {
             lastPearlStasisPosition = pos;
             lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
+            lastPearlStasisServerHash = pearlServerFingerprint(mc);
             lastPearlStasisAt = now;
             savePersistentSettings();
         }
@@ -1867,7 +1870,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if ("READY".equals(localPearlStatus)) {
                     pearlAbsenceReminderSent = false;
                 } else if ("EMPTY".equals(localPearlStatus) && !"EMPTY".equals(previousPearlStatus)
-                        && stasisWarningEnabled && !pearlAbsenceReminderSent && lastPearlStasisPosition != null) {
+                        && stasisWarningEnabled && !pearlAbsenceReminderSent && lastPearlStasisPosition != null
+                        && Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
+                        && Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())) {
                     pearlAbsenceReminderSent = true;
                     String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
                             lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
@@ -4610,10 +4615,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                             Double.parseDouble(p.getProperty("pearl.last.y", "0")),
                             Double.parseDouble(p.getProperty("pearl.last.z", "0")));
                     lastPearlStasisDimension = p.getProperty("pearl.last.dimension", "unknown");
+                    lastPearlStasisServerHash = p.getProperty("pearl.last.serverHash");
                     lastPearlStasisAt = Long.parseLong(p.getProperty("pearl.last.timestamp", "0"));
                 } catch (RuntimeException invalidPearlPosition) {
                     lastPearlStasisPosition = null;
                     lastPearlStasisDimension = null;
+                    lastPearlStasisServerHash = null;
                     lastPearlStasisAt = 0L;
                 }
             }
@@ -4700,6 +4707,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty("pearl.last.y", Double.toString(lastPearlStasisPosition.y));
                 p.setProperty("pearl.last.z", Double.toString(lastPearlStasisPosition.z));
                 put(p, "pearl.last.dimension", lastPearlStasisDimension);
+                put(p, "pearl.last.serverHash", lastPearlStasisServerHash);
                 p.setProperty("pearl.last.timestamp", Long.toString(lastPearlStasisAt));
             }
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
