@@ -52,6 +52,7 @@ public final class HubSessionRecorder {
     private static boolean reconnectDecisionConsumed;
     private static boolean recoveryHandledForConnection;
     private static boolean recording;
+    private static boolean recordingOverflow;
     private static boolean playback;
     private static boolean playbackFailed;
     private static boolean playbackFinished;
@@ -160,7 +161,18 @@ public final class HubSessionRecorder {
             return;
         }
         boolean wasRecording = recording;
-        if (wasRecording) recordFrame(mc);
+        if (wasRecording && !recordingOverflow) recordFrame(mc);
+        if (recordingOverflow) {
+            recording = false;
+            recordingEvents.clear();
+            events.clear();
+            hostX = mc.player.getX(); hostY = mc.player.getY(); hostZ = mc.player.getZ();
+            hostDimension = dimension(mc);
+            playbackFinished = false;
+            saveProfile();
+            notify(mc, "Hub Recovery: запись превысила лимит. Неполный маршрут удалён; при возвращении будет использован Home Recovery.", "red");
+            return;
+        }
         boolean sameSavedAnchor = hostDimension != null && hostDimension.equals(dimension(mc))
                 && floor(hostX) == floor(mc.player.getX())
                 && floor(hostY) == floor(mc.player.getY())
@@ -365,6 +377,7 @@ public final class HubSessionRecorder {
         if (!featureEnabled || playback || recording) return;
         recordingEvents.clear();
         recordTick = 0;
+        recordingOverflow = false;
         playbackFinished = false;
         recording = true;
         lastScreen = "none|";
@@ -385,7 +398,8 @@ public final class HubSessionRecorder {
     private static void recordFrame(MinecraftClient mc) {
         if (recordingEvents.size() >= MAX_EVENTS) {
             recording = false;
-            notify(mc, "Hub Recovery: лимит записи достигнут. Маршрут не будет обрезан молча.", "red");
+            recordingOverflow = true;
+            notify(mc, "Hub Recovery: лимит записи достигнут. Неполный маршрут не будет сохранён.", "red");
             return;
         }
         ClientPlayerEntity player = mc.player;
@@ -431,7 +445,14 @@ public final class HubSessionRecorder {
     }
 
     private static void addEvent(Event event) {
-        if (recordingEvents.size() < MAX_EVENTS) recordingEvents.add(event);
+        if (!recording || recordingOverflow) return;
+        if (recordingEvents.size() < MAX_EVENTS) {
+            recordingEvents.add(event);
+        } else {
+            recording = false;
+            recordingOverflow = true;
+            notify(MinecraftClient.getInstance(), "Hub Recovery: лимит записи достигнут. Неполный маршрут не будет сохранён.", "red");
+        }
     }
 
     private static void beginPlayback(MinecraftClient mc) {
