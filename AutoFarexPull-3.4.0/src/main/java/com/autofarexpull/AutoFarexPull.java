@@ -266,6 +266,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String inspectedLobbyMenuSignature = "";
     private static String lobbyMenuEntryCurrentKey;
     private static boolean lobbyMenuEntryCurrentExact;
+    private static boolean lobbySelectorRetryPending;
     private static boolean lobbySelectorRouteClickIssued;
     private static long lobbySelectorRouteClickAt;
     private static long lobbyRouteVerificationStartedAt;
@@ -1694,7 +1695,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     tickLobbyHubFallback(mc);
                     boolean lobbyState = "LOBBY".equals(minecraftReconnectState);
                     boolean mismatchNeedsSelector = "LOCATION_MISMATCH".equals(minecraftReconnectState)
-                            && (!sameTrustedServer || !Objects.equals(lastTrustedDimension, currentDimension));
+                            && (!sameTrustedServer || !Objects.equals(lastTrustedDimension, currentDimension)
+                            || lobbySelectorRetryPending || lobbySelectorMenuDetected);
                     if ((lobbyState || mismatchNeedsSelector)
                             && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
                             && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
@@ -3908,6 +3910,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
             lobbySelectorTried.removeIf(key -> key.startsWith("MENU|"));
+            lobbySelectorRetryPending = false;
             rememberPendingLobbyRoute();
             setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
             feedback("[Minecraft Reconnect] Маршрут восстановлен и проверен по сохранённой позиции.", "green");
@@ -3944,6 +3947,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorMenuDetected = false;
             inspectedLobbyMenuSignature = "";
             lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
+            lobbySelectorRetryPending = true;
             restoreLobbyProbeSlot(mc);
             feedback("[Minecraft Reconnect] Пункт «" + failedEntry
                     + "» не восстановил сохранённую позицию. Проверяю следующий пункт селектора.", "yellow");
@@ -3979,6 +3983,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         lobbySelectorMenuDetected = false;
+        lobbyMenuEntryCurrentKey = null;
+        lobbyMenuEntryCurrentExact = false;
+        lobbySelectorRetryPending = true;
         clearPendingLobbyRoute();
         setMinecraftReconnectState("LOCATION_MISMATCH",
                 "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
@@ -4129,6 +4136,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
                         "Предмет открыл меню. Проверяю названия серверов и выбираю только единственное совпадение с сохранённым сервером.");
                 lobbySelectorMenuDetected = true;
+                lobbySelectorRetryPending = false;
                 lobbySelectorProbeStartedAt = 0L;
                 return;
             }
@@ -4158,6 +4166,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             // The player may close an unmatched/ambiguous selector menu manually.
             // Release the menu lock so the next explicitly named selector item can be tested.
             lobbySelectorMenuDetected = false;
+            lobbySelectorRetryPending = true;
             inspectedLobbyMenuSignature = "";
             if (lobbyRouteVerificationStartedAt == 0L) {
                 if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
@@ -4184,7 +4193,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastLobbySelectorSignature = signature;
             if (!signature.isBlank()) feedback("[Minecraft Reconnect] Найдены явно обозначенные селекторы: " + signature, "aqua");
         }
-        if (candidateSlots.isEmpty()) return;
+        if (candidateSlots.isEmpty()) {
+            lobbySelectorRetryPending = false;
+            return;
+        }
 
         candidateSlots.sort((a, b) -> {
             ItemStack sa = mc.player.getInventory().getStack(a), sb = mc.player.getInventory().getStack(b);
@@ -4210,12 +4222,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             var result = mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             if (result.isAccepted()) {
                 lobbySelectorProbeStartedAt = now;
+                lobbySelectorRetryPending = false;
                 feedback("[Minecraft Reconnect] Проверяю явно обозначенный селектор «" + itemName + "» (слот " + (slot + 1) + ").", "yellow");
                 return;
             }
             restoreLobbyProbeSlot(mc);
             lobbySelectorTried.add(key);
         }
+        lobbySelectorRetryPending = false;
     }
 
     private static void recordReconnectStateMessage(String rawMessage) {
