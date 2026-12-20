@@ -3815,6 +3815,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorMenuDetected = false;
             lobbySelectorProbeStartedAt = 0L;
             lobbySelectorRouteClickIssued = false;
+            lobbySelectorRetryPending = true;
             inspectedLobbyMenuSignature = "";
             lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
             mc.setScreen(null);
@@ -3873,6 +3874,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorRouteClickIssued = false;
             lobbyRouteVerificationStartedAt = 0L;
             lobbyRouteVerificationHandled = false;
+            lobbySelectorRetryPending = true;
             inspectedLobbyMenuSignature = "";
             lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
             mc.setScreen(null);
