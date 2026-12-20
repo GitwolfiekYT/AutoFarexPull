@@ -385,7 +385,14 @@ wss.on('connection', async (ws, req, url) => {
             || !/^[A-Z0-9]{4,16}$/.test(parts[2]) || parts[2] === roomCode) return;
         const encoded = parts[3];
         if (encoded.length > Math.ceil(BUS_MAX_PAYLOAD * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
-        // Reject replayed event IDs from the same authenticated Host connection.
+        const recipients = hostScopes.get(ws._afpScope);
+        const target = recipients && [...recipients].find(peer =>
+          peer !== ws && peer._afpRoom === parts[2] && peer.readyState === WebSocket.OPEN);
+        if (!target) return;
+        let decoded;
+        try { decoded = Buffer.from(encoded, 'base64'); } catch (_) { return; }
+        if (!decoded.length || decoded.length > BUS_MAX_PAYLOAD || decoded.toString('base64') !== encoded) return;
+        // Count each event once, while preventing duplicate delivery to a given target.
         const seen = ws._afpBusSeenIds || (ws._afpBusSeenIds = new Map());
         const targets = seen.get(parts[1]) || new Set();
         if (targets.has(parts[2]) || targets.size >= 64) return;
@@ -397,14 +404,7 @@ wss.on('connection', async (ws, req, url) => {
         targets.add(parts[2]);
         seen.set(parts[1], targets);
         if (seen.size > 256) seen.delete(seen.keys().next().value);
-        let decoded;
-        try { decoded = Buffer.from(encoded, 'base64'); } catch (_) { return; }
-        if (!decoded.length || decoded.length > BUS_MAX_PAYLOAD || decoded.toString('base64') !== encoded) return;
-        const recipients = hostScopes.get(ws._afpScope);
-        if (recipients) for (const peer of recipients) {
-          if (peer !== ws && peer._afpRoom === parts[2] && peer.readyState === WebSocket.OPEN)
-            send(peer, `BUS_IN|${roomCode}|${parts[1]}|${encoded}`);
-        }
+        send(target, `BUS_IN|${roomCode}|${parts[1]}|${encoded}`);
         return;
       }
       if (message.startsWith('DISCOVER_POS|')) { acceptHostDiscoveryResponse(ws, message); return; }
