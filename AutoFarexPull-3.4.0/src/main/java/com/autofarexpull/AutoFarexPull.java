@@ -5290,7 +5290,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void failWatchdogNavigation(MinecraftClient mc, String reason) {
         releaseReturnKeys(mc);
         watchdogNavigation = null;
-        watchdogNavigationTarget = null;
         if (++watchdogReplans >= 3) {
             long now = System.currentTimeMillis();
             watchdogReplans = 0;
