@@ -353,6 +353,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile DiscoverScreen activeDiscoverScreen;
     private static volatile int reconnectAttempts = 3;
     private static volatile long reconnectIntervalMillis = 3_600_000L;
+    private static volatile String advertisementMessage = "";
+    private static volatile boolean advertisementEnabled;
+    private static volatile int advertisementIntervalValue = 1;
+    private static volatile String advertisementIntervalUnit = "минуты";
+    private static volatile long advertisementNextSendAt;
 
     @Override public void onInitializeClient() {
         loadRelayConfig();
@@ -403,6 +408,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                                             return hubRouteFinalized ? 1 : 0;
                                         })))
                         )
+                        .then(ClientCommandManager.literal("advertisement").executes(ctx -> {
+                            MinecraftClient mc = MinecraftClient.getInstance();
+                            mc.execute(() -> mc.setScreen(new AdvertisementScreen(mc.currentScreen)));
+                            return 1;
+                        }))
                         .then(ClientCommandManager.literal("settings").executes(ctx -> {
                             MinecraftClient mc = MinecraftClient.getInstance();
                             mc.execute(() -> mc.setScreen(new RelaySettingsScreen(mc.currentScreen)));
@@ -1967,6 +1977,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         tickRelayGlobalEvents(mc);
         tickMinecraftReconnect(mc);
         maybeRestoreSession(mc);
+        tickAdvertisement(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
             tacticalHudLastOfflineCheckAt = System.currentTimeMillis();
             if (tacticalLastStatusAt > 0L && System.currentTimeMillis() - tacticalLastStatusAt > tacticalHudOfflineTimeoutMillis() && !"OFFLINE".equals(tacticalHostState)) {
@@ -4688,6 +4699,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         try {
             if (Files.exists(file)) try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { p.load(reader); }
             relayBaseUrl = normalizeRelayBase(p.getProperty("relay.url", relayBaseUrl));
+            advertisementMessage = p.getProperty("advertisement.message", "");
+            advertisementEnabled = Boolean.parseBoolean(p.getProperty("advertisement.enabled", "false"));
+            advertisementIntervalValue = Math.max(1, Math.min(100000, Integer.parseInt(p.getProperty("advertisement.interval", "1"))));
+            advertisementIntervalUnit = switch (p.getProperty("advertisement.unit", "минуты")) {
+                case "секунды", "часы", "дни" -> p.getProperty("advertisement.unit", "минуты");
+                default -> "минуты";
+            };
             autoHostEnabled = Boolean.parseBoolean(p.getProperty("autoHost", "true"));
             autoResumeClient = Boolean.parseBoolean(p.getProperty("autoResumeClient", "true"));
             reconnectAttempts = Math.max(1, Math.min(100, Integer.parseInt(p.getProperty("reconnect.attempts", "3"))));
@@ -4798,6 +4816,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         try {
             Properties p = new Properties();
             p.setProperty("relay.url", relayBaseUrl == null ? DEFAULT_RELAY : relayBaseUrl);
+            p.setProperty("advertisement.message", advertisementMessage == null ? "" : advertisementMessage);
+            p.setProperty("advertisement.enabled", Boolean.toString(advertisementEnabled));
+            p.setProperty("advertisement.interval", Integer.toString(advertisementIntervalValue));
+            p.setProperty("advertisement.unit", advertisementIntervalUnit);
             p.setProperty("autoHost", Boolean.toString(autoHostEnabled));
             p.setProperty("autoResumeClient", Boolean.toString(autoResumeClient));
             p.setProperty("reconnect.attempts", Integer.toString(reconnectAttempts));
@@ -4983,6 +5005,130 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     public static Screen createModMenuScreen(Screen parent) {
         return new RelaySettingsScreen(parent);
+    }
+
+    private static long advertisementIntervalMillis() {
+        long multiplier = switch (advertisementIntervalUnit) {
+            case "секунды" -> 1_000L;
+            case "часы" -> 3_600_000L;
+            case "дни" -> 86_400_000L;
+            default -> 60_000L;
+        };
+        try { return Math.multiplyExact((long) Math.max(1, advertisementIntervalValue), multiplier); }
+        catch (ArithmeticException ignored) { return Long.MAX_VALUE; }
+    }
+
+    private static void tickAdvertisement(MinecraftClient mc) {
+        if (!advertisementEnabled || advertisementMessage == null || advertisementMessage.isBlank()) return;
+        long now = System.currentTimeMillis();
+        if (advertisementNextSendAt == 0L) advertisementNextSendAt = now + advertisementIntervalMillis();
+        if (now < advertisementNextSendAt) return;
+        // A due advertisement waits while Minecraft is disconnected or reconnecting.
+        if (mc == null || mc.player == null || mc.world == null || mc.getNetworkHandler() == null) return;
+        String message = advertisementMessage;
+        if (message.length() > 256) message = message.substring(0, 256);
+        mc.getNetworkHandler().sendChatMessage(message);
+        advertisementNextSendAt = now + advertisementIntervalMillis();
+    }
+
+    private static final class AdvertisementScreen extends Screen {
+        private final Screen parent;
+        private TextFieldWidget messageField, intervalField;
+        private ButtonWidget unitButton, toggleButton;
+        private SliderWidget intervalSlider;
+        private String selectedUnit;
+        private int selectedInterval;
+
+        AdvertisementScreen(Screen parent) {
+            super(Text.literal("AFP Advertisement"));
+            this.parent = parent;
+            this.selectedUnit = advertisementIntervalUnit;
+            this.selectedInterval = advertisementIntervalValue;
+        }
+
+        @Override protected void init() {
+            int center = width / 2;
+            int fieldWidth = Math.min(440, width - 40);
+            int left = center - fieldWidth / 2;
+            messageField = new TextFieldWidget(textRenderer, left, 62, fieldWidth, 24, Text.literal("Рекламное сообщение"));
+            messageField.setMaxLength(256);
+            messageField.setText(advertisementMessage == null ? "" : advertisementMessage);
+            messageField.setPlaceholder(Text.literal("Введите текст для отправки в игровой чат"));
+            messageField.setChangedListener(value -> {
+                advertisementMessage = value;
+                savePersistentSettings();
+            });
+            addDrawableChild(messageField);
+
+            intervalField = new TextFieldWidget(textRenderer, center - 115, 145, 70, 20, Text.literal("Интервал"));
+            intervalField.setMaxLength(6);
+            intervalField.setText(Integer.toString(selectedInterval));
+            intervalField.setChangedListener(value -> {
+                try {
+                    selectedInterval = Math.max(1, Math.min(100000, Integer.parseInt(value)));
+                    advertisementIntervalValue = selectedInterval;
+                    if (intervalSlider != null) intervalSlider.setValue((selectedInterval - 1) / 59.0);
+                    savePersistentSettings();
+                } catch (NumberFormatException ignored) { }
+            });
+            addDrawableChild(intervalField);
+
+            unitButton = addDrawableChild(ButtonWidget.builder(Text.literal(selectedUnit), button -> {
+                selectedUnit = switch (selectedUnit) {
+                    case "секунды" -> "минуты";
+                    case "минуты" -> "часы";
+                    case "часы" -> "дни";
+                    default -> "секунды";
+                };
+                advertisementIntervalUnit = selectedUnit;
+                button.setMessage(Text.literal(selectedUnit));
+                savePersistentSettings();
+            }).dimensions(center + 5, 145, 110, 20).build());
+
+            intervalSlider = new SliderWidget(center - 115, 180, 230, 20, Text.literal("Интервал"), (selectedInterval - 1) / 59.0) {
+                @Override protected void updateMessage() {
+                    setMessage(Text.literal("Ползунок: " + (1 + (int) Math.round(value * 59))));
+                }
+                @Override protected void applyValue() {
+                    selectedInterval = 1 + (int) Math.round(value * 59);
+                    advertisementIntervalValue = selectedInterval;
+                    if (intervalField != null) intervalField.setText(Integer.toString(selectedInterval));
+                    savePersistentSettings();
+                }
+            };
+            addDrawableChild(intervalSlider);
+
+            toggleButton = addDrawableChild(ButtonWidget.builder(Text.literal("Реклама: " + (advertisementEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+                advertisementEnabled = !advertisementEnabled;
+                advertisementNextSendAt = advertisementEnabled ? System.currentTimeMillis() + advertisementIntervalMillis() : 0L;
+                button.setMessage(Text.literal("Реклама: " + (advertisementEnabled ? "ВКЛ" : "ВЫКЛ")));
+                savePersistentSettings();
+            }).dimensions(center - 100, height - 58, 200, 22).build());
+
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), button -> {
+                savePersistentSettings();
+                client.setScreen(parent);
+            }).dimensions(center - 100, height - 28, 200, 20).build());
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            renderBackground(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 22, 0xFFFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Текст сообщения (максимум 256 символов)"),
+                    width / 2 - Math.min(220, (width - 40) / 2), 47, 0xFFAAAAAA);
+            super.render(context, mouseX, mouseY, delta);
+            if (messageField != null && messageField.getText().length() >= 256) {
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Превышен лимит текста в Minecraft").styled(style -> style.withColor(0xFFFF5555)),
+                        width / 2, 94, 0xFFFF5555);
+            }
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 124, 0xFFAAAAAA);
+        }
+
+        @Override public void close() {
+            savePersistentSettings();
+            client.setScreen(parent);
+        }
     }
 
     private static final class RelaySettingsScreen extends Screen {
