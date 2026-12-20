@@ -2030,8 +2030,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc.getNetworkHandler() == null) {
             clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
-            registerLocationWatchdogFailure("сетевое соединение недоступно при Home Recovery");
-            feedback("Home Recovery: сетевое соединение недоступно; автоматический перебор не запущен.", "red");
+            locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
+            feedback("Home Recovery приостановлен: сетевое соединение недоступно. Продолжу после переподключения.", "yellow");
             return;
         }
         homeRecoveryActive = true;
