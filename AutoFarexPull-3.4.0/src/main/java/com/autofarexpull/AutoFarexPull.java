@@ -1824,7 +1824,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (HOST_RUNNING.get() && HubSessionRecorder.reconnectDecisionPending()) {
                     syncSavedHubHostAnchor();
                     int recoveryDecision = HubSessionRecorder.evaluateReconnect(mc);
-                    if (recoveryDecision == 1) {\n                        handleAlreadyAtHubHostAnchor(mc);\n                        return;\n                    }\n                    if (recoveryDecision == 2) return;
+                    if (recoveryDecision == 1) {
+                        handleAlreadyAtHubHostAnchor(mc);
+                        return;
+                    }
+                    if (recoveryDecision == 2) return;
                     if (recoveryDecision == 3) {
                         startHubHomeFallback(mc);
                         return;
