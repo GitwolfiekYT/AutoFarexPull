@@ -1664,11 +1664,28 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                 }
                 if (HOST_RUNNING.get() && trustedRejoinCheckPending && lastObservedPosition != null) {
-                    boolean displaced = !Objects.equals(lastTrustedDimension, currentDimension)
-                            || mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition) >= 256.0;
-                    if (!displaced && !homeRecoveryActive) trustedRejoinCheckPending = false;
-                    else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
-                            "После переподключения обнаружена другая локация или измерение. Проверяю селекторы и безопасный Home Recovery; случайные пункты меню не выбираются.");
+                    double distanceSquared = mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition);
+                    boolean sameDimension = Objects.equals(lastTrustedDimension, currentDimension);
+                    boolean displaced = !sameDimension || distanceSquared > 1.0;
+                    if (!displaced && !homeRecoveryActive) {
+                        trustedRejoinCheckPending = false;
+                    } else if (displaced && reconnectStateDetectionEnabled) {
+                        setMinecraftReconnectState("LOCATION_MISMATCH",
+                                "После переподключения обнаружено смещение от последней доверенной позиции. Проверяю безопасный возврат.");
+                        boolean walkableDrift = sameDimension
+                                && Math.abs(mc.player.getX() - lastObservedPosition.x) <= 24.0
+                                && Math.abs(mc.player.getZ() - lastObservedPosition.z) <= 24.0
+                                && Math.abs(mc.player.getY() - lastObservedPosition.y) <= 6.0;
+                        if (walkableDrift && mc.currentScreen == null && !homeRecoveryActive) {
+                            // Keep trustedRejoinCheckPending set so the displaced spawn
+                            // cannot overwrite the saved anchor before Farex walks back.
+                            hostAnchor = lastObservedPosition;
+                            hostAnchorDimension = lastObservedDimension;
+                            feedback("Небольшое смещение после переподключения. Возвращаюсь пешком к сохранённым XYZ.", "yellow");
+                        } else if (!walkableDrift && mc.currentScreen == null && !homeRecoveryActive) {
+                            startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+                        }
+                    }
                 }
                 if (HOST_RUNNING.get()) {
                     tickLobbyRouteVerification(mc);
@@ -2136,7 +2153,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!homeRecoveryCommandIssued && mc.world != null
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
-                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 64.0) {
+                && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 1.0
+                && canStandAt(mc.world, mc.player.getBlockPos())) {
             homeRecoveryActive = false;
             trustedRejoinCheckPending = false;
             persistTrustedLocation(mc);
@@ -2178,7 +2196,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         // A successful command is not proof of a successful recovery. The actual
         // destination must match the trusted XYZ and dimension within the bounded
         // tolerance; merely moving one block (or changing dimension) is insufficient.
-        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
+        boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 1.0
+                && canStandAt(mc.world, mc.player.getBlockPos());
         if (sameDimension && exactPosition) {
             rememberPendingLobbyRoute();
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
@@ -3693,7 +3712,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         ServerInfo current = mc.getCurrentServerEntry();
         if (current == null || current.address == null || !current.address.equalsIgnoreCase(lastTrustedServerAddress)) return false;
         if (!mc.world.getRegistryKey().getValue().toString().equals(lastTrustedDimension)) return false;
-        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) < 256.0;
+        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) <= 1.0;
     }
 
     private static boolean isExplicitSelectorName(String name) {
@@ -3869,10 +3888,23 @@ public final class AutoFarexPull implements ClientModInitializer {
                 RegistryKey<World> targetDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
                 if (homeRecoveryActive) return;
                 trustedRejoinCheckPending = true;
-                setMinecraftReconnectState("LOCATION_MISMATCH",
-                        "Целевой пункт выбран, но исходная позиция не восстановлена. Запускаю проверенный Home Recovery.");
-                startHomeRecovery(mc, target, targetDimension);
-                feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
+                boolean sameDimension = mc.world.getRegistryKey().equals(targetDimension);
+                boolean walkableDrift = sameDimension
+                        && Math.abs(mc.player.getX() - target.x) <= 24.0
+                        && Math.abs(mc.player.getZ() - target.z) <= 24.0
+                        && Math.abs(mc.player.getY() - target.y) <= 6.0;
+                if (walkableDrift) {
+                    hostAnchor = target;
+                    hostAnchorDimension = targetDimension;
+                    setMinecraftReconnectState("LOCATION_MISMATCH",
+                            "Сервер выбран, но Farex немного смещён. Возвращаюсь пешком к сохранённой точке.");
+                    feedback("[Minecraft Reconnect] Точка доступна пешком — Home Recovery не нужен.", "yellow");
+                } else {
+                    setMinecraftReconnectState("LOCATION_MISMATCH",
+                            "Целевой сервер найден, но исходная позиция далеко или в другом измерении. Запускаю проверенный Home Recovery.");
+                    startHomeRecovery(mc, target, targetDimension);
+                    feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
+                }
                 return;
             }
         }
