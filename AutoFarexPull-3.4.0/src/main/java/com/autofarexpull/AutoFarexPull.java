@@ -2335,7 +2335,30 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && homeRecoveryDimension.equals(mc.world.getRegistryKey())
                 && mc.player.getEntityPos().squaredDistanceTo(homeRecoveryTarget) <= 1.0
                 && canStandAt(mc.world, mc.player.getBlockPos())) {
+            // The player may already have reached the trusted location while the
+            // recovery request was being initialized. Update the teleport detector's
+            // baseline before returning; otherwise trackHomeRecoveryTrigger() sees the
+            // old pre-recovery position later in this same tick and starts Home again.
+            Vec3d confirmedPosition = mc.player.getEntityPos();
+            homeAnchor = confirmedPosition;
+            hostAnchor = confirmedPosition;
+            hostAnchorDimension = mc.world.getRegistryKey();
             homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryCooldownPending = false;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            homeRecoveryTabFallbackRequested = false;
+            homeRecoveryCommandStartPosition = null;
+            homeRecoveryCommandStartDimension = null;
+            homeRecoveryNames = List.of();
+            homeRecoveryIndex = 0;
+            homeRecoveryWalkPending = false;
+            locationWatchdogFailures = 0;
+            locationWatchdogNextRecoveryAt = 0L;
+            lastObservedPosition = confirmedPosition;
+            lastObservedDimension = mc.world.getRegistryKey();
+            lastObservedAlive = true;
             trustedRejoinCheckPending = false;
             persistTrustedLocation(mc);
             setMinecraftReconnectState("CONNECTED", "Home Recovery подтвердил исходную локацию после переподключения.");
