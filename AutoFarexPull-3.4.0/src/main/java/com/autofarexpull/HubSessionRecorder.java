@@ -41,7 +41,7 @@ public final class HubSessionRecorder {
     private static final int FORMAT = 1;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 100;
-    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3;
+    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5;
 
     private static String activeServerKey;
     private static Path activeFile;
@@ -59,6 +59,7 @@ public final class HubSessionRecorder {
     private static String hostDimension;
     private static double hostX, hostY, hostZ;
     private static final List<Event> events = new ArrayList<>();
+    private static final List<Event> recordingEvents = new ArrayList<>();
     private static int recordTick;
     private static int playbackTick;
     private static int playbackIndex;
@@ -67,6 +68,7 @@ public final class HubSessionRecorder {
     private static long lastCheckpointTick;
     private static String lastDimension;
     private static String lastNotice = "";
+    private static String lastScreen = "none";
 
     private HubSessionRecorder() { }
 
@@ -95,6 +97,7 @@ public final class HubSessionRecorder {
             playbackFailed = false;
             playbackFinished = false;
             events.clear();
+            recordingEvents.clear();
             recordTick = 0;
             loadProfile();
         }
@@ -126,6 +129,9 @@ public final class HubSessionRecorder {
     public static void onHostStarting(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) return;
         recording = false;
+        events.clear();
+        events.addAll(recordingEvents);
+        recordingEvents.clear();
         hostX = mc.player.getX();
         hostY = mc.player.getY();
         hostZ = mc.player.getZ();
@@ -216,6 +222,17 @@ public final class HubSessionRecorder {
         addEvent(event);
     }
 
+    public static void recordBlockAttack(BlockPos pos, Direction direction, PlayerEntity player) {
+        if (!recording || playback || player == null || pos == null || direction == null) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
+        Event event = actionEvent(BLOCK_ATTACK, mc);
+        event.x = pos.getX(); event.y = pos.getY(); event.z = pos.getZ();
+        event.face = direction.name();
+        event.block = Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString();
+        addEvent(event);
+    }
+
     public static void recordItemUse(Hand hand, PlayerEntity player) {
         if (!recording || playback || player == null) return;
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -244,9 +261,10 @@ public final class HubSessionRecorder {
 
     private static void beginRecording() {
         if (playback || recording) return;
-        events.clear();
+        recordingEvents.clear();
         recordTick = 0;
         recording = true;
+        lastScreen = "none";
         lastMovementMask = Integer.MIN_VALUE;
         lastCheckpointTick = 0L;
     }
@@ -264,7 +282,7 @@ public final class HubSessionRecorder {
     }
 
     private static void recordFrame(MinecraftClient mc) {
-        if (events.size() >= MAX_EVENTS) {
+        if (recordingEvents.size() >= MAX_EVENTS) {
             recording = false;
             notify(mc, "Hub Recovery: лимит записи достигнут. Маршрут не будет обрезан молча.", "red");
             return;
@@ -278,7 +296,18 @@ public final class HubSessionRecorder {
         frame.pitch = player.getPitch();
         frame.x = player.getX(); frame.y = player.getY(); frame.z = player.getZ();
         frame.dimension = dimension(mc);
-        events.add(frame);
+        frame.slot = player.getInventory().getSelectedSlot();
+        frame.item = itemId(player.getMainHandStack());
+        frame.count = player.getMainHandStack().getCount();
+        String currentScreen = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+        if (!currentScreen.equals(lastScreen)) {
+            Event screenEvent = actionEvent(SCREEN_CHANGE, mc);
+            screenEvent.screen = currentScreen;
+            screenEvent.handler = player.currentScreenHandler.getClass().getName();
+            recordingEvents.add(screenEvent);
+            lastScreen = currentScreen;
+        }
+        recordingEvents.add(frame);
     }
 
     private static Event actionEvent(int type, MinecraftClient mc) {
@@ -292,7 +321,7 @@ public final class HubSessionRecorder {
     }
 
     private static void addEvent(Event event) {
-        if (events.size() < MAX_EVENTS) events.add(event);
+        if (recordingEvents.size() < MAX_EVENTS) recordingEvents.add(event);
     }
 
     private static void beginPlayback(MinecraftClient mc) {
@@ -365,6 +394,15 @@ public final class HubSessionRecorder {
         }
         mc.player.setYaw(event.yaw);
         mc.player.setPitch(event.pitch);
+        if (event.slot >= 0 && event.slot <= 8) {
+            mc.player.getInventory().setSelectedSlot(event.slot);
+            ItemStack held = mc.player.getMainHandStack();
+            if (!event.item.equals(itemId(held)) || event.count != held.getCount()) {
+                if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
+                    stopPlayback(mc, true, "Предмет в выбранном слоте не совпал с записью.");
+                return false;
+            }
+        }
         setMovementMask(mc, event.mask);
         return true;
     }
@@ -392,6 +430,19 @@ public final class HubSessionRecorder {
             if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
             mc.interactionManager.interactItem(mc.player, hand);
             return true;
+        }
+        if (event.type == BLOCK_ATTACK) {
+            Direction face;
+            try { face = Direction.valueOf(event.face); } catch (Exception ignored) { return false; }
+            BlockPos pos = new BlockPos((int) event.x, (int) event.y, (int) event.z);
+            if (!Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString().equals(event.block)) return false;
+            mc.interactionManager.attackBlock(pos, face);
+            return true;
+        }
+        if (event.type == SCREEN_CHANGE) {
+            String current = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+            return event.screen.equals(current)
+                    && (event.handler.isEmpty() || event.handler.equals(mc.player.currentScreenHandler.getClass().getName()));
         }
         if (event.type == BLOCK_USE) {
             Hand hand;
@@ -489,7 +540,8 @@ public final class HubSessionRecorder {
             if (in.readInt() != MAGIC || in.readInt() != FORMAT) return;
             spawnDimension = in.readUTF();
             spawnX = in.readInt(); spawnY = in.readInt(); spawnZ = in.readInt();
-            hostDimension = in.readUTF();
+            String loadedHostDimension = in.readUTF();
+            hostDimension = loadedHostDimension.isBlank() ? null : loadedHostDimension;
             hostX = in.readDouble(); hostY = in.readDouble(); hostZ = in.readDouble();
             int count = in.readInt();
             if (count < 0 || count > MAX_EVENTS) throw new IOException("invalid event count");
