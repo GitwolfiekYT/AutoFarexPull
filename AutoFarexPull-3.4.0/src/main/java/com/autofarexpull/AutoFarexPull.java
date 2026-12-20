@@ -296,6 +296,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile long reconnectGeneration;
     private static long sessionRestoreStartedAt;
     private static long hostWorldMissingSince;
+    private static boolean hostWorldMissingNoticeSent;
     private static final String EOF = "\u0000AFP_EOF";
     private static final Map<String, String> relayProximity = new ConcurrentHashMap<>();
     private static long lastRelayPositionPublish;
@@ -1776,12 +1777,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (HOST_RUNNING.get() && (mc.player == null || mc.world == null)) {
             if (hostWorldMissingSince == 0L) hostWorldMissingSince = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - hostWorldMissingSince > 30000L) {
-                stopHost();
-                feedback("Мир недоступен более 30 секунд. Host остановлен, постоянная сессия сохранена для следующего входа.", "yellow");
+            else if (!hostWorldMissingNoticeSent && System.currentTimeMillis() - hostWorldMissingSince > 30000L) {
+                // Keep the Host transport/session alive while Minecraft Reconnect retries
+                // every ten seconds. Recovery stops only on explicit user action.
+                hostWorldMissingNoticeSent = true;
+                feedback("Мир недоступен более 30 секунд. Host и Relay-сессия остаются активными; ожидаю автоматического переподключения.", "yellow");
             }
         } else {
             hostWorldMissingSince = 0L;
+            hostWorldMissingNoticeSent = false;
         }
         while (pullKey.wasPressed()) {
             if (localStasis == null) {
