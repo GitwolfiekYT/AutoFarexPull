@@ -5846,6 +5846,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
                 task.stopAfterScreenCloseMessage = stopMessage;
+                if (task.creativeCommandAttempted && mc.getNetworkHandler() != null
+                        && !currentGameModeCommand(host).equals(task.originalGameModeCommand))
+                    mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                 if (task.approachNavigation != null) releaseReturnKeys(mc);
                 return false;
             }
