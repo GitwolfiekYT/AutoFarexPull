@@ -191,6 +191,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float lastAfkYaw, lastAfkPitch;
     private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
+    private static volatile String lastDoctorResult, doctorLastRescuedOwner;
+    private static volatile BlockPos doctorLastRescuedPos;
+    private static volatile long doctorDuplicateBlockUntil;
+    private static volatile boolean doctorAutoRescueSuppressed, doctorAnchorReturnPending;
     private static String pendingHealingRestoreMode, pendingHealingRestoreCommand, pendingHealingRestoreServer;
     private static String pendingHealingRestoreOwner;
     private static long pendingHealingRestoreNextAt, pendingHealingRestoreStartedAt;
@@ -1673,6 +1677,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void stopHost() {
         HOST_RUNNING.set(false);
         if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
+        lastDoctorResult = null;
+        doctorLastRescuedOwner = null;
+        doctorLastRescuedPos = null;
+        doctorDuplicateBlockUntil = 0L;
+        doctorAutoRescueSuppressed = false;
+        doctorAnchorReturnPending = false;
         homeRecoveryActive = false;
         homeRecoveryWalkPending = false;
         homeRecoveryCommandIssued = false;
@@ -1958,7 +1968,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean danger = !handTotem && (hasInventoryTotem
                     ? player.getHealth() <= autoRescueWithTotemHp
                     : player.getHealth() <= autoRescueNoTotemHp);
-            long now = System.nanoTime(); if (danger && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
+            if (doctorAutoRescueSuppressed && player.getHealth() >= autoRescueHpThreshold + 2.0f)
+                doctorAutoRescueSuppressed = false;
+            long now = System.nanoTime();
+            if (danger && !doctorAutoRescueSuppressed && healingTask == null && rescueNavigation == null
+                    && !doctorAnchorReturnPending && now - lastAutoPull > AUTO_COOLDOWN_NANOS) {
                 lastAutoPull = now;
                 if (localStasis == null) {
                     if (now - lastMissingStasisNotice > 30_000_000_000L) {
@@ -1971,14 +1985,23 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null
-                && !hubReplayActive && !hubRecoveryTriggered
-                && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
+                && !hubReplayActive && !hubRecoveryTriggered && !doctorAnchorReturnPending
+                && !returningToAnchor && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) {
-                aimAndInteract(mc, request);
-                // If validation/path planning rejected the request before a navigation
-                // task was created, do not leave the requesting Client's auto-rescue held.
-                if (rescueNavigation == null) setRemoteRescueHold(request.owner, false);
+                boolean duplicateDoctorPull = System.currentTimeMillis() < doctorDuplicateBlockUntil
+                        && doctorLastRescuedOwner != null && request.owner != null
+                        && request.owner.equalsIgnoreCase(doctorLastRescuedOwner)
+                        && Objects.equals(request.pos, doctorLastRescuedPos);
+                if (duplicateDoctorPull) {
+                    setRemoteRescueHold(request.owner, false);
+                    feedback("Повторный Pull пропущен: Doctor уже обработал эту точку спасения.", "yellow");
+                } else {
+                    aimAndInteract(mc, request);
+                    // If validation/path planning rejected the request before a navigation
+                    // task was created, do not leave the requesting Client's auto-rescue held.
+                    if (rescueNavigation == null) setRemoteRescueHold(request.owner, false);
+                }
             }
         }
     }
@@ -1986,7 +2009,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
     private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
-        if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
+        if (healingTask != null || hubReplayActive || hubRecoveryTriggered || doctorAnchorReturnPending) return;
         ClientPlayerEntity player = mc.player;
         if (!HOST_RUNNING.get()) {
             lastObservedPosition = null;
@@ -2452,7 +2475,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (homeRecoveryActive || homeRecoveryWalkPending || trustedRejoinCheckPending
                 || rescueNavigation != null || returningToAnchor || healingTask != null
-                || hubReplayActive || hubRecoveryTriggered)
+                || hubReplayActive || hubRecoveryTriggered || doctorAnchorReturnPending)
             return false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (lastTrustedServerAddress != null && current != null && current.address != null) {
@@ -5849,7 +5872,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity player = mc.player;
         if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
-        if (!locationWatchdogEnabled) {
+        if (!locationWatchdogEnabled && !doctorAnchorReturnPending) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -5858,7 +5881,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (!HOST_RUNNING.get() || rescueNavigation != null || healingTask != null
-                || hubReplayActive || hubRecoveryTriggered || !RESCUE_QUEUE.isEmpty()
+                || hubReplayActive || hubRecoveryTriggered
+                || (!RESCUE_QUEUE.isEmpty() && !doctorAnchorReturnPending)
                 || homeRecoveryActive || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
@@ -5904,6 +5928,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
             homeRecoveryWalkPending = false;
+            doctorAnchorReturnPending = false;
             return;
         }
         if (!returningToAnchor) {
@@ -6099,10 +6124,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                         + stasisType(mc.world.getBlockState(nav.request.pos)) + " принято.", "gold");
                 if (postPullHealingEnabled) {
                     nav.waitingForHealing = true;
+                    lastDoctorResult = null;
+                    doctorLastRescuedOwner = nav.request.owner;
+                    doctorLastRescuedPos = nav.request.pos.toImmutable();
+                    doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
+                    RESCUE_QUEUE.removeIf(queued -> queued.owner.equalsIgnoreCase(nav.request.owner)
+                            && Objects.equals(queued.pos, nav.request.pos));
                     String healingTarget = "HOST".equalsIgnoreCase(nav.request.owner)
                             ? player.getGameProfile().name() : nav.request.owner;
                     startPostRescueHealing(healingTarget);
-                } else beginRescueReturn(mc, nav);
+                } else {
+                    lastDoctorResult = "Doctor отключён в настройках.";
+                    beginRescueReturn(mc, nav);
+                }
                 return true;
             }
         }
@@ -6265,18 +6299,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void beginRescueReturn(MinecraftClient mc, RescueNavigation nav) {
-        ClientPlayerEntity player = mc.player;
-        if (player == null) { rescueNavigation = null; return; }
-        mc.options.forwardKey.setPressed(false);
-        mc.options.jumpKey.setPressed(false);
-        mc.interactionManager.cancelBlockBreaking();
-        rescueBreakingBlock = null;
-        nav.returning = true;
-        nav.path = findRescuePath(mc.world, player, player.getBlockPos(), List.of(nav.originBlock));
-        nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-        if (nav.path.isEmpty()) {
-            finishRescueNavigation(mc, nav, "Спасение выполнено, но безопасный обратный путь не найден.");
-        }
+        if (nav == null) return;
+        doctorAnchorReturnPending = true;
+        String doctorSummary = lastDoctorResult == null ? "Pull подтверждён." : "Doctor: " + lastDoctorResult;
+        finishRescueNavigation(mc, nav, doctorSummary + " Возвращаюсь к Host Anchor.");
     }
 
     private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
@@ -6505,9 +6531,16 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void startPostRescueHealing(String targetName) {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
+        lastDoctorResult = null;
+        if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) {
+            lastDoctorResult = "Doctor не запущен: отсутствует Host или имя спасённого игрока.";
+            doctorAutoRescueSuppressed = true;
+            return;
+        }
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
         if (!reserveEmptyHealingHand(mc, false)) {
+            lastDoctorResult = "Doctor не запущен: не удалось безопасно освободить ведущую руку.";
+            doctorAutoRescueSuppressed = true;
             feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
             return;
         }
@@ -7090,6 +7123,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         healingTask = null;
+        if (task != null) {
+            lastDoctorResult = message == null ? "Doctor завершил работу без итогового сообщения." : message;
+            doctorAutoRescueSuppressed = true;
+        }
         if (task != null && mc != null) {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
             if (task.creativeCommandAttempted || task.survivalModeSwitchAttempted) {
