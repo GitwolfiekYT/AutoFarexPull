@@ -330,6 +330,19 @@ wss.on('connection', async (ws, req, url) => {
       const message = raw.toString();
       if (Buffer.byteLength(message, 'utf8') > MAX_MESSAGE_BYTES) return closeQuietly(ws, 1009, 'message too large');
       if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
+      if (message === 'SCOPE|CLEAR') {
+        if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION) return;
+        const previous = ws._afpScope;
+        if (previous && hostScopes.has(previous)) {
+          const peers = hostScopes.get(previous);
+          peers.delete(ws);
+          for (const peer of peers) if (peer.readyState === WebSocket.OPEN) send(peer, `KEY_OUT|${ws._afpRoom}`);
+          if (peers.size === 0) hostScopes.delete(previous);
+        }
+        ws._afpScope = null;
+        ws._afpBusPublicKey = null;
+        return;
+      }
       if (message.startsWith('SCOPE|')) {
         if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION) return;
         const fields = message.split('|');
