@@ -1847,17 +1847,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if ("READY".equals(localPearlStatus)) {
                     pearlAbsenceReminderSent = false;
                 } else if ("EMPTY".equals(localPearlStatus) && !"EMPTY".equals(previousPearlStatus)
-                        && stasisWarningEnabled && !pearlAbsenceReminderSent) {
+                        && stasisWarningEnabled && !pearlAbsenceReminderSent && lastPearlStasisPosition != null) {
                     pearlAbsenceReminderSent = true;
-                    if (lastPearlStasisPosition != null) {
-                        String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
-                                lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
-                        feedback("Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
-                                + coords + " (" + (lastPearlStasisDimension == null ? "измерение неизвестно" : lastPearlStasisDimension)
-                                + "). Проверь это место и верни жемчуг в камеру.", "red");
-                    } else {
-                        feedback("Жемчуг отсутствует в стазис-камере. Последнее место приземления ещё не было подтверждено; проверь камеру и верни жемчуг.", "red");
-                    }
+                    String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
+                            lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
+                    feedback("Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
+                            + coords + " (" + (lastPearlStasisDimension == null ? "измерение неизвестно" : lastPearlStasisDimension)
+                            + "). Проверь это место и верни жемчуг в камеру.", "red");
                 }
             }
             if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && squadTelemetrySharingEnabled
