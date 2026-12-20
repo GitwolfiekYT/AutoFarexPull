@@ -345,6 +345,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int reconnectHubCompletionId = -1;
     private static boolean reconnectHubSuggestionsPending;
     private static boolean reconnectHubFallbackAttempted;
+    private static int reconnectHubCommandAttempts;
     private static boolean reconnectHubRetryUsed;
     private static boolean reconnectHubSawLobbyConfirmation;
     private static long reconnectHubSuggestionsStartedAt;
@@ -3938,6 +3939,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean sameLobbyRecovery = ("LOBBY".equals(minecraftReconnectState)
                     || "LOCATION_MISMATCH".equals(minecraftReconnectState))
                     && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state));
+            if (!sameLobbyRecovery && !lobbyTransitionFromOurHubCommand) {
+                reconnectHubCommandAttempts = 0;
+                reconnectHubFallbackAttempted = false;
+                reconnectHubRetryUsed = false;
+            }
             if (!reconnectHubRetryUsed && !lobbyTransitionFromOurHubCommand && !sameLobbyRecovery)
                 lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
@@ -3962,6 +3968,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             reconnectHubVerificationDeadline = 0L;
             reconnectHubCommandInFlight = null;
             reconnectHubCommandStartDimension = null;
+            reconnectHubCommandAttempts = 0;
             reconnectHubCompletionId = -1;
             lobbyRouteVerificationStartedAt = 0L;
             lobbyRouteVerificationHandled = false;
@@ -4366,8 +4373,10 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void beginLobbyHubFallback(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.getNetworkHandler() == null
                 || reconnectHubFallbackAttempted || reconnectHubSuggestionsPending
+                || reconnectHubCommandAttempts >= 2
                 || !("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) return;
         reconnectHubFallbackAttempted = true;
+        reconnectHubCommandAttempts++;
         reconnectHubSuggestionsPending = true;
         reconnectHubSuggestionsStartedAt = System.currentTimeMillis();
         int requestId = ++commandCompletionSequence;
@@ -4449,7 +4458,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorRouteClickIssued = false;
             lobbySelectorMenuDetected = false;
             lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
-            feedback("[Minecraft Reconnect] Сервер не ответил на TAB-запрос команд. Проверяю другие найденные селекторы.", "yellow");
+            if (reconnectHubCommandAttempts < 2) {
+                reconnectHubFallbackAttempted = false;
+                feedback("[Minecraft Reconnect] TAB не ответил. Повторяю безопасный запрос команд перед переходом к пешему возврату.", "yellow");
+                beginLobbyHubFallback(mc);
+            } else {
+                feedback("[Minecraft Reconnect] TAB не ответил и повторная проверка исчерпана. Проверяю другие найденные селекторы.", "yellow");
+            }
         }
         if (reconnectHubCommandInFlight == null || reconnectHubVerificationDeadline == 0L) return;
         if (isTrustedReconnectLocation(mc)) {
@@ -4484,6 +4499,20 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         reconnectHubCommandStartDimension = null;
+        if (!hubTransitionConfirmed && reconnectHubCommandAttempts < 2 && mc.player.isAlive()
+                && ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) {
+            reconnectHubFallbackAttempted = false;
+            reconnectHubSuggestionsPending = false;
+            reconnectHubCompletionId = -1;
+            reconnectHubSuggestionsStartedAt = 0L;
+            lobbySelectorRouteClickIssued = false;
+            lobbySelectorMenuDetected = false;
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 750L;
+            feedback("[Minecraft Reconnect] Первая попытка /" + attempted
+                    + " не восстановила сервер. Повторяю проверенную команду один раз до пешего возврата.", "yellow");
+            beginLobbyHubFallback(mc);
+            return;
+        }
         boolean sameServer = false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (current != null && current.address != null && lastTrustedServerAddress != null)
@@ -6390,8 +6419,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
+        boolean reconnectRoutePending = ("LOBBY".equals(minecraftReconnectState)
+                || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                && (reconnectHubSuggestionsPending || reconnectHubCommandInFlight != null
+                || lobbySelectorRetryPending || lobbySelectorMenuDetected || lobbySelectorRouteClickIssued
+                || reconnectHubCommandAttempts < 2);
         if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive
-                || player == null || mc.world == null) {
+                || reconnectRoutePending || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
