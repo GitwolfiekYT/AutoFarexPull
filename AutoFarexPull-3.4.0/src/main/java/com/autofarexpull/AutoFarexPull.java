@@ -2923,11 +2923,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (System.currentTimeMillis() < reconnectHubVerificationDeadline) return;
         String attempted = reconnectHubCommandInFlight;
-        boolean locationChanged = reconnectHubCommandStartPosition != null
-                && mc.player.getEntityPos().squaredDistanceTo(reconnectHubCommandStartPosition) >= 16.0;
         boolean dimensionChanged = reconnectHubCommandStartDimension != null
                 && !reconnectHubCommandStartDimension.equals(mc.world.getRegistryKey().getValue().toString());
-        boolean hubTransitionConfirmed = reconnectHubSawLobbyConfirmation || locationChanged || dimensionChanged;
+        boolean hubTransitionConfirmed = reconnectHubSawLobbyConfirmation || dimensionChanged;
         reconnectHubCommandInFlight = null;
         reconnectHubVerificationDeadline = 0L;
         if (hubTransitionConfirmed && !reconnectHubRetryUsed && mc.player.isAlive()
