@@ -2251,7 +2251,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickHomeRecovery(MinecraftClient mc) {
         if (healingTask != null || hubReplayActive) return;
-        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
+        if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         if (!homeRecoveryTabFallbackRequested) {
             requestHomeRecoverySuggestions(mc);
@@ -4135,17 +4135,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     
 
-    private static boolean isExplicitSelectorName(String name) {
-        String value = name.toLowerCase(Locale.ROOT);
-        return value.contains("server selector") || value.contains("game selector") || value.contains("server menu")
-                || value.contains("select server") || value.contains("select game") || value.contains("game mode")
-                || value.contains("сервер") || value.contains("режим") || value.contains("выбор игры")
-                || value.contains("выбор режима") || value.contains("лобби") || value.contains("играть")
-                || value.contains("мини-игр") || value.contains("мини игр")
-                || value.contains("compass") || value.contains("navigator")
-                || value.contains("компас") || value.contains("навигатор") || value.contains("навигац")
-                || value.contains("portal") || value.contains("портал");
-    }
+    
 
     
 
