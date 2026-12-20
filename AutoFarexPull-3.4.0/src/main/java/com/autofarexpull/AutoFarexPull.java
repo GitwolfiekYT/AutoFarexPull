@@ -719,7 +719,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.lastPearlAt = System.currentTimeMillis();
                     }
                 } else if (line.equals("PLAYERSINFO")) {
-                    sendPlayersInfo(connection);
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> sendPlayersInfo(connection));
                 } else if (line.equals("ESCAPE")) {
                     if (peer.stasis == null) {
                         connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
@@ -1143,8 +1144,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 + "|" + entry.armor() + "|" + entry.pearl() + "|" + entry.online());
     }
 
-    private static void sendPlayersInfo(LineConnection connection) {
-        if (connection == null) return;
+    private static void refreshLocalSquadView() {
         MinecraftClient mc = MinecraftClient.getInstance();
         ClientPlayerEntity host = mc == null ? null : mc.player;
         int hostTotems = 0;
@@ -1152,21 +1152,29 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = host.getInventory().getStack(i);
             if (stack.isOf(Items.TOTEM_OF_UNDYING)) hostTotems += stack.getCount();
         }
-        sendSquadEntry(connection, new SquadStatusEntry(currentPlayerName(), host == null ? -1.0f : host.getHealth(),
-                host == null ? -1.0f : host.getMaxHealth(), host == null ? 0 : hostTotems,
-                host == null ? "UNKNOWN" : localArmorStatus(host), host == null ? "UNKNOWN" : localPearlStatus, true, System.currentTimeMillis()));
+        SQUAD_VIEW.put(currentPlayerName(), new SquadStatusEntry(currentPlayerName(),
+                host == null ? -1.0f : host.getHealth(), host == null ? -1.0f : host.getMaxHealth(),
+                host == null ? 0 : hostTotems, host == null ? "UNKNOWN" : localArmorStatus(host),
+                host == null ? "UNKNOWN" : localPearlStatus, true, System.currentTimeMillis()));
         for (ClientPeer peer : PEERS.values()) {
-            boolean fresh = peer.lastTelemetryAt > 0L && System.currentTimeMillis() - peer.lastTelemetryAt <= 10000L;
+            long now = System.currentTimeMillis();
+            boolean fresh = peer.lastTelemetryAt > 0L && now - peer.lastTelemetryAt <= 10000L;
             String armor = fresh ? peer.armorStatus : "UNKNOWN";
             String pearl = verifyPeerPearl(mc, peer);
-            SquadStatusEntry entry = new SquadStatusEntry(peer.name, fresh ? peer.health : -1.0f, fresh ? peer.maxHealth : -1.0f,
-                    fresh ? peer.totems : 0, armor, pearl, true, peer.lastTelemetryAt);
+            SquadStatusEntry entry = new SquadStatusEntry(peer.name, fresh ? peer.health : -1.0f,
+                    fresh ? peer.maxHealth : -1.0f, fresh ? peer.totems : 0, armor, pearl, true, peer.lastTelemetryAt);
             SQUAD_LAST_KNOWN.put(peer.name, entry);
-            sendSquadEntry(connection, entry);
+            SQUAD_VIEW.put(peer.name, entry);
         }
         for (SquadStatusEntry entry : SQUAD_LAST_KNOWN.values()) {
-            if (!entry.online()) sendSquadEntry(connection, entry);
+            if (!entry.online()) SQUAD_VIEW.put(entry.name(), entry);
         }
+    }
+
+    private static void sendPlayersInfo(LineConnection connection) {
+        if (connection == null) return;
+        refreshLocalSquadView();
+        for (SquadStatusEntry entry : SQUAD_VIEW.values()) sendSquadEntry(connection, entry);
     }
 
     private static String localArmorStatus(ClientPlayerEntity player) {
