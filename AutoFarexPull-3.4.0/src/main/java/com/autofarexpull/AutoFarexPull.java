@@ -659,14 +659,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         ServerInfo currentServer = startClient == null ? null : startClient.getCurrentServerEntry();
         String currentAddress = currentServer == null || currentServer.address == null
                 ? null : currentServer.address.trim();
-        boolean reconnectingIntoAnotherDimension = savedHostServer != null && savedHostDimension != null
+        boolean reconnectingAwayFromSavedHost = savedHostServer != null && savedHostDimension != null
                 && currentAddress != null && savedHostServer.equalsIgnoreCase(currentAddress)
-                && startClient != null && startClient.world != null
-                && !savedHostDimension.equals(startClient.world.getRegistryKey().getValue().toString());
-        final boolean captureCurrentProfile = captureProfile && !reconnectingIntoAnotherDimension;
+                && startClient != null && startClient.player != null && startClient.world != null
+                && (!savedHostDimension.equals(startClient.world.getRegistryKey().getValue().toString())
+                    || Math.abs(startClient.player.getX() - savedHostX) > 2.0
+                    || Math.abs(startClient.player.getY() - savedHostY) > 2.0
+                    || Math.abs(startClient.player.getZ() - savedHostZ) > 2.0);
+        final boolean captureCurrentProfile = captureProfile && !reconnectingAwayFromSavedHost;
         if (captureCurrentProfile) {
             saveHostWorldProfile(startClient);
-            finalizeHubRoute(startClient);
         }
         savePersistentSettings();
         if (!captureCurrentProfile && savedHostDimension != null) {
