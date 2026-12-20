@@ -4033,6 +4033,34 @@ public final class AutoFarexPull implements ClientModInitializer {
             break;
         }
         if (target == null) {
+            if (lobbySelectorDirectMenu && HOST_RUNNING.get() && !homeRecoveryActive) {
+                ServerInfo currentServer = mc.getCurrentServerEntry();
+                boolean sameTrustedServer = currentServer != null && currentServer.address != null
+                        && lastTrustedServerAddress != null
+                        && currentServer.address.equalsIgnoreCase(lastTrustedServerAddress);
+                if (sameTrustedServer) {
+                    Vec3d recoveryTarget = hostAnchor;
+                    RegistryKey<World> recoveryDimension = hostAnchorDimension;
+                    if (recoveryTarget == null || recoveryDimension == null) {
+                        Identifier savedDimension = lastTrustedDimension == null ? null : Identifier.tryParse(lastTrustedDimension);
+                        if (savedDimension != null) {
+                            recoveryTarget = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+                            recoveryDimension = RegistryKey.of(RegistryKeys.WORLD, savedDimension);
+                        }
+                    }
+                    if (recoveryTarget != null && recoveryDimension != null) {
+                        mc.setScreen(null);
+                        restoreLobbyProbeSlot(mc);
+                        lobbySelectorMenuDetected = false;
+                        lobbySelectorDirectMenu = false;
+                        lobbySelectorRetryPending = false;
+                        lobbyMenuReopenAttempts = 0;
+                        feedback("[Minecraft Reconnect] Все безопасные пункты селектора проверены. Перехожу к проверенному Home Recovery.", "yellow");
+                        startHomeRecovery(mc, recoveryTarget, recoveryDimension);
+                        return;
+                    }
+                }
+            }
             String selectorItemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
             if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(selectorItemKey);
             restoreLobbyProbeSlot(mc);
