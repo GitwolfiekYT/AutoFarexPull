@@ -6338,7 +6338,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
-        if (healingTask != null) {
+        if (healingTask != null || (rescueNavigation != null && rescueNavigation.waitingForHealing)) {
             feedback("Doctor активен: сброс RescueNavigation отложен до завершения лечения.", "yellow");
             return;
         }
