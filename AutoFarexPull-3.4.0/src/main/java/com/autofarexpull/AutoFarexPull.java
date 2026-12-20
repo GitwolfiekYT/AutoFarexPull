@@ -1722,6 +1722,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void stopHost() {
         HOST_RUNNING.set(false);
+        doctorPreparation = null;
         if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
         lastDoctorResult = null;
         doctorLastRescuedOwner = null;
@@ -6377,7 +6378,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         nav.activeAccessGoal = null;
         if (!planNextRescueAccess(mc, nav)) {
-            abortRescueNavigation(mc, "Сервер отклонил взаимодействие со всех доступных сторон точки спасения.");
+            if (!retryRescuePath(mc, nav))
+                abortRescueNavigation(mc, "Сервер отклонил взаимодействие со всех доступных сторон точки спасения после повторных проверок.");
         }
         return true;
     }
@@ -6425,6 +6427,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Interact only after physically reaching the selected access position.
         // Never repeat a rejected click from the same side on consecutive ticks.
         if (tryRescueInteractionAtAccess(mc, nav)) return;
+        if (nav.path.isEmpty() && nav.nextPathRetryAt > System.currentTimeMillis()) return;
         if (nav.path.isEmpty() || nav.pathIndex >= nav.path.size()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             if (!planNextRescueAccess(mc, nav)) {
@@ -6903,7 +6906,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         if (prep.targetMode == null) return;
-        if (prep.lastCommand != null && prep.targetMode.equals(currentGameModeCommand(player))) {
+        if (prep.lastCommand == null && prep.targetMode.equals(currentGameModeCommand(player))) {
+            // Already in this mode: that does not prove a candidate command works.
+            prep.targetIndex++;
+            prep.targetMode = null;
+            prep.candidates = List.of();
+            prep.candidateIndex = 0;
+            prep.nextAttemptAt = now + 250L;
+            return;
+        }
+        if (prep.lastCommand != null && !Objects.equals(prep.modeBeforeCommand, prep.targetMode)
+                && prep.targetMode.equals(currentGameModeCommand(player))) {
             String root = prep.lastCommand.contains(" ")
                     ? prep.lastCommand.substring(0, prep.lastCommand.indexOf(' ')) : prep.lastCommand;
             if ("creative".equals(prep.targetMode)) {
@@ -6945,6 +6958,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         String command = prep.candidates.get(prep.candidateIndex++);
         prep.lastCommand = command;
+        prep.modeBeforeCommand = currentGameModeCommand(player);
         prep.nextAttemptAt = now + 1400L;
         mc.getNetworkHandler().sendChatCommand(command);
         feedback("Doctor проверяет /" + command + "...", "aqua");
@@ -8005,9 +8019,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
-            this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = List.copyOf(goals);
+            this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = new ArrayList<>(goals);
             this.path = path; this.pathIndex = path.size() > 1 ? 1 : 0; this.stayAtAccess = stayAtAccess;
-            this.goals = new ArrayList<>(goals);
             this.lastProgressPosition = origin;
         }
     }
@@ -8076,7 +8089,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String serverHash;
         final List<String> targets = new ArrayList<>();
         int targetIndex, candidateIndex, potionsBeforeGive;
-        String targetMode, lastCommand;
+        String targetMode, lastCommand, modeBeforeCommand;
         List<String> candidates = List.of();
         long nextAttemptAt, refillStartedAt;
         boolean refillStarted;
