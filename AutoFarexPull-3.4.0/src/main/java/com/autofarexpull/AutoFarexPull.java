@@ -3929,6 +3929,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         lobbySelectorTried.add(targetKey);
         lobbyMenuEntryCurrentKey = targetKey;
         lobbyMenuEntryCurrentExact = selectedSavedMatch;
+        lobbySelectorRetryPending = false;
         lobbySelectorRouteClickIssued = true;
         lobbySelectorRouteClickAt = System.currentTimeMillis();
         lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
@@ -4012,6 +4013,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
             if (mc.currentScreen != null) mc.setScreen(null);
             restoreLobbyProbeSlot(mc);
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
+            lobbySelectorRetryPending = false;
             Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
             if (dimensionId != null) {
                 Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
