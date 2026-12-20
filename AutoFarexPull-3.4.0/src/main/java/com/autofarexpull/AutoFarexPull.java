@@ -2860,9 +2860,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         mc.execute(() -> {
-            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending
-                    || !("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                    || homeRecoveryActive) return;
+            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
+            if (!("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                    || homeRecoveryActive) {
+                reconnectHubSuggestionsPending = false;
+                reconnectHubCompletionId = -1;
+                return;
+            }
             reconnectHubSuggestionsPending = false;
             reconnectHubCompletionId = -1;
             String selected = null;
