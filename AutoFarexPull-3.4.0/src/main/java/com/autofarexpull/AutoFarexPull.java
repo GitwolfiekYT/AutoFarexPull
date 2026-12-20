@@ -711,6 +711,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String[] pearl = line.split("\\|", 7);
                     if (pearl.length == 7) {
                         peer.pearlStatus = switch (pearl[1]) { case "READY", "EMPTY", "UNKNOWN" -> pearl[1]; default -> "UNKNOWN"; };
+                        peer.remotePearlStatus = "UNKNOWN"; peer.lastRemotePearlAt = 0L;
                         peer.pearlDimension = pearl[5];
                         peer.pearlServerHash = pearl[6];
                         peer.pearlPos = null;
@@ -1132,7 +1133,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         Set<String> observers = relay.busPeerRooms();
         if (observers.isEmpty()) return;
         String queryId = UUID.randomUUID().toString().replace("-", "");
-        PearlObserverQuery query = new PearlObserverQuery(queryId, peer.name, serverHash, dimension,
+        PearlObserverQuery query = new PearlObserverQuery(queryId, peer.name, scope, serverHash, dimension,
                 peer.stasis, peer.pearlPos, peer.lastPearlAt, now, observers);
         PEARL_OBSERVER_QUERIES.put(peer.name, query);
         lastPearlObserverQueryAt.put(peer.name, now);
@@ -2607,6 +2608,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         long now = System.currentTimeMillis();
         RELAY_GLOBAL_EVENT_SEEN.entrySet().removeIf(entry -> now - entry.getValue() > 60_000L);
+        PEARL_OBSERVER_QUERIES.entrySet().removeIf(entry -> now - entry.getValue().startedAt > 5000L);
         String queued;
         while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
             String[] outer = queued.split("\\|", 3);
@@ -6209,15 +6211,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         })), false); });
     }
     private static final class PearlObserverQuery {
-        final String queryId, peerName, serverHash, dimension;
+        final String queryId, peerName, scopeHash, serverHash, dimension;
         final BlockPos stasis;
         final Vec3d candidate;
         final long sourcePearlAt, startedAt;
         final Set<String> expectedRooms;
         volatile String chosenRoom;
-        PearlObserverQuery(String queryId, String peerName, String serverHash, String dimension,
+        PearlObserverQuery(String queryId, String peerName, String scopeHash, String serverHash, String dimension,
                            BlockPos stasis, Vec3d candidate, long sourcePearlAt, long startedAt, Set<String> expectedRooms) {
-            this.queryId = queryId; this.peerName = peerName; this.serverHash = serverHash;
+            this.queryId = queryId; this.peerName = peerName; this.scopeHash = scopeHash; this.serverHash = serverHash;
             this.dimension = dimension; this.stasis = stasis.toImmutable(); this.candidate = candidate;
             this.sourcePearlAt = sourcePearlAt; this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
         }
