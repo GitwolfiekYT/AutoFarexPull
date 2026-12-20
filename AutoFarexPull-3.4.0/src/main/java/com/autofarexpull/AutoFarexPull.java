@@ -4898,75 +4898,75 @@ public final class AutoFarexPull implements ClientModInitializer {
                 locationWatchdogEnabled = !locationWatchdogEnabled; button.setMessage(Text.literal("Location Watchdog: " + (locationWatchdogEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!locationWatchdogEnabled) abortReturn(client);
                 savePersistentSettings();
-            }).dimensions(center - 145, 66, 290, 20).build());
+            }).dimensions(center - 145, 90, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicLockdownEnabled = !panicLockdownEnabled; button.setMessage(Text.literal("Panic Lockdown: " + (panicLockdownEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 90, 290, 20).build());
+            }).dimensions(center - 145, 114, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullCreativeRefillEnabled = !postPullCreativeRefillEnabled;
                 button.setMessage(Text.literal("Creative-пополнение зелий: " + (postPullCreativeRefillEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 282, 290, 20).build());
+            }).dimensions(center - 145, 306, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount), button -> {
                 postPullCreativeRefillCount = switch (postPullCreativeRefillCount) { case 4 -> 8; case 8 -> 16; default -> 4; };
                 button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
                 savePersistentSettings();
-            }).dimensions(center - 145, 306, 290, 20).build());
+            }).dimensions(center - 145, 330, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
                 postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
                 button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
                 savePersistentSettings();
-            }).dimensions(center - 145, 354, 290, 20).build());
+            }).dimensions(center - 145, 378, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
                 postPullHealingMaxThrows = switch (postPullHealingMaxThrows) { case 4 -> 8; case 8 -> 12; default -> 4; };
                 button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
                 savePersistentSettings();
-            }).dimensions(center - 145, 378, 290, 20).build());
+            }).dimensions(center - 145, 402, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 homeCooldownSharingEnabled = !homeCooldownSharingEnabled;
                 button.setMessage(Text.literal("Общий cooldown /home: " + (homeCooldownSharingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 if (!homeCooldownSharingEnabled) activeCooldownQuorum = null;
                 savePersistentSettings();
-            }).dimensions(center - 145, 402, 290, 20).build());
+            }).dimensions(center - 145, 426, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
                 button.setMessage(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 234, 290, 20).build());
+            }).dimensions(center - 145, 258, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"), button -> {
                 antiAfkReminderIntervalMillis = switch ((int) (antiAfkReminderIntervalMillis / 60000L)) { case 5 -> 10 * 60_000L; case 10 -> 15 * 60_000L; case 15 -> 30 * 60_000L; default -> 5 * 60_000L; };
                 button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
                 savePersistentSettings();
-            }).dimensions(center - 145, 258, 290, 20).build());
+            }).dimensions(center - 145, 282, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 postPullHealingEnabled = !postPullHealingEnabled;
                 button.setMessage(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 210, 290, 20).build());
+            }).dimensions(center - 145, 234, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 rescueHistoryEnabled = !rescueHistoryEnabled; button.setMessage(Text.literal("История спасений: " + (rescueHistoryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 138, 290, 20).build());
+            }).dimensions(center - 145, 162, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicDamageAlertsEnabled = !panicDamageAlertsEnabled; button.setMessage(Text.literal("Оповещение об уроне Host: " + (panicDamageAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 114, 290, 20).build());
+            }).dimensions(center - 145, 138, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 panicBlockBreakAlertsEnabled = !panicBlockBreakAlertsEnabled;
                 button.setMessage(Text.literal("Оповещение о сломанных блоках: " + (panicBlockBreakAlertsEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
-            }).dimensions(center - 145, 330, 290, 20).build());
+            }).dimensions(center - 145, 354, 290, 20).build());
             addScrollable(ButtonWidget.builder(autoHostLabel(), button -> {
                 autoHostEnabled = !autoHostEnabled; button.setMessage(autoHostLabel());
                 if (autoHostEnabled) sessionRestoreChecked = false;
                 savePersistentSettings();
-            }).dimensions(center - 145, 162, 290, 20).build());
+            }).dimensions(center - 145, 186, 290, 20).build());
             addScrollable(ButtonWidget.builder(spyModeLabel(), button -> {
                 spyMode = !spyMode; button.setMessage(spyModeLabel());
                 savePersistentSettings();
-            }).dimensions(center - 145, 186, 290, 20).build());
+            }).dimensions(center - 145, 210, 290, 20).build());
         }
 
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
