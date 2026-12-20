@@ -1859,7 +1859,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             nav.waitingForHealing = false;
             beginRescueReturn(mc, nav);
         }
-        if (locationWatchdogEnabled && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
+        if ((locationWatchdogEnabled || doctorAnchorReturnPending) && healingTask == null
+                && !hubReplayActive && !hubRecoveryTriggered)
             tickReturnToAnchor(mc);
         else if (returningToAnchor && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
             abortReturn(mc);
