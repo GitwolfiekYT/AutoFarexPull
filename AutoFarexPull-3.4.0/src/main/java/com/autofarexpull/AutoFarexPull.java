@@ -2422,6 +2422,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             watchdogReplans = 0;
             locationWatchdogNextRecoveryAt = 0L;
             homeRecoveryWalkPending = true;
+            hubRecoveryTriggered = false;
 
 
 
