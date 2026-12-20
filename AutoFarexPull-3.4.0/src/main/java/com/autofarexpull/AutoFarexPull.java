@@ -187,6 +187,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float lastAfkYaw, lastAfkPitch;
     private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
+    private static String pendingHealingRestoreMode, pendingHealingRestoreCommand, pendingHealingRestoreServer;
+    private static long pendingHealingRestoreNextAt, pendingHealingRestoreStartedAt;
+    private static int pendingHealingRestoreAttempts;
     private static int locationWatchdogFailures;
     private static long lastLocationWatchdogFailureAt;
     private static long locationWatchdogNextRecoveryAt;
@@ -1761,6 +1764,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (locationWatchdogEnabled) tickReturnToAnchor(mc);
         else if (returningToAnchor) abortReturn(mc);
         tickRescueNavigation(mc);
+        tickPendingHealingModeRestore(mc);
         tickHomeRecovery(mc);
         trackHomeRecoveryTrigger(mc);
         ClientPlayerEntity player = mc.player;
@@ -6749,9 +6753,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
-            if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
-                    && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand))
-                mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
+            if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted)
+                    && mc.getNetworkHandler() != null
+                    && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand)) {
+                pendingHealingRestoreMode = task.originalGameModeCommand;
+                pendingHealingRestoreCommand = creativeRestoreCommand(task);
+                ServerInfo server = mc.getCurrentServerEntry();
+                pendingHealingRestoreServer = server == null ? "singleplayer" : server.address.trim().toLowerCase(Locale.ROOT);
+                pendingHealingRestoreAttempts = 1;
+                pendingHealingRestoreStartedAt = System.currentTimeMillis();
+                pendingHealingRestoreNextAt = pendingHealingRestoreStartedAt + 1500L;
+                mc.getNetworkHandler().sendChatCommand(pendingHealingRestoreCommand);
+                feedback("Запросил возврат исходного режима " + pendingHealingRestoreMode + ". Проверяю фактическую смену режима.", "aqua");
+            }
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
@@ -6775,6 +6789,49 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.player.setPitch(task.originalPitch);
         }
         if (message != null && !message.isBlank()) feedback(message, "aqua");
+    }
+
+    private static void tickPendingHealingModeRestore(MinecraftClient mc) {
+        if (pendingHealingRestoreMode == null) return;
+        long now = System.currentTimeMillis();
+        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) {
+            if (now - pendingHealingRestoreStartedAt > 15_000L) {
+                feedback("Не удалось проверить возврат исходного игрового режима: соединение недоступно.", "red");
+                clearPendingHealingModeRestore();
+            }
+            return;
+        }
+        ServerInfo server = mc.getCurrentServerEntry();
+        String currentServer = server == null ? "singleplayer" : server.address.trim().toLowerCase(Locale.ROOT);
+        if (!Objects.equals(pendingHealingRestoreServer, currentServer)) {
+            feedback("Проверка возврата режима отменена: сервер изменился.", "yellow");
+            clearPendingHealingModeRestore();
+            return;
+        }
+        if (currentGameModeCommand(mc.player).equals(pendingHealingRestoreMode)) {
+            feedback("Исходный игровой режим восстановлен: " + pendingHealingRestoreMode + ".", "green");
+            clearPendingHealingModeRestore();
+            return;
+        }
+        if (now < pendingHealingRestoreNextAt) return;
+        if (pendingHealingRestoreAttempts >= 3) {
+            feedback("Сервер не подтвердил возврат исходного режима " + pendingHealingRestoreMode
+                    + ". Проверь режим вручную.", "red");
+            clearPendingHealingModeRestore();
+            return;
+        }
+        mc.getNetworkHandler().sendChatCommand(pendingHealingRestoreCommand);
+        pendingHealingRestoreAttempts++;
+        pendingHealingRestoreNextAt = now + 1500L;
+    }
+
+    private static void clearPendingHealingModeRestore() {
+        pendingHealingRestoreMode = null;
+        pendingHealingRestoreCommand = null;
+        pendingHealingRestoreServer = null;
+        pendingHealingRestoreAttempts = 0;
+        pendingHealingRestoreNextAt = 0L;
+        pendingHealingRestoreStartedAt = 0L;
     }
 
     private static void aimHorizontallyAt(ClientPlayerEntity player, Vec3d target) {
