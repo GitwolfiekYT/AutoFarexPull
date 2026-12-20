@@ -1603,7 +1603,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String currentDimension = mc.world.getRegistryKey().getValue().toString();
                 boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
                 if (!sameTrustedServer) trustedRejoinCheckPending = false;
-                if (sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive) {
+                // Lobby/server recovery is a Host responsibility. A Client session must
+                // never probe inventory items or drive server-selector GUIs on its own.
+                if (HOST_RUNNING.get() && sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive) {
                     Identifier trustedDimensionId = Identifier.tryParse(lastTrustedDimension);
                     if (trustedDimensionId != null) {
                         lastObservedPosition = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
@@ -1612,19 +1614,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                         trustedRejoinCheckPending = true;
                     }
                 }
-                if (trustedRejoinCheckPending && lastObservedPosition != null) {
+                if (HOST_RUNNING.get() && trustedRejoinCheckPending && lastObservedPosition != null) {
                     boolean displaced = !Objects.equals(lastTrustedDimension, currentDimension)
                             || mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition) >= 256.0;
                     if (!displaced && !homeRecoveryActive) trustedRejoinCheckPending = false;
                     else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
                             "После переподключения обнаружена другая локация или измерение. Проверяю селекторы и безопасный Home Recovery; случайные пункты меню не выбираются.");
                 }
-                tickLobbyRouteVerification(mc);
-                tickLobbyHubFallback(mc);
-                if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                        && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
-                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
-                    tickLobbySelectorDiscovery(mc);
+                if (HOST_RUNNING.get()) {
+                    tickLobbyRouteVerification(mc);
+                    tickLobbyHubFallback(mc);
+                    if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                            && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
+                            && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
+                        tickLobbySelectorDiscovery(mc);
+                }
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
                     boolean locationChanged = !Objects.equals(lastTrustedServerAddress, current.address)
@@ -4959,9 +4963,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 drawContentText(context, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
             } else {
-                context.drawCenteredTextWithShadow(textRenderer,
+                // Keep the Host heading inside the same scrollable content viewport as
+                // the controls below it; the old y=36 position overlapped the page title.
+                drawContentCenteredText(context,
                         Text.literal("Настройки поведения экземпляра AFP в роли Host"),
-                        width / 2, 36, 0xFFFFFFFF);
+                        width / 2, 66, 0xFFFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
@@ -6109,8 +6115,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
-        healingTask = new HealingTask(targetName, mc.player);
-        feedback("Проверяю здоровье " + targetName + " и наличие зелий Регенерации II...", "aqua");
+        UUID targetUuid = null;
+        if (mc.world != null) {
+            for (PlayerEntity candidate : mc.world.getPlayers()) {
+                if (candidate.getGameProfile().name().equalsIgnoreCase(targetName)) {
+                    targetUuid = candidate.getUuid();
+                    break;
+                }
+            }
+        }
+        healingTask = new HealingTask(targetName, targetUuid, mc.player);
+        feedback("Проверяю здоровье именно спасённого игрока " + targetName + " и наличие зелий Регенерации II...", "aqua");
     }
 
     private static RescueNavigation planHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target,
@@ -6279,11 +6294,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Сервер не ответил на проверку TAB-команд Creative. Пополнение пропущено.", "yellow");
             } else return false;
         }
-        PlayerEntity target = mc.world.getPlayers().stream()
-                .filter(p -> p.getGameProfile().name().equalsIgnoreCase(task.targetName))
-                .findFirst().orElse(null);
+        PlayerEntity target = task.targetUuid == null ? null
+                : mc.world.getPlayers().stream().filter(p -> p.getUuid().equals(task.targetUuid)).findFirst().orElse(null);
+        if (target == null && task.targetUuid == null) {
+            target = mc.world.getPlayers().stream()
+                    .filter(p -> p.getGameProfile().name().equalsIgnoreCase(task.targetName))
+                    .findFirst().orElse(null);
+            if (target != null) task.targetUuid = target.getUuid();
+        }
         if (target == null) {
-            if (now - task.startedAt > 5000L) finishPostRescueHealing(mc, "Не удалось найти спасённого игрока для лечения: " + task.targetName + ".");
+            // The pull transition can temporarily remove/re-add the rescued player entity.
+            // Keep the healing task alive long enough for that exact UUID to reappear.
+            if (now - task.startedAt > 15_000L)
+                finishPostRescueHealing(mc, "Не удалось найти именно спасённого игрока для лечения: " + task.targetName + ".");
+            else if (now - task.startedAt > 5000L && now - task.startedAt < 5200L)
+                feedback("Ожидаю появления спасённого игрока " + task.targetName + " после телепортации...", "yellow");
             return healingTask == null;
         }
         float reportedMax = -1.0f;
@@ -6943,6 +6968,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static final class HealingTask {
         final String targetName;
+        UUID targetUuid;
         final long startedAt = System.currentTimeMillis();
         final int originalSlot;
         int swappedHotbarSlot = -1, lastSwappedInventorySlot = -1;
@@ -6967,8 +6993,9 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         int throwsUsed;
         boolean threwPotion;
-        HealingTask(String targetName, ClientPlayerEntity player) {
+        HealingTask(String targetName, UUID targetUuid, ClientPlayerEntity player) {
             this.targetName = targetName;
+            this.targetUuid = targetUuid;
             this.originalSlot = player.getInventory().getSelectedSlot();
             this.originalYaw = player.getYaw();
             this.originalPitch = player.getPitch();
