@@ -4864,16 +4864,24 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<SquadStatusEntry> entries = filteredEntries();
             long online = entries.stream().filter(SquadStatusEntry::online).count();
             long offline = entries.size() - online;
-            int maxCards = Math.max(1, (height - 145) / 52);
+            int maxCards = Math.max(1, (height - 180) / 52);
             scroll = Math.max(0, Math.min(scroll, Math.max(0, entries.size() - maxCards)));
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("ONLINE: " + online + "    OFFLINE: " + offline + "    •    Поиск и прокрутка"),
                     width / 2, 66, 0xFF55FFFF);
-            int y = 84;
+            int y = 82;
             int end = Math.min(entries.size(), scroll + maxCards);
+            Boolean previousOnline = null;
             for (int i = scroll; i < end; i++) {
                 SquadStatusEntry entry = entries.get(i);
+                if (previousOnline == null || previousOnline != entry.online()) {
+                    String sectionTitle = entry.online() ? "ONLINE — В СЕТИ" : "OFFLINE — ПОСЛЕДНИЕ ДАННЫЕ";
+                    context.drawTextWithShadow(textRenderer, Text.literal(sectionTitle),
+                            22, y, entry.online() ? 0xFF55FF55 : 0xFFAAAAAA);
+                    y += 16;
+                }
+                previousOnline = entry.online();
                 int left = 20, right = width - 20;
                 context.fill(left, y, right, y + 46, entry.online() ? 0xAA202C32 : 0xAA292929);
                 var network = client == null ? null : client.getNetworkHandler();
@@ -4903,7 +4911,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int maxCards = Math.max(1, (height - 145) / 52);
+            int maxCards = Math.max(1, (height - 180) / 52);
             int count = filteredEntries().size();
             scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
