@@ -7768,7 +7768,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 task.displacedHotbarStack = host.getInventory().getStack(task.swappedHotbarSlot).copy();
             }
             hotbarSlot = task.swappedHotbarSlot;
-            mc.interactionManager.clickSlot(host.playerScreenHandler.syncId, potionSlot, hotbarSlot, SlotActionType.SWAP, host);
+            mc.interactionManager.clickSlot(host.playerScreenHandler.syncId, inventoryIndexToHandlerSlot(potionSlot),
+                    hotbarSlot, SlotActionType.SWAP, host);
             task.lastSwappedInventorySlot = potionSlot;
         }
         host.getInventory().setSelectedSlot(hotbarSlot);
@@ -8059,13 +8060,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
                 ItemStack remainingPotion = mc.player.getInventory().getStack(task.swappedHotbarSlot);
                 if (!remainingPotion.isEmpty()) mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
-                        task.lastSwappedInventorySlot, task.swappedHotbarSlot, SlotActionType.SWAP, mc.player);
+                        inventoryIndexToHandlerSlot(task.lastSwappedInventorySlot), task.swappedHotbarSlot,
+                        SlotActionType.SWAP, mc.player);
                 if (!task.displacedHotbarStack.isEmpty()) {
                     for (int slot = 9; slot < 36; slot++) {
                         ItemStack candidate = mc.player.getInventory().getStack(slot);
                         if (ItemStack.areItemsAndComponentsEqual(candidate, task.displacedHotbarStack)
                                 && candidate.getCount() == task.displacedHotbarStack.getCount()) {
-                            mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId, slot,
+                            mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId, inventoryIndexToHandlerSlot(slot),
                                     task.swappedHotbarSlot, SlotActionType.SWAP, mc.player);
                             break;
                         }
