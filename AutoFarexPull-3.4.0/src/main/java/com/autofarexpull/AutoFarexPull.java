@@ -1947,7 +1947,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     pearlAbsenceReminderSent = false;
                     lastPearlReminderAt = 0L;
                 } else if ("EMPTY".equals(localPearlStatus) && stasisWarningEnabled
-                        && (lastPearlReminderAt == 0L || pearlNow - lastPearlReminderAt >= stasisWarningRepeatMillis)) {
+                        && (!pearlAbsenceReminderSent || lastPearlReminderAt == 0L
+                        || pearlNow - lastPearlReminderAt >= stasisWarningRepeatMillis)) {
                     pearlAbsenceReminderSent = true;
                     lastPearlReminderAt = pearlNow;
                     boolean hasVerifiedLastPosition = lastPearlStasisPosition != null
