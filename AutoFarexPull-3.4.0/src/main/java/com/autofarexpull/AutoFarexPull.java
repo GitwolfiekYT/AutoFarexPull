@@ -1280,7 +1280,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 tickLobbyRouteVerification(mc);
                 tickLobbyHubFallback(mc);
                 if (("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                        && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L)
+                        && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
+                        && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
                     tickLobbySelectorDiscovery(mc);
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive()) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
@@ -2666,12 +2667,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             if ("LOBBY".equals(state)) {
                 lobbyRouteVerificationStartedAt = 0L;
                 lobbyRouteVerificationHandled = false;
-                reconnectHubSuggestionsPending = false;
-                if (!reconnectHubFallbackAttempted) reconnectHubRetryUsed = false;
-                if (!reconnectHubFallbackAttempted) reconnectHubSuggestionsStartedAt = 0L;
-                reconnectHubVerificationDeadline = 0L;
-                reconnectHubCommandInFlight = null;
-                reconnectHubCompletionId = -1;
+                if (reconnectHubCommandInFlight == null) {
+                    reconnectHubSuggestionsPending = false;
+                    if (!reconnectHubFallbackAttempted) reconnectHubRetryUsed = false;
+                    if (!reconnectHubFallbackAttempted) reconnectHubSuggestionsStartedAt = 0L;
+                    reconnectHubVerificationDeadline = 0L;
+                    reconnectHubCompletionId = -1;
+                }
             }
             lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
