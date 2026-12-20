@@ -5276,6 +5276,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
         }
         if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) return false;
+        if (task.creativeSuggestionsPending) {
+            if (now - task.creativeSuggestionsStartedAt > 4000L) {
+                task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
+                task.creativeProbeAttempted = true;
+                feedback("Сервер не ответил на проверку TAB-команд Creative. Пополнение пропущено.", "yellow");
+            } else return false;
+        }
         if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
             finishPostRescueHealing(mc, "Лечение " + task.targetName + " остановлено по лимиту времени/зелий."); return true;
         }
@@ -5358,10 +5365,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (task.originalCreativeMode) {
                     requestCreativePotionRefill(mc, task, now);
                 } else {
-                    task.creativeCommandAttempted = true;
-                    mc.getNetworkHandler().sendChatCommand("gamemode creative");
-                    task.creativePhase = 1;
-                    feedback("Проверяю разрешение на Creative-пополнение (результат будет подтверждён игровым режимом и инвентарём).", "aqua");
+                    requestCreativeModeSuggestions(mc, task);
+                    return false;
                 }
                 return false;
             }
@@ -5402,6 +5407,93 @@ public final class AutoFarexPull implements ClientModInitializer {
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
             if (player.getInventory().getStack(slot).isEmpty()) empty++;
         return empty;
+    }
+
+    private static void requestCreativeModeSuggestions(MinecraftClient mc, HealingTask task) {
+        if (mc == null || mc.getNetworkHandler() == null || task == null) {
+            if (task != null) task.creativeProbeAttempted = true;
+            feedback("Нет соединения для безопасной проверки Creative-команд.", "yellow");
+            return;
+        }
+        task.creativeSuggestionsPending = true;
+        task.creativeSuggestionsStartedAt = System.currentTimeMillis();
+        task.creativeSuggestionStage = 1;
+        task.creativeCommandCandidates.clear();
+        task.creativeCandidateIndex = 0;
+        int id = ++commandCompletionSequence;
+        if (id == 0) id = ++commandCompletionSequence;
+        task.creativeCompletionId = id;
+        try {
+            mc.getNetworkHandler().sendPacket(new RequestCommandCompletionsC2SPacket(id, "/"));
+            feedback("Проверяю доступные серверные TAB-команды для Creative-пополнения. Непредложенные команды отправляться не будут.", "aqua");
+        } catch (Exception ignored) {
+            task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
+            task.creativeProbeAttempted = true;
+            feedback("Не удалось получить список серверных команд. Creative-пополнение пропущено.", "yellow");
+        }
+    }
+
+    private static void requestCreativeArgumentSuggestions(MinecraftClient mc, HealingTask task) {
+        while (task.creativeCandidateIndex < task.creativeCommandCandidates.size()) {
+            String command = task.creativeCommandCandidates.get(task.creativeCandidateIndex);
+            int id = ++commandCompletionSequence;
+            if (id == 0) id = ++commandCompletionSequence;
+            task.creativeCompletionId = id;
+            task.creativeSuggestionStage = 2;
+            task.creativeSuggestionsStartedAt = System.currentTimeMillis();
+            try {
+                mc.getNetworkHandler().sendPacket(new RequestCommandCompletionsC2SPacket(id, "/" + command + " "));
+                return;
+            } catch (Exception ignored) { task.creativeCandidateIndex++; }
+        }
+        task.creativeSuggestionsPending = false;
+        task.creativeCompletionId = -1;
+        task.creativeProbeAttempted = true;
+        feedback("Сервер не предложил Creative как аргумент доступной команды. Пополнение пропущено.", "yellow");
+    }
+
+    public static void onServerCreativeSuggestions(int completionId, Suggestions suggestions) {
+        HealingTask task = healingTask;
+        if (task == null || !task.creativeSuggestionsPending || completionId != task.creativeCompletionId) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        mc.execute(() -> {
+            if (healingTask != task || !task.creativeSuggestionsPending || completionId != task.creativeCompletionId
+                    || mc.getNetworkHandler() == null || mc.player == null) return;
+            if (task.creativeSuggestionStage == 1) {
+                Set<String> roots = new HashSet<>();
+                if (suggestions != null) for (var suggestion : suggestions.getList()) {
+                    String value = suggestion.getText().trim().toLowerCase(Locale.ROOT);
+                    if (value.startsWith("/")) value = value.substring(1);
+                    int space = value.indexOf(' ');
+                    if (space >= 0) value = value.substring(0, space);
+                    if (value.equals("gamemode") || value.equals("gm")) roots.add(value);
+                }
+                if (roots.contains("gamemode")) task.creativeCommandCandidates.add("gamemode");
+                if (roots.contains("gm")) task.creativeCommandCandidates.add("gm");
+                task.creativeCandidateIndex = 0;
+                if (task.creativeCommandCandidates.isEmpty()) {
+                    task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
+                    task.creativeProbeAttempted = true;
+                    feedback("Сервер не предложил /gamemode или /gm. Creative-пополнение пропущено.", "yellow");
+                } else requestCreativeArgumentSuggestions(mc, task);
+                return;
+            }
+            String command = task.creativeCommandCandidates.get(task.creativeCandidateIndex);
+            boolean creativeSuggested = suggestions != null && suggestions.getList().stream()
+                    .map(value -> value.getText().trim().toLowerCase(Locale.ROOT))
+                    .anyMatch(value -> value.equals("creative") || value.startsWith("creative "));
+            if (creativeSuggested) {
+                task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
+                task.creativeCommandAttempted = true;
+                task.creativePhase = 1;
+                task.creativePhaseStartedAt = System.currentTimeMillis();
+                mc.getNetworkHandler().sendChatCommand(command + " creative");
+                feedback("Сервер предложил /" + command + " creative. Проверяю фактическую смену режима; до подтверждения инвентарь не изменяю.", "aqua");
+            } else {
+                task.creativeCandidateIndex++;
+                requestCreativeArgumentSuggestions(mc, task);
+            }
+        });
     }
 
     private static void requestCreativePotionRefill(MinecraftClient mc, HealingTask task, long now) {
@@ -5799,7 +5891,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         final boolean originalCreativeMode;
         long nextActionAt, creativePhaseStartedAt;
         int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
-        boolean creativeProbeAttempted, creativeCommandAttempted;
+        int creativeCompletionId = -1, creativeSuggestionStage, creativeCandidateIndex;
+        long creativeSuggestionsStartedAt;
+        final List<String> creativeCommandCandidates = new ArrayList<>();
+        boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted;
 
         int throwsUsed;
         boolean threwPotion;
