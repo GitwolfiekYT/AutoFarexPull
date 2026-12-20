@@ -332,23 +332,45 @@ wss.on('connection', async (ws, req, url) => {
       if (message === 'PONG') { ws._afpLastPongAt = Date.now(); return; }
       if (message.startsWith('SCOPE|')) {
         if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION) return;
-        const scope = message.slice(6);
-        if (!/^[a-f0-9]{64}$/.test(scope)) return;
+        const fields = message.split('|');
+        if (fields.length !== 3 || !/^[a-f0-9]{64}$/.test(fields[1])) return;
+        const encodedKey = fields[2];
+        if (encodedKey.length > 256 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encodedKey)) return;
+        let publicKey;
+        try {
+          const decodedKey = Buffer.from(encodedKey, 'base64');
+          if (decodedKey.length < 32 || decodedKey.length > 128 || decodedKey.toString('base64') !== encodedKey) return;
+          publicKey = encodedKey;
+        } catch (_) { return; }
+        const scope = fields[1];
         const previous = ws._afpScope;
         if (previous && hostScopes.has(previous)) {
-          hostScopes.get(previous).delete(ws);
-          if (hostScopes.get(previous).size === 0) hostScopes.delete(previous);
+          const previousPeers = hostScopes.get(previous);
+          previousPeers.delete(ws);
+          for (const peer of previousPeers) if (peer.readyState === WebSocket.OPEN) send(peer, `KEY_OUT|${ws._afpRoom}`);
+          if (previousPeers.size === 0) hostScopes.delete(previous);
         }
         ws._afpScope = scope;
+        ws._afpBusPublicKey = publicKey;
         if (!hostScopes.has(scope)) hostScopes.set(scope, new Set());
-        hostScopes.get(scope).add(ws);
+        const peers = hostScopes.get(scope);
+        for (const peer of peers) {
+          if (peer !== ws && peer.readyState === WebSocket.OPEN && peer._afpBusPublicKey)
+            send(ws, `KEY_IN|${peer._afpRoom}|${peer._afpBusPublicKey}`);
+        }
+        peers.add(ws);
+        for (const peer of peers) {
+          if (peer !== ws && peer.readyState === WebSocket.OPEN)
+            send(peer, `KEY_IN|${ws._afpRoom}|${publicKey}`);
+        }
         return;
       }
       if (message.startsWith('BUS|')) {
-        if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION || !ws._afpScope) return;
-        const parts = message.split('|', 3);
-        if (parts.length !== 3 || !/^[A-Za-z0-9_-]{8,64}$/.test(parts[1])) return;
-        const encoded = parts[2];
+        if (ws._afpProtocol !== CURRENT_PROTOCOL_VERSION || !ws._afpScope || !ws._afpBusPublicKey) return;
+        const parts = message.split('|', 4);
+        if (parts.length !== 4 || !/^[A-Za-z0-9_-]{8,64}$/.test(parts[1])
+            || !/^[A-Z0-9]{4,16}$/.test(parts[2]) || parts[2] === roomCode) return;
+        const encoded = parts[3];
         if (encoded.length > Math.ceil(BUS_MAX_PAYLOAD * 4 / 3) + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
         // Reject replayed event IDs from the same authenticated Host connection.
         const seen = ws._afpBusSeenIds || (ws._afpBusSeenIds = new Set());
@@ -365,7 +387,8 @@ wss.on('connection', async (ws, req, url) => {
         if (!decoded.length || decoded.length > BUS_MAX_PAYLOAD || decoded.toString('base64') !== encoded) return;
         const recipients = hostScopes.get(ws._afpScope);
         if (recipients) for (const peer of recipients) {
-          if (peer !== ws && peer.readyState === WebSocket.OPEN) send(peer, `BUS_IN|${roomCode}|${parts[1]}|${encoded}`);
+          if (peer !== ws && peer._afpRoom === parts[2] && peer.readyState === WebSocket.OPEN)
+            send(peer, `BUS_IN|${roomCode}|${parts[1]}|${encoded}`);
         }
         return;
       }
@@ -389,9 +412,12 @@ wss.on('connection', async (ws, req, url) => {
     ws.on('close', () => {
       if (room.host !== ws) return;
       if (ws._afpScope && hostScopes.has(ws._afpScope)) {
-        hostScopes.get(ws._afpScope).delete(ws);
-        if (hostScopes.get(ws._afpScope).size === 0) hostScopes.delete(ws._afpScope);
+        const peers = hostScopes.get(ws._afpScope);
+        peers.delete(ws);
+        for (const peer of peers) if (peer.readyState === WebSocket.OPEN) send(peer, `KEY_OUT|${ws._afpRoom}`);
+        if (peers.size === 0) hostScopes.delete(ws._afpScope);
       }
+      ws._afpBusPublicKey = null;
       room.host = null;
       for (const client of room.clients.values()) {
         client._afpAuthorized = false;
