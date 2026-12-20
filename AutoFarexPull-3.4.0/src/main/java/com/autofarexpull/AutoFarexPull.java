@@ -5799,7 +5799,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (doorHandled) return true;
         Vec3d currentPosition = host.getEntityPos();
-        if (nav.lastProgressPosition == null || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.04) {
+        if (nav.lastProgressPosition == null || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.005) {
             nav.lastProgressPosition = currentPosition;
             nav.stuckTicks = 0;
         } else if (++nav.stuckTicks >= 30) {
