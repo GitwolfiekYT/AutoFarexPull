@@ -4167,6 +4167,17 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lobbySelectorRetryPending = false;
                     beginLobbyHubFallback(mc);
                     feedback("[Minecraft Reconnect] Меню закрылось после неудачного пункта. Повторно открываю его только через подтверждённую сервером команду /hub или /lobby.", "yellow");
+                } else if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts >= 12 && sameServer
+                        && lastTrustedDimension != null && !homeRecoveryActive) {
+                    Identifier savedDimension = Identifier.tryParse(lastTrustedDimension);
+                    if (savedDimension != null) {
+                        lobbySelectorDirectMenu = false;
+                        lobbyMenuReopenAttempts = 0;
+                        startHomeRecovery(mc, new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5),
+                                RegistryKey.of(RegistryKeys.WORLD, savedDimension));
+                    } else {
+                        lobbySelectorRetryPending = true;
+                    }
                 } else {
                     lobbySelectorRetryPending = true;
                 }
