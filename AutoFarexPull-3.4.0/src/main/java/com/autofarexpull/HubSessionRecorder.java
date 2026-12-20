@@ -47,6 +47,7 @@ public final class HubSessionRecorder {
     private static String activeServerKey;
     private static Path activeFile;
     private static boolean connected;
+    private static boolean featureEnabled = true;
     private static boolean reconnectDecisionPending;
     private static boolean reconnectDecisionConsumed;
     private static boolean recoveryHandledForConnection;
@@ -70,7 +71,22 @@ public final class HubSessionRecorder {
 
     private HubSessionRecorder() { }
 
-    public static void tick(MinecraftClient mc, boolean hostRunning, boolean homeRecoveryActive) {
+    public static void tick(MinecraftClient mc, boolean hostRunning, boolean homeRecoveryActive, boolean enabled) {
+        if (!enabled) {
+            if (featureEnabled) {
+                featureEnabled = false;
+                recording = false;
+                if (playback) stopPlayback(mc, false, "Hub Action Replay отключён в настройках.");
+                releaseKeys(mc);
+            }
+        } else if (!featureEnabled) {
+            featureEnabled = true;
+            reconnectDecisionPending = true;
+            reconnectDecisionConsumed = false;
+            recoveryHandledForConnection = false;
+            if (connected && !hostRunning) beginRecording();
+        }
+
         if (mc == null || mc.player == null || mc.world == null || mc.getNetworkHandler() == null) {
             if (connected) {
                 connected = false;
@@ -134,6 +150,15 @@ public final class HubSessionRecorder {
      */
     public static void onHostStarting(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) return;
+        if (!featureEnabled) {
+            recording = false;
+            recordingEvents.clear();
+            events.clear();
+            hostX = mc.player.getX(); hostY = mc.player.getY(); hostZ = mc.player.getZ();
+            hostDimension = dimension(mc);
+            saveProfile();
+            return;
+        }
         if (recording) recordFrame(mc);
         recording = false;
         events.clear();
@@ -179,7 +204,7 @@ public final class HubSessionRecorder {
         // transition away from the saved Host dimension, not by command names or GUI text.
         if (!sameHostDimension && spawnDimension != null && spawnDimension.equals(dimension(mc)) && isSpawnPosition(current)) {
             recoveryHandledForConnection = true;
-            if (events.isEmpty()) {
+            if (!featureEnabled || events.isEmpty()) {
                 notify(mc, "Hub Recovery: точка HUB распознана, но сохранённого маршрута нет. Перехожу к Home Recovery.", "yellow");
                 return 3;
             }
@@ -314,7 +339,7 @@ public final class HubSessionRecorder {
     }
 
     private static void beginRecording() {
-        if (playback || recording) return;
+        if (!featureEnabled || playback || recording) return;
         recordingEvents.clear();
         recordTick = 0;
         recording = true;
