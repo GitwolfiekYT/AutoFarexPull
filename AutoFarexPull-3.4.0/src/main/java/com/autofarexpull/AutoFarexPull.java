@@ -3983,8 +3983,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void recordHubMenuClick(Screen screen,double mouseX,double mouseY,int button) {
         if(!hubRecording||!(screen instanceof HandledScreen<?> menu)||hubRoute.size()>=60000)return;
         try{
-            java.lang.reflect.Method method=HandledScreen.class.getDeclaredMethod("getSlotAt",double.class,double.class);method.setAccessible(true);
-            Object result=method.invoke(menu,mouseX,mouseY);
+            String mappedMethod = FabricLoader.getInstance().getMappingResolver().mapMethodName("named",
+                    "net.minecraft.client.gui.screen.ingame.HandledScreen", "getSlotAt",
+                    "(DD)Lnet/minecraft/screen/slot/Slot;");
+            java.lang.reflect.Method method = HandledScreen.class.getDeclaredMethod(mappedMethod, double.class, double.class);
+            method.setAccessible(true);
+            Object result = method.invoke(menu, mouseX, mouseY);
             if(!(result instanceof net.minecraft.screen.slot.Slot slot)||slot.getStack().isEmpty())return;
             ItemStack stack=slot.getStack();
             hubRoute.add(new HubAction(0,0,0,-1,"",false,false,false,false,false,false,false,false,false,
