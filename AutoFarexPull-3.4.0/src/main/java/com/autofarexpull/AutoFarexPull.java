@@ -632,7 +632,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         HudElementRegistry.addLast(net.minecraft.util.Identifier.of("autofarexpull", "stasis_warning"), (drawContext, deltaTracker) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             long now = System.currentTimeMillis();
-            if (mc == null || mc.player == null || mc.world == null || !stasisWarningEnabled || now > stasisWarningVisibleUntil) return;
+            if (mc == null || mc.player == null || mc.world == null || !stasisWarningEnabled
+                    || now > stasisWarningVisibleUntil) return;
+            boolean reminderForThisServer = pearlReturnReminderPending
+                    && Objects.equals(pearlReturnReminderServerHash, pearlServerFingerprint(mc));
+            if (!reminderForThisServer && !"EMPTY".equals(localPearlStatus)) return;
             Text warning = Text.literal("Ваш эндер жемчуг не находится в стазис камере!")
                     .styled(style -> style.withBold(true).withColor(0xFFAA0000));
             drawContext.drawCenteredTextWithShadow(mc.textRenderer, warning,
