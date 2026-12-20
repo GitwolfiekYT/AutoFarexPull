@@ -772,6 +772,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
+                } else if (line.startsWith("DOCTOR_HEALTH|")) {
+                    String[] health = line.split("\\|", 3);
+                    if (health.length == 3) try {
+                        peer.doctorHealth = Math.max(0.0f, Math.min(2048.0f, Float.parseFloat(health[1])));
+                        peer.doctorMaxHealth = Math.max(1.0f, Math.min(2048.0f, Float.parseFloat(health[2])));
+                        peer.lastDoctorHealthAt = System.currentTimeMillis();
+                    } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("TELEMETRY|") && peer.shareTelemetry) {
                     String[] telemetry = line.split("\\|", 5);
                     if (telemetry.length == 5) {
@@ -1127,7 +1134,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                 } else if (line.equals("HEALTH?")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
-                    if (mc != null) mc.execute(() -> publishSquadTelemetry(mc));
+                    if (mc != null) mc.execute(() -> {
+                        publishDoctorHealth(mc);
+                        publishSquadTelemetry(mc);
+                    });
                 } else if (line.startsWith("RESCUE_HOLD|")) {
                     remoteRescueHold = line.endsWith("|1");
                 } else if (line.startsWith("COOLDOWN|")) {
@@ -1727,6 +1737,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static long tacticalHudOfflineTimeoutMillis() { return Math.max(6500L, tacticalHostRefreshMillis * 3L + 1000L); }
+
+    private static void publishDoctorHealth(MinecraftClient mc) {
+        ClientPlayerEntity player = mc == null ? null : mc.player;
+        if (player == null || !clientSessionAuthenticated || clientConnection == null) return;
+        sendClient(String.format(Locale.ROOT, "DOCTOR_HEALTH|%.1f|%.1f",
+                player.getHealth(), player.getMaxHealth()));
+    }
 
     private static void publishSquadTelemetry(MinecraftClient mc) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
@@ -6649,8 +6666,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.modeSwitchCandidates.clear();
             task.modeSwitchCandidateIndex = 0;
             if ("survival".equals(targetMode)) {
-                task.initialSurvivalModeChecked = true;
-                feedback("Сервер не принял команды /gamemode survival, /gamemode 0, /gm 0 или /gm survival. Продолжаю без принудительной смены режима.", "yellow");
+                feedback("Doctor остановлен: сервер не подтвердил переключение в Survival. Бросать зелья из неподтверждённого режима нельзя.", "red");
+                finishPostRescueHealing(mc, "Лечение отменено: не удалось подтвердить Survival.");
+                return true;
             } else if ("creative".equals(targetMode)) {
                 task.creativeRefillPending = false;
                 feedback("Сервер не подтвердил Creative. Автоматическое пополнение пропущено.", "yellow");
@@ -6951,17 +6969,22 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         float reportedMax = -1.0f;
         for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)) {
-            if (peer.shareTelemetry && peer.lastTelemetryAt > 0L && now - peer.lastTelemetryAt <= 5000L) reportedMax = peer.maxHealth;
-            else if (peer.shareTelemetry && now - peer.lastHealthQueryAt >= 2000L) {
+            if (peer.lastDoctorHealthAt > 0L && now - peer.lastDoctorHealthAt <= 5000L)
+                reportedMax = peer.doctorMaxHealth;
+            if (now - peer.lastHealthQueryAt >= 2000L) {
                 peer.lastHealthQueryAt = now;
-                peer.connection.writeLine("HEALTH?");
+                try { peer.connection.writeLine("HEALTH?"); } catch (Exception ignored) { }
             }
             break;
         }
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
-        if (target.getHealth() >= maxHealth - 0.1f && !task.postHealingRefillInProgress) {
+        task.lastKnownMaxHealth = maxHealth;
+        float healingGoal = maxHealth * 0.90f;
+        if (target.getHealth() >= healingGoal && !task.postHealingRefillInProgress) {
             task.allowPostHealingRefill = true;
-            finishPostRescueHealing(mc, "Здоровье " + task.targetName + " восстановлено (" + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/" + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP).");
+            finishPostRescueHealing(mc, "Doctor: здоровье " + task.targetName + " восстановлено до "
+                    + String.format(Locale.ROOT, "%.1f", target.getHealth()) + "/"
+                    + String.format(Locale.ROOT, "%.1f", maxHealth) + " HP (цель 90%).");
             return healingTask == null;
         }
         if (now < task.nextActionAt) return false;
@@ -7264,17 +7287,25 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         task.potionCountBeforeGive = countRegenerationThrowPotions(player);
-        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + amount);
+        int instantHealthAmount = Math.max(1, amount / 2);
+        int regenerationAmount = Math.max(0, amount - instantHealthAmount);
+        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_healing\"}] " + instantHealthAmount);
+        if (regenerationAmount > 0)
+            mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + regenerationAmount);
         task.creativePhase = 2; task.creativePhaseStartedAt = now;
-        feedback("Проверяю выдачу " + amount + " лечебных зелий...", "aqua");
+        feedback("Запрашиваю взрывные зелья Лечения II и Регенерации II...", "aqua");
     }
 
-    private static boolean isRegenerationThrowPotion(ItemStack stack) {
-        if (stack.isEmpty() || (!stack.isOf(Items.SPLASH_POTION) && !stack.isOf(Items.LINGERING_POTION))) return false;
+    private static boolean isDoctorThrowPotion(ItemStack stack) {
+        if (stack.isEmpty() || !stack.isOf(Items.SPLASH_POTION)) return false;
         PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
         if (contents == null) return false;
-        for (StatusEffectInstance effect : contents.getEffects())
-            if (effect.getEffectType().equals(StatusEffects.REGENERATION)) return true;
+        for (StatusEffectInstance effect : contents.getEffects()) {
+            boolean strongHealing = effect.getAmplifier() >= 1
+                    && (effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
+                    || effect.getEffectType().equals(StatusEffects.REGENERATION));
+            if (strongHealing) return true;
+        }
         return false;
     }
 
@@ -7282,23 +7313,25 @@ public final class AutoFarexPull implements ClientModInitializer {
         int total = 0;
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (isRegenerationThrowPotion(stack)) total += stack.getCount();
+            if (isDoctorThrowPotion(stack)) total += stack.getCount();
         }
         return total;
     }
 
     private static int findRegenerationThrowPotion(ClientPlayerEntity player) {
-        // Prefer splash potions over lingering potions: they deliver the effect
-        // immediately and do not leave a cloud that can affect unrelated players.
+        // Instant Health II is preferred for immediate recovery; Regeneration II
+        // remains a supported fallback. Only splash variants are thrown.
+        int regenerationFallback = -1;
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
             ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isOf(Items.SPLASH_POTION) && isRegenerationThrowPotion(stack)) return slot;
+            if (!isDoctorThrowPotion(stack)) continue;
+            PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+            if (contents != null && contents.getEffects().stream()
+                    .anyMatch(effect -> effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
+                            && effect.getAmplifier() >= 1)) return slot;
+            if (regenerationFallback < 0) regenerationFallback = slot;
         }
-        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
-            ItemStack stack = player.getInventory().getStack(slot);
-            if (stack.isOf(Items.LINGERING_POTION) && isRegenerationThrowPotion(stack)) return slot;
-        }
-        return -1;
+        return regenerationFallback;
     }
 
     private static void finishPostRescueHealing(MinecraftClient mc, String message) {
@@ -7814,6 +7847,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
 
         int throwsUsed;
+        float lastKnownMaxHealth = -1.0f;
         boolean threwPotion;
         HealingTask(String targetName, UUID targetUuid, ClientPlayerEntity player) {
             this.targetName = targetName;
@@ -7866,7 +7900,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile double pearlTrajectoryVelocityY;
         volatile String pearlTrajectoryCandidateId = "-";
         volatile long pingMillis = -1L, lastPingAt;
-        volatile long lastHealthQueryAt;
+        volatile long lastHealthQueryAt, lastDoctorHealthAt;
+        volatile float doctorHealth = -1.0f, doctorMaxHealth = -1.0f;
         volatile boolean shareTelemetry = true;
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
