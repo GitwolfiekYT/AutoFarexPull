@@ -7912,6 +7912,23 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void requestCreativePotionRefill(MinecraftClient mc, HealingTask task, long now) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || mc.getNetworkHandler() == null) { task.creativePhase = 0; return; }
+        int existingPotions = countRegenerationTwoSplashPotions(player);
+        int neededPotions = Math.max(0, postPullCreativeRefillCount - existingPotions);
+        if (neededPotions == 0) {
+            feedback("Запас Regeneration II уже достиг заданного количества; лишние зелья не выдаю.", "green");
+            task.creativeRefillPending = false;
+            String returnMode = task.creativePhaseAfterRefillMode == null
+                    ? "survival" : task.creativePhaseAfterRefillMode;
+            task.creativePhase = 0;
+            if (!returnMode.equals(currentGameModeCommand(player))) {
+                beginHealingModeSwitch(mc, task, returnMode);
+                task.creativePhase = 3;
+                task.creativePhaseStartedAt = now;
+            } else if (task.postHealingRefillInProgress) {
+                finishPostRescueHealing(mc, task.postHealingFinishMessage);
+            }
+            return;
+        }
         int emptySlots = countEmptyMainInventorySlots(player);
         // Keep one empty slot reserved for the main hand even if /give inserts the
         // first potion into the selected hotbar slot.
@@ -7928,7 +7945,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Smart Inventory: освободил дополнительный слот под лечебное зелье, сохранив пустую ведущую руку.", "yellow");
             }
         }
-        int amount = Math.min(postPullCreativeRefillCount, Math.max(0, emptySlots - 1));
+        int amount = Math.min(neededPotions, Math.max(0, emptySlots - 1));
         if (amount <= 0) {
             feedback("Creative разрешён, но нет свободного места для зелий с сохранением пустой ведущей руки.", "yellow");
             task.creativeRefillPending = false;
