@@ -4169,7 +4169,6 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     
 
-        public static void onServerReconnectHubSuggestions(int completionId, Suggestions suggestions) { }
 
     
 
