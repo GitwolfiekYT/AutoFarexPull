@@ -2011,6 +2011,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (locationWatchdogEnabled) tickReturnToAnchor(mc);
         else if (returningToAnchor) abortReturn(mc);
         tickRescueNavigation(mc);
+        // Doctor owns an independent tick lifecycle. A navigation reset, Anchor
+        // recovery, or transient RescueNavigation replacement must never freeze healing.
+        if (healingTask != null && tickPostRescueHealing(mc)) {
+            RescueNavigation healingNav = rescueNavigation;
+            if (healingNav != null && healingNav.waitingForHealing) {
+                healingNav.waitingForHealing = false;
+                beginRescueReturn(mc, healingNav);
+            }
+        }
         tickPendingHealingModeRestore(mc);
         tickHomeRecovery(mc);
         trackHomeRecoveryTrigger(mc);
@@ -6910,13 +6919,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
-        if (nav.waitingForHealing) {
-            if (tickPostRescueHealing(mc)) {
-                nav.waitingForHealing = false;
-                beginRescueReturn(mc, nav);
-            }
-            return;
-        }
+        // Post-rescue Doctor is ticked independently from navigation in the main client loop.
+        if (nav.waitingForHealing) return;
         if (discardRetreatTicks > 0) {
             // A rescue request takes priority over the short inventory discard retreat.
             discardRetreatTicks = 0;
