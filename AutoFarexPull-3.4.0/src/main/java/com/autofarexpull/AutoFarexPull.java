@@ -2097,7 +2097,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (mc.getNetworkHandler() == null) {
-            clearPendingLobbyRoute();
+
             markHomeRecoveryPositionHandled(mc);
             locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
             feedback("Home Recovery приостановлен: сетевое соединение недоступно. Продолжу после переподключения.", "yellow");
@@ -2141,7 +2141,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Повторный TAB-запрос /home подавлен: использую ранее подтверждённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
-                clearPendingLobbyRoute();
+
                 markHomeRecoveryPositionHandled(mc);
                 locationWatchdogNextRecoveryAt = requestNow + 120_000L;
                 feedback("Повторный TAB-запрос /home подавлен на 2 минуты. Не отправляю неизвестные или числовые имена домов.", "red");
@@ -2165,7 +2165,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Серверные TAB-подсказки недоступны. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
-                clearPendingLobbyRoute();
+
                 markHomeRecoveryPositionHandled(mc);
                 feedback("Нет соединения для запроса серверных TAB-подсказок /home.", "red");
             }
@@ -2191,7 +2191,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("Не удалось запросить TAB у сервера. Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
-                clearPendingLobbyRoute();
+
                 markHomeRecoveryPositionHandled(mc);
                 feedback("Ошибка запроса серверных TAB-подсказок: " + e.getMessage(), "red");
             }
@@ -2242,7 +2242,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback(reason + " Пробую сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
         } else {
             homeRecoveryActive = false;
-            clearPendingLobbyRoute();
+
             markHomeRecoveryPositionHandled(mc);
             registerLocationWatchdogFailure(reason + "; сохранённого дома нет");
             feedback(reason + " Сохранённого дома нет — название угадывать не буду.", "red");
@@ -2271,7 +2271,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 feedback("TAB не ответил за 5 секунд. Пробую ранее сохранённый дом /home " + preferredRecoveryHome + ".", "yellow");
             } else {
                 homeRecoveryActive = false;
-                clearPendingLobbyRoute();
+
                 markHomeRecoveryPositionHandled(mc);
                 registerLocationWatchdogFailure("TAB не ответил, сохранённого дома нет");
                 feedback("TAB не ответил за 5 секунд, а сохранённого дома нет. Не могу безопасно угадать название /home.", "red");
@@ -2284,7 +2284,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (homeRecoveryIndex >= homeRecoveryNames.size()) {
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
-            clearPendingLobbyRoute();
+
             markHomeRecoveryPositionHandled(mc);
             registerLocationWatchdogFailure("Ни один дом не совпал с исходной позицией");
             feedback("Ни один дом не совпал с исходной позицией. Перебор завершён без выбора неверного дома.", "red");
@@ -2367,11 +2367,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && canStandAt(mc.world, mc.player.getBlockPos());
         if (sameDimension && exactPosition) {
             homeRecoveryWalkPending = false;
-            rememberPendingLobbyRoute();
-
-
-
-
 
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
@@ -2399,7 +2394,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && Math.abs(actual.z - homeRecoveryTarget.z) <= 24.0
                 && Math.abs(actual.y - homeRecoveryTarget.y) <= 6.0;
         if (walkableOffset) {
-            rememberPendingLobbyRoute();
+
             boolean homeMovedPlayer = homeRecoveryCommandStartPosition != null
                     && actual.squaredDistanceTo(homeRecoveryCommandStartPosition) > 0.25;
             String candidateHome = homeRecoveryNames.get(homeRecoveryIndex);
@@ -4069,6 +4064,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.interactionManager.clickSlot(menu.getScreenHandler().syncId,target.id,Math.max(0,Math.min(1,a.menuButton)),SlotActionType.PICKUP,mc.player);
             hubReplayIndex++;hubReplayWaitStartedAt=0L;return;
         }
+        if (mc.currentScreen instanceof HandledScreen<?>) {
+            releaseHubReplayKeys(mc);
+            if (hubReplayTicksLeft <= 0) hubReplayIndex++;
+            return;
+        }
         if(mc.currentScreen!=null){releaseHubReplayKeys(mc);return;}
         if(hubReplayTicksLeft<=0){
             int selected=Math.max(0,Math.min(8,a.selectedSlot));ItemStack stack=mc.player.getInventory().getStack(selected);
@@ -4123,21 +4123,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         return mc.player.getEntityPos().squaredDistanceTo(trusted) <= 1.0 && canStandAt(mc.world, mc.player.getBlockPos());
     }
 
-    private static String itemDisplayContext(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return "";
-        StringBuilder context = new StringBuilder(stack.getName().getString());
-        var lore = stack.get(DataComponentTypes.LORE);
-        if (lore != null) for (Text line : lore.lines()) context.append(" ").append(line.getString());
-        return context.toString();
-    }
+    
 
     
 
     
 
-    private static boolean isExplicitSelectorName(ItemStack stack) {
-        return stack != null && !stack.isEmpty() && isExplicitSelectorName(itemDisplayContext(stack));
-    }
+    
 
     private static boolean isExplicitSelectorName(String name) {
         String value = name.toLowerCase(Locale.ROOT);
@@ -4155,9 +4147,9 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     
 
-        private static void clearPendingLobbyRoute() { }
+        
 
-        private static void rememberPendingLobbyRoute() { }
+        
 
     
 
