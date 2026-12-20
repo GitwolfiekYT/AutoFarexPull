@@ -238,6 +238,7 @@ public final class HubSessionRecorder {
         event.action = action.name();
         event.item = itemId(stack);
         event.count = stack.getCount();
+        event.label = stack.isEmpty() ? "" : stack.getName().getString();
         addEvent(event);
     }
 
@@ -461,7 +462,7 @@ public final class HubSessionRecorder {
                 return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
-            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()) return false;
+            if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()\n                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;
             SlotActionType action;
             try { action = SlotActionType.valueOf(event.action); }
             catch (Exception ignored) { return false; }
@@ -660,7 +661,7 @@ public final class HubSessionRecorder {
         out.writeByte(e.type); out.writeInt(e.tick); out.writeInt(e.mask);
         out.writeFloat(e.yaw); out.writeFloat(e.pitch);
         out.writeDouble(e.x); out.writeDouble(e.y); out.writeDouble(e.z);
-        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler));
+        out.writeUTF(n(e.dimension)); out.writeUTF(n(e.screen)); out.writeUTF(n(e.handler)); out.writeUTF(n(e.label));
         out.writeInt(e.slot); out.writeInt(e.button); out.writeUTF(n(e.action));
         out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.hand));
         out.writeUTF(n(e.face)); out.writeUTF(n(e.block));
@@ -672,7 +673,7 @@ public final class HubSessionRecorder {
         e.type = in.readByte(); e.tick = in.readInt(); e.mask = in.readInt();
         e.yaw = in.readFloat(); e.pitch = in.readFloat();
         e.x = in.readDouble(); e.y = in.readDouble(); e.z = in.readDouble();
-        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF();
+        e.dimension = in.readUTF(); e.screen = in.readUTF(); e.handler = in.readUTF(); e.label = in.readUTF();
         e.slot = in.readInt(); e.button = in.readInt(); e.action = in.readUTF();
         e.item = in.readUTF(); e.count = in.readInt(); e.hand = in.readUTF();
         e.face = in.readUTF(); e.block = in.readUTF();
@@ -695,7 +696,7 @@ public final class HubSessionRecorder {
         int type, tick, mask, slot = -1, button, count;
         float yaw, pitch;
         double x, y, z, hitX, hitY, hitZ;
-        String dimension = "", screen = "", handler = "", action = "", item = "minecraft:air";
+        String dimension = "", screen = "", handler = "", label = "", action = "", item = "minecraft:air";
         String hand = "", face = "", block = "";
     }
 }
