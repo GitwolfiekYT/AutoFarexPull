@@ -216,8 +216,7 @@ public final class HubSessionRecorder {
     public static void recordButtonClick(int syncId, int buttonId) {
         if (!recording || playback) return;
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc == null || mc.player == null || mc.world == null) return;
-        Event event = actionEvent(BUTTON_CLICK, mc);
+        if (mc == null || mc.player == null || mc.world == null\n                || mc.player.currentScreenHandler.syncId != syncId) return;\n        Event event = actionEvent(BUTTON_CLICK, mc);
         event.screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                 ? "none" : mc.currentScreen.getClass().getName();
         event.handler = mc.player.currentScreenHandler.getClass().getName();
@@ -226,7 +225,7 @@ public final class HubSessionRecorder {
     }
 
     public static void recordSlotClick(int syncId, int slotId, int button, SlotActionType action, PlayerEntity player) {
-        if (!recording || playback || player == null || slotId < 0 || slotId >= player.currentScreenHandler.slots.size()) return;
+        if (!recording || playback || player == null || slotId < 0 || slotId >= player.currentScreenHandler.slots.size()\n                || player.currentScreenHandler.syncId != syncId) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
         ItemStack stack = player.currentScreenHandler.getSlot(slotId).getStack();
