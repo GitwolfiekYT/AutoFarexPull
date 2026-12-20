@@ -5686,7 +5686,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static String creativeRestoreCommand(HealingTask task) {
-        String root = task != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
+        String root = task != null && task.creativeCommandUsed != null
+                && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
                 ? task.creativeCommandUsed : "gamemode";
         return root + " " + (task == null ? "survival" : task.originalGameModeCommand);
     }
