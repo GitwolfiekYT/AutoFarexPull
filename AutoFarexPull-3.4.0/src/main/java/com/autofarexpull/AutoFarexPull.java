@@ -7348,20 +7348,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
             } else return false;
         }
-        if (!task.initialSurvivalModeChecked) {
-            if ("survival".equals(currentGameModeCommand(host))) task.initialSurvivalModeChecked = true;
-            else {
-                if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
-                if (tickHealingModeSwitch(mc, task, now)) return false;
-                if (healingTask != task) return true;
-            }
-        }
+        // Splash healing potions are usable in both Survival and Creative.
+        // Do not block Doctor behind an optional /gamemode permission check.
+        task.initialSurvivalModeChecked = true;
         if (task.modeSwitchTarget != null) {
             if (tickHealingModeSwitch(mc, task, now)) return false;
             if (healingTask != task) return true;
         }
-        PlayerEntity target = task.targetUuid == null ? null
+        PlayerEntity target = task.targetUuid != null && task.targetUuid.equals(host.getUuid()) ? host
+                : task.targetUuid == null ? null
                 : mc.world.getPlayers().stream().filter(p -> p.getUuid().equals(task.targetUuid)).findFirst().orElse(null);
+        if (target == null && task.targetName.equalsIgnoreCase(host.getGameProfile().name())) {
+            target = host;
+            task.targetUuid = host.getUuid();
+        }
         if (target == null && task.targetUuid == null) {
             target = mc.world.getPlayers().stream()
                     .filter(p -> p.getGameProfile().name().equalsIgnoreCase(task.targetName))
@@ -7478,7 +7478,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.creativeProbeAttempted = true;
             if (mc.getNetworkHandler() != null) {
                 task.creativePhaseStartedAt = now;
-                task.creativePhaseAfterRefillMode = "survival";
+                task.creativePhaseAfterRefillMode = desiredHealingRestoreMode(task);
                 task.creativeRefillPending = true;
                 if (host.isCreative()) {
                     task.creativeRefillPending = false;
