@@ -222,6 +222,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
+    private static final ItemStack[] previousArmorStacks = {ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY};
     private static int brokenArmorMask;
     private static long brokenArmorDetectedAt;
     private static final EquipmentSlot[] ARMOR_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
@@ -1645,7 +1646,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (HOST_RUNNING.get() && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) tickSmartInventory(mc, player);
-        if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) Arrays.fill(previousArmorPresent, false);
+        if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) {
+            Arrays.fill(previousArmorPresent, false);
+            Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
+        }
         else checkArmorBreakRescue(player);
         if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
@@ -2209,6 +2213,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         return value + Math.min(120.0, Math.log1p(stack.getCount()) * 18.0);
     }
 
+    private static boolean armorStackStillInInventory(ClientPlayerEntity player, ItemStack previous) {
+        if (player == null || previous == null || previous.isEmpty()) return false;
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
+            ItemStack candidate = player.getInventory().getStack(slot);
+            if (!candidate.isEmpty() && ItemStack.areItemsAndComponentsEqual(candidate, previous)
+                    && candidate.getCount() >= previous.getCount()) return true;
+        }
+        return false;
+    }
+
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
         boolean armorBroke = false;
         long now = System.currentTimeMillis();
@@ -2221,7 +2235,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             boolean present = !current.isEmpty();
             int bit = 1 << slot;
             if (previousArmorPresent[slot] && !present && previousArmorMaxDamage[slot] > 0
-                    && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1) {
+                    && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1
+                    && !armorStackStillInInventory(player, previousArmorStacks[slot])) {
                 brokenArmorMask |= bit;
                 brokenArmorDetectedAt = now;
                 if (armorBreakRescueEnabled) armorBroke = true;
@@ -2230,6 +2245,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 brokenArmorMask &= ~bit;
             }
             previousArmorPresent[slot] = present;
+            previousArmorStacks[slot] = present ? current.copy() : ItemStack.EMPTY;
             previousArmorDamage[slot] = present ? current.getDamage() : 0;
             previousArmorMaxDamage[slot] = present ? current.getMaxDamage() : 0;
         }
@@ -4251,6 +4267,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     stasisWarningRepeatMillis = 60_000L;
                     stasisWarningVisibleUntil = 0L;
                     Arrays.fill(previousArmorPresent, false);
+                    Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
                     if (clientSessionAuthenticated) sendClient("SHARE|1");
                 }
                 case "host" -> {
@@ -4530,6 +4547,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 armorBreakRescueEnabled = !armorBreakRescueEnabled;
                 button.setMessage(armorBreakLabel());
                 Arrays.fill(previousArmorPresent, false);
+                Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
                 savePersistentSettings();
             }).dimensions(center - 145, 290, 290, 20).build());
         }
