@@ -405,8 +405,9 @@ public final class HubSessionRecorder {
             } else if (++playbackEndWaitTicks > 200) {
                 stopPlayback(mc, true, "Маршрут закончился, но Host Anchor не достигнут за 10 секунд. Нужен Home Recovery.");
             }
-            // Keep the final recorded movement state active briefly so Farex can settle
-            // onto the Host Anchor instead of failing on the tick after the last frame.
+            // Keep the final movement state active briefly so Farex can settle onto
+            // the Host Anchor, but never keep mining after the recorded route ends.
+            mc.options.attackKey.setPressed(false);
             return;
         }
 
