@@ -1250,8 +1250,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         Set<String> observers = relay.busPeerRooms();
         if (observers.isEmpty()) return;
         String queryId = UUID.randomUUID().toString().replace("-", "");
+        String candidateId = peer.pearlTrajectoryExpected ? peer.pearlTrajectoryCandidateId : "-";
         PearlObserverQuery query = new PearlObserverQuery(queryId, peer.name, scope, serverHash, dimension,
-                peer.pearlStatus, peer.stasis, peer.pearlPos, now, observers);
+                peer.pearlStatus, peer.stasis, peer.pearlPos, candidateId, now, observers);
         PEARL_OBSERVER_QUERIES.put(peer.name, query);
         lastPearlObserverQueryAt.put(peer.name, now);
         lastPearlObserverQueryGlobalAt = now;
@@ -2843,16 +2844,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         + query.serverHash + "|" + query.queryId + "|" + hostRelayRoom + "|" + query.peerName
                         + "|" + query.dimension + "|" + query.stasis.getX() + "|" + query.stasis.getY()
                         + "|" + query.stasis.getZ() + "|" + candidate.x + "|" + candidate.y + "|"
-                        + candidate.z + "|" + queryHasCandidate;
+                        + candidate.z + "|" + queryHasCandidate + "|" + query.candidateId;
                 RelayHostTransport relay = relayHostTransport;
                 if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), verify, outer[0]);
                 continue;
             }
 
-            if (event.length == 15 && "AFP_PEARL_VERIFY_QUERY_V1".equals(event[0])) {
+            if ((event.length == 15 || event.length == 16) && "AFP_PEARL_VERIFY_QUERY_V1".equals(event[0])) {
                 int sx, sy, sz;
                 double px, py, pz;
                 boolean hasCandidate;
+                String expectedPearlId = event.length == 16 ? event[15] : "-";
+                if (!"-".equals(expectedPearlId) && !expectedPearlId.matches("[0-9a-fA-F-]{36}")) continue;
                 try {
                     sx = Integer.parseInt(event[8]); sy = Integer.parseInt(event[9]); sz = Integer.parseInt(event[10]);
                     px = Double.parseDouble(event[11]); py = Double.parseDouble(event[12]); pz = Double.parseDouble(event[13]);
@@ -2883,7 +2886,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
                             net.minecraft.entity.Entity owner = pearl.getOwner();
                             return owner != null && owner.getName().getString().equalsIgnoreCase(ownerName)
-                                    && pearl.getPos().squaredDistanceTo(candidate) <= 0.75;
+                                    && pearl.getPos().squaredDistanceTo(candidate) <= 0.75
+                                    && ("-".equals(expectedPearlId) || pearl.getUuid().toString().equals(expectedPearlId));
                         });
                         if (!matches.isEmpty()) {
                             status = "READY";
@@ -2932,6 +2936,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         : peer.pearlPos != null && peer.pearlPos.squaredDistanceTo(query.candidate) <= 4.0);
                 if (peer != null && query.sourceStatus.equals(peer.pearlStatus) && Objects.equals(peer.stasis, query.stasis)
                         && sameCandidate && query.serverHash.equals(pearlServerFingerprint(mc))) {
+                    if ("READY".equals(status) && !"-".equals(query.candidateId)
+                            && !observedPearlId.equals(query.candidateId)) status = "UNKNOWN";
                     if (peer.pearlTrajectoryExpected && "READY".equals(status)
                             && !observedPearlId.equals(peer.pearlTrajectoryCandidateId)) status = "UNKNOWN";
                     peer.remotePearlStatus = status;
@@ -6896,16 +6902,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         })), false); });
     }
     private static final class PearlObserverQuery {
-        final String queryId, peerName, scopeHash, serverHash, dimension, sourceStatus;
+        final String queryId, peerName, scopeHash, serverHash, dimension, sourceStatus, candidateId;
         final BlockPos stasis;
         final Vec3d candidate;
         final long startedAt;
         final Set<String> expectedRooms;
         volatile String chosenRoom;
         PearlObserverQuery(String queryId, String peerName, String scopeHash, String serverHash, String dimension,
-                           String sourceStatus, BlockPos stasis, Vec3d candidate, long startedAt, Set<String> expectedRooms) {
+                           String sourceStatus, BlockPos stasis, Vec3d candidate, String candidateId,
+                           long startedAt, Set<String> expectedRooms) {
             this.queryId = queryId; this.peerName = peerName; this.scopeHash = scopeHash; this.serverHash = serverHash;
-            this.dimension = dimension; this.sourceStatus = sourceStatus; this.stasis = stasis.toImmutable(); this.candidate = candidate;
+            this.dimension = dimension; this.sourceStatus = sourceStatus; this.stasis = stasis.toImmutable();
+            this.candidate = candidate; this.candidateId = candidateId;
             this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
         }
     }
