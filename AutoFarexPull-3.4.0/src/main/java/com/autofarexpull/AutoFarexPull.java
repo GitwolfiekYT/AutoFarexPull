@@ -6579,6 +6579,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         if ("survival".equals(targetMode)) {
             if (survivalCommandHint != null && Objects.equals(survivalCommandHintServerHash, serverHash))
                 addUniqueModeCommand(task, survivalCommandHint);
+            if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
+                    && Objects.equals(creativeCommandHintServerHash, serverHash)) {
+                addUniqueModeCommand(task, creativeCommandHint + " 0");
+                addUniqueModeCommand(task, creativeCommandHint + " survival");
+            }
             addUniqueModeCommand(task, "gamemode survival");
             addUniqueModeCommand(task, "gamemode 0");
             addUniqueModeCommand(task, "gm 0");
@@ -6586,11 +6591,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         } else if ("creative".equals(targetMode)) {
             if (creativeModeCommandHint != null && Objects.equals(creativeModeCommandHintServerHash, serverHash))
                 addUniqueModeCommand(task, creativeModeCommandHint);
-            if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed))
+            if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)) {
                 addUniqueModeCommand(task, task.creativeCommandUsed + " creative");
+                addUniqueModeCommand(task, task.creativeCommandUsed + " 1");
+            }
             if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
-                    && Objects.equals(creativeCommandHintServerHash, serverHash))
+                    && Objects.equals(creativeCommandHintServerHash, serverHash)) {
                 addUniqueModeCommand(task, creativeCommandHint + " creative");
+                addUniqueModeCommand(task, creativeCommandHint + " 1");
+            }
             addUniqueModeCommand(task, "gamemode creative");
             addUniqueModeCommand(task, "gm creative");
             addUniqueModeCommand(task, "gamemode 1");
@@ -7068,6 +7077,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return healingTask == null;
             }
         }
+        // Never throw from Creative/Adventure: verify Survival immediately before
+        // selecting and using a splash potion, including after any refill transition.
+        if (!"survival".equals(currentGameModeCommand(host))) {
+            if (task.modeSwitchTarget == null) beginHealingModeSwitch(mc, task, "survival");
+            if (task.modeSwitchTarget != null && tickHealingModeSwitch(mc, task, now)) return false;
+            if (healingTask != task) return true;
+            if (!"survival".equals(currentGameModeCommand(host))) return false;
+        }
         int potionSlot = findRegenerationThrowPotion(host);
         if (potionSlot < 0 && postPullCreativeRefillEnabled && !task.creativeProbeAttempted) {
             task.creativeProbeAttempted = true;
@@ -7228,22 +7245,23 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             String command = task.creativeCommandCandidates.get(task.creativeCandidateIndex);
-            boolean creativeSuggested = suggestions != null && suggestions.getList().stream()
+            String modeArgument = suggestions == null ? null : suggestions.getList().stream()
                     .map(value -> value.getText().trim().toLowerCase(Locale.ROOT))
-                    .anyMatch(value -> value.equals("creative") || value.startsWith("creative "));
-            if (creativeSuggested) {
+                    .filter(value -> value.equals("creative") || value.equals("1"))
+                    .findFirst().orElse(null);
+            if (modeArgument != null) {
                 task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
                 task.creativeCommandAttempted = true;
                 task.creativeCommandUsed = command;
                 creativeCommandHint = command;
                 creativeCommandHintServerHash = pearlServerFingerprint(mc);
-                creativeModeCommandHint = command + " creative";
+                creativeModeCommandHint = command + " " + modeArgument;
                 creativeModeCommandHintServerHash = creativeCommandHintServerHash;
                 savePersistentSettings();
                 task.creativePhase = 1;
                 task.creativePhaseStartedAt = System.currentTimeMillis();
-                mc.getNetworkHandler().sendChatCommand(command + " creative");
-                feedback("Сервер предложил /" + command + " creative. Проверяю фактическую смену режима; до подтверждения инвентарь не изменяю.", "aqua");
+                mc.getNetworkHandler().sendChatCommand(creativeModeCommandHint);
+                feedback("Сервер предложил /" + creativeModeCommandHint + ". Проверяю фактическую смену режима; до подтверждения инвентарь не изменяю.", "aqua");
             } else {
                 task.creativeCandidateIndex++;
                 requestCreativeArgumentSuggestions(mc, task);
@@ -7860,7 +7878,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.restoreToCreative = this.originalCreativeMode || (creativeModePreviouslyObserved
                     && Objects.equals(creativeModeKnownServerHash, pearlServerFingerprint(mc)));
             this.originalGameModeCommand = currentGameModeCommand(player);
-            this.initialSurvivalModeChecked = !this.originalCreativeMode;
+            this.initialSurvivalModeChecked = "survival".equals(currentGameModeCommand(player));
             this.nextActionAt = System.currentTimeMillis() + 700L;
         }
     }
