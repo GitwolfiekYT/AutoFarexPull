@@ -281,6 +281,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean homeRecoveryCooldownPending;
     private static long homeRecoveryCommandStartedAt;
     private static final Map<String, Long> HOME_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+    private static volatile CooldownQuorum activeCooldownQuorum;
+    private static long lastCooldownQuorumQueryAt;
     private static final Pattern HOME_COOLDOWN_DURATION = Pattern.compile("(?i)(\\d{1,4})\\s*(seconds?|secs?|s|minutes?|mins?|m|секунд\\w*|сек\\.?|минут\\w*|мин\\.?)");
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
@@ -2526,7 +2528,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
             String[] outer = queued.split("\\|", 3);
             if (outer.length != 3 || outer[0].equals(hostRelayRoom)) continue;
-            String[] event = outer[2].split("\\|", 6);
+            String[] event = outer[2].split("\\|", 8);
             String dedupe = outer[0] + ":" + outer[1];
             if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
             long timestamp;
@@ -2535,6 +2537,35 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (timestamp < now - 30_000L || timestamp > now + 30_000L) continue;
             String expectedScope = relayServerScopeHash();
             if (expectedScope == null) continue;
+
+            if (event.length == 6 && "AFP_HOME_COOLDOWN_QUERY_V1".equals(event[0])) {
+                if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
+                        || !event[4].matches("[A-Za-z0-9_-]{8,64}")
+                        || !event[5].equals(outer[0]) || hostRelayRoom == null) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                long cachedUntil = HOME_COOLDOWN_UNTIL.getOrDefault(event[3], 0L);
+                if (cachedUntil <= now || cachedUntil - now > 86_401_000L) cachedUntil = 0L;
+                String report = "AFP_HOME_COOLDOWN_REPORT_V1|" + now + "|" + expectedScope
+                        + "|" + event[3] + "|" + event[4] + "|" + cachedUntil + "|" + event[5];
+                RelayHostTransport relay = relayHostTransport;
+                if (relay != null) relay.publishGlobalEventToRoom(UUID.randomUUID().toString().replace("-", ""), report, outer[0]);
+                continue;
+            }
+
+            if (event.length == 7 && "AFP_HOME_COOLDOWN_REPORT_V1".equals(event[0])) {
+                CooldownQuorum quorum = activeCooldownQuorum;
+                long reportedUntil;
+                try { reportedUntil = Long.parseLong(event[5]); } catch (NumberFormatException ignored) { continue; }
+                if (quorum == null || now - quorum.startedAt > 4000L || !event[4].equals(quorum.queryId)
+                        || !event[6].equals(hostRelayRoom) || !quorum.scopeHash.equals(event[2])
+                        || !quorum.serverHash.equals(event[3]) || !quorum.expectedRooms.contains(outer[0])
+                        || reportedUntil < 0L || (reportedUntil > now && reportedUntil - now > 86_401_000L)) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                trimRelayGlobalEventSeen();
+                quorum.reports.putIfAbsent(outer[0], reportedUntil);
+                continue;
+            }
 
             if ((event.length == 4 && "AFP_HOME_COOLDOWN_V1".equals(event[0]))
                     || (event.length == 5 && "AFP_HOME_COOLDOWN_V2".equals(event[0]))) {
@@ -2575,7 +2606,53 @@ public final class AutoFarexPull implements ClientModInitializer {
             broadcastHostAlertFromRelay("[" + event[4] + "] Тревога от Host " + sourceName
                     + " (комната " + outer[0] + "): " + message);
         }
+        finishSharedHomeCooldownQuorum(now);
+        if (activeCooldownQuorum == null && now - lastCooldownQuorumQueryAt >= 60_000L) {
+            RelayHostTransport relay = relayHostTransport;
+            if (relay != null && relay.busPeerCount() > 0) {
+                String scope = relayServerScopeHash();
+                String serverHash = pearlServerFingerprint(mc);
+                Set<String> peers = relay.busPeerRooms();
+                if (scope != null && serverHash != null && !peers.isEmpty() && hostRelayRoom != null) {
+                    CooldownQuorum quorum = new CooldownQuorum(UUID.randomUUID().toString().replace("-", ""),
+                            scope, serverHash, now, peers);
+                    activeCooldownQuorum = quorum;
+                    lastCooldownQuorumQueryAt = now;
+                    String query = "AFP_HOME_COOLDOWN_QUERY_V1|" + now + "|" + scope + "|" + serverHash
+                            + "|" + quorum.queryId + "|" + hostRelayRoom;
+                    relay.publishGlobalEvent(quorum.queryId, query);
+                }
+            }
+        }
     }
+
+    private static void finishSharedHomeCooldownQuorum(long now) {
+        CooldownQuorum quorum = activeCooldownQuorum;
+        if (quorum == null || now - quorum.startedAt < 2500L) return;
+        activeCooldownQuorum = null;
+        int required = quorum.expectedRooms.size() / 2 + 1;
+        long bestExpiry = 0L;
+        int bestVotes = 0;
+        for (long candidate : quorum.reports.values()) {
+            if (candidate <= now) continue;
+            int votes = 0;
+            long latest = candidate;
+            for (long report : quorum.reports.values()) {
+                if (report > now && Math.abs(report - candidate) <= 5000L) {
+                    votes++;
+                    latest = Math.max(latest, report);
+                }
+            }
+            if (votes > bestVotes) { bestVotes = votes; bestExpiry = latest; }
+        }
+        if (bestVotes >= required && quorum.serverHash.equals(pearlServerFingerprint(MinecraftClient.getInstance()))
+                && mergeHomeCooldown(quorum.serverHash, bestExpiry)) {
+            String frame = "COOLDOWN|" + quorum.serverHash + "|" + bestExpiry;
+            for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
+            feedback("Подтвердил задержку /home по большинству уникальных AFP Host-комнат (" + bestVotes + "/" + quorum.expectedRooms.size() + ").", "aqua");
+        }
+    }
+
     private static String ensureRelayIdentity() throws IOException {
         if (relayRoomCode == null || relayOwnerToken == null) {
             relayRoomCode = newRoomCode();
@@ -2774,19 +2851,25 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
         }
+        Set<String> busPeerRooms() { return Set.copyOf(busPeerKeys.keySet()); }
+        int busPeerCount() { return busPeerKeys.size(); }
+
         void publishGlobalEvent(String eventId, String plaintext) {
+            for (String targetRoom : busPeerKeys.keySet()) publishGlobalEventToRoom(eventId, plaintext, targetRoom);
+        }
+
+        void publishGlobalEventToRoom(String eventId, String plaintext, String targetRoom) {
             WebSocket socket = ws;
+            PublicKey recipient = busPeerKeys.get(targetRoom);
             if (socket == null || socket.isOutputClosed() || busKeyPair == null || busScope == null
-                    || hostRelayRoom == null || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}")
+                    || hostRelayRoom == null || targetRoom == null || !targetRoom.matches("[A-Z0-9]{4,16}")
+                    || recipient == null || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}")
                     || plaintext == null || plaintext.isBlank() || plaintext.length() > 2000) return;
-            for (Map.Entry<String, PublicKey> entry : busPeerKeys.entrySet()) {
-                String targetRoom = entry.getKey();
-                try {
-                    byte[] encrypted = encryptForRoom(eventId, targetRoom, entry.getValue(), plaintext);
-                    String encoded = Base64.getEncoder().encodeToString(encrypted);
-                    socket.sendText("BUS|" + eventId + "|" + targetRoom + "|" + encoded, true);
-                } catch (Exception ignored) { }
-            }
+            try {
+                byte[] encrypted = encryptForRoom(eventId, targetRoom, recipient, plaintext);
+                String encoded = Base64.getEncoder().encodeToString(encrypted);
+                socket.sendText("BUS|" + eventId + "|" + targetRoom + "|" + encoded, true);
+            } catch (Exception ignored) { }
         }
 
         private byte[] encryptForRoom(String eventId, String targetRoom, PublicKey recipientKey, String plaintext) throws Exception {
@@ -5680,6 +5763,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             case "light_purple" -> 0xFF55FF; case "yellow" -> 0xFFFF55; default -> 0xAAAAAA;
         })), false); });
     }
+    private static final class CooldownQuorum {
+        final String queryId, scopeHash, serverHash;
+        final long startedAt;
+        final Set<String> expectedRooms;
+        final Map<String, Long> reports = new ConcurrentHashMap<>();
+        CooldownQuorum(String queryId, String scopeHash, String serverHash, long startedAt, Set<String> expectedRooms) {
+            this.queryId = queryId; this.scopeHash = scopeHash; this.serverHash = serverHash;
+            this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
+        }
+    }
+
     private static final class HealingTask {
         final String targetName;
         final long startedAt = System.currentTimeMillis();
