@@ -150,6 +150,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean armorBreakRescueEnabled;
     private static volatile boolean locationWatchdogEnabled = true;
     private static volatile boolean panicDamageAlertsEnabled = true;
+    private static volatile boolean panicBlockBreakAlertsEnabled = true;
     private static volatile boolean panicLockdownEnabled = true;
     private static volatile boolean rescueHistoryEnabled = true;
     private static volatile boolean postPullHealingEnabled = true;
@@ -168,6 +169,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long anchorNoProgressSince;
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
+    private static long lastPanicBlockAlertAt;
+    private static final Map<BlockPos, PendingBlockBreak> PENDING_PANIC_BLOCK_BREAKS = new HashMap<>();
+    private static final Map<String, Long> PANIC_BLOCK_ALERT_HISTORY = new HashMap<>();
     private static long lastTelemetryPublishAt;
     private static long lastTacticalHeartbeatAt;
     private static volatile boolean tacticalHudEnabled = true;
@@ -1374,10 +1378,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             tickAntiAfkReminder(mc, player);
             float health = player.getHealth();
             if (lastHostHealth >= 0.0f && panicLockdownEnabled && panicDamageAlertsEnabled
-                    && health < lastHostHealth - 0.1f && System.currentTimeMillis() - lastPanicAlertAt > 2500L) {
+                    && health < lastHostHealth - 0.1f && System.currentTimeMillis() - lastPanicAlertAt > 3000L) {
                 lastPanicAlertAt = System.currentTimeMillis();
-                broadcastHostAlert("ВОЗМОЖНАЯ АТАКА: Host получил урон (" + String.format(Locale.ROOT, "%.1f", lastHostHealth)
-                        + " → " + String.format(Locale.ROOT, "%.1f", health) + " HP). Проверьте базу.");
+                broadcastHostAlert("ТРЕВОГА: Host потерял здоровье (" + String.format(Locale.ROOT, "%.1f", lastHostHealth)
+                        + " → " + String.format(Locale.ROOT, "%.1f", health)
+                        + " HP). Источник урона не определён клиентом; возможен урон от окружения или игрока. Проверьте базу.");
             }
             lastHostHealth = health;
         } else if (!HOST_RUNNING.get()) lastHostHealth = -1.0f;
@@ -3217,6 +3222,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
             locationWatchdogEnabled = Boolean.parseBoolean(p.getProperty("host.locationWatchdog", "true"));
             panicDamageAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicDamageAlerts", "true"));
+            panicBlockBreakAlertsEnabled = Boolean.parseBoolean(p.getProperty("host.panicBlockBreakAlerts", "true"));
             panicLockdownEnabled = Boolean.parseBoolean(p.getProperty("host.panicLockdown", "true"));
             spyMode = Boolean.parseBoolean(p.getProperty("spyMode", "false"));
             if (Boolean.parseBoolean(p.getProperty("stasis.set", "false"))) {
@@ -3306,6 +3312,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
             p.setProperty("host.locationWatchdog", Boolean.toString(locationWatchdogEnabled));
             p.setProperty("host.panicDamageAlerts", Boolean.toString(panicDamageAlertsEnabled));
+            p.setProperty("host.panicBlockBreakAlerts", Boolean.toString(panicBlockBreakAlertsEnabled));
             p.setProperty("host.panicLockdown", Boolean.toString(panicLockdownEnabled));
             p.setProperty("spyMode", Boolean.toString(spyMode));
             p.setProperty("stasis.set", Boolean.toString(localStasis != null));
