@@ -3057,8 +3057,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void recordReconnectStateMessage(String rawMessage) {
         if (!reconnectStateDetectionEnabled || rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
-        if (reconnectHubCommandInFlight != null
-                && (lower.contains("lobby") || lower.contains("hub") || lower.contains("лобби") || lower.contains("хаб")))
+        boolean explicitHubConfirmation = lower.contains("already in the hub")
+                || lower.contains("teleported to hub") || lower.contains("sending you to hub")
+                || lower.contains("welcome to the lobby") || lower.contains("you are now in the lobby")
+                || lower.contains("уже в хабе") || lower.contains("перемещ") && (lower.contains("хаб") || lower.contains("лобби"))
+                || lower.contains("телепорт") && (lower.contains("хаб") || lower.contains("лобби"))
+                || lower.contains("добро пожаловать в лобби");
+        if (reconnectHubCommandInFlight != null && explicitHubConfirmation)
             reconnectHubSawLobbyConfirmation = true;
         if (lower.contains("captcha") || lower.contains("капч") || lower.contains("verify that you") || lower.contains("подтвердите, что вы")) {
             setMinecraftReconnectState("CAPTCHA", "Сервер требует капчу или проверку. Автоматические действия остановлены.");
