@@ -4066,7 +4066,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (mc.currentScreen instanceof HandledScreen<?>) {
             releaseHubReplayKeys(mc);
-            if (hubReplayTicksLeft <= 0) hubReplayIndex++;
+            if (hubReplayTicksLeft > 0) {
+                hubReplayTicksLeft--;
+                if (hubReplayTicksLeft <= 0) hubReplayIndex++;
+            } else hubReplayIndex++;
             return;
         }
         if(mc.currentScreen!=null){releaseHubReplayKeys(mc);return;}
@@ -4084,6 +4087,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void tickHubRecovery(MinecraftClient mc,ServerInfo current) {
         if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null)return;
         String address=current.address==null?"":current.address.trim().toLowerCase(Locale.ROOT);
+        if (savedHostServer != null && !savedHostServer.equalsIgnoreCase(address)) return;
         if(savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)&&(hostAnchor==null||hostAnchorDimension==null)){
             Identifier id=Identifier.tryParse(savedHostDimension);if(id!=null){hostAnchor=new Vec3d(savedHostX,savedHostY,savedHostZ);hostAnchorDimension=RegistryKey.of(RegistryKeys.WORLD,id);}
         }
