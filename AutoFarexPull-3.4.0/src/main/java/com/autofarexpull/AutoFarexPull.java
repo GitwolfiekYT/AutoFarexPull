@@ -219,6 +219,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final boolean[] previousArmorPresent = new boolean[4];
     private static final int[] previousArmorDamage = new int[4];
     private static final int[] previousArmorMaxDamage = new int[4];
+    private static int brokenArmorMask;
+    private static long brokenArmorDetectedAt;
     private static final EquipmentSlot[] ARMOR_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     private static long lastAutoPull;
     private static long lastMissingStasisNotice;
@@ -1168,6 +1170,18 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static String localArmorStatus(ClientPlayerEntity player) {
         if (player == null) return "UNKNOWN";
+        long now = System.currentTimeMillis();
+        if (brokenArmorMask != 0 && brokenArmorDetectedAt > 0L && now - brokenArmorDetectedAt >= 180_000L) {
+            brokenArmorMask = 0;
+            brokenArmorDetectedAt = 0L;
+        }
+        if (brokenArmorMask != 0) {
+            boolean replacementDetected = true;
+            for (int slot = 0; slot < 4; slot++) if ((brokenArmorMask & (1 << slot)) != 0
+                    && player.getEquippedStack(ARMOR_SLOTS[slot]).isEmpty()) replacementDetected = false;
+            if (replacementDetected) { brokenArmorMask = 0; brokenArmorDetectedAt = 0L; }
+            else return "Сломана";
+        }
         int present = 0; double worst = 1.0;
         for (EquipmentSlot slot : ARMOR_SLOTS) {
             ItemStack stack = player.getEquippedStack(slot);
@@ -2115,18 +2129,29 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void checkArmorBreakRescue(ClientPlayerEntity player) {
         boolean armorBroke = false;
+        long now = System.currentTimeMillis();
+        if (brokenArmorMask != 0 && brokenArmorDetectedAt > 0L && now - brokenArmorDetectedAt >= 180_000L) {
+            brokenArmorMask = 0;
+            brokenArmorDetectedAt = 0L;
+        }
         for (int slot = 0; slot < 4; slot++) {
             ItemStack current = player.getEquippedStack(ARMOR_SLOTS[slot]);
             boolean present = !current.isEmpty();
-            if (armorBreakRescueEnabled && previousArmorPresent[slot] && !present
-                    && previousArmorMaxDamage[slot] > 0
+            int bit = 1 << slot;
+            if (previousArmorPresent[slot] && !present && previousArmorMaxDamage[slot] > 0
                     && previousArmorDamage[slot] >= previousArmorMaxDamage[slot] - 1) {
-                armorBroke = true;
+                brokenArmorMask |= bit;
+                brokenArmorDetectedAt = now;
+                if (armorBreakRescueEnabled) armorBroke = true;
+            } else if (present && (brokenArmorMask & bit) != 0) {
+                // The exact slot has been re-equipped: the broken-piece marker is cleared.
+                brokenArmorMask &= ~bit;
             }
             previousArmorPresent[slot] = present;
             previousArmorDamage[slot] = present ? current.getDamage() : 0;
             previousArmorMaxDamage[slot] = present ? current.getMaxDamage() : 0;
         }
+        if (brokenArmorMask == 0) brokenArmorDetectedAt = 0L;
         if (!armorBroke) return;
         if (localStasis == null) {
             feedback("Броня сломалась, но точка спасения не задана. Используй /afp stasisat.", "red");
@@ -4406,8 +4431,12 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         private List<SquadStatusEntry> filteredEntries() {
             String query = search == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
+            long now = System.currentTimeMillis();
             return SQUAD_VIEW.values().stream()
                     .filter(entry -> query.isEmpty() || entry.name().toLowerCase(Locale.ROOT).contains(query))
+                    .map(entry -> !entry.online() && "Сломана".equals(entry.armor()) && now - entry.updatedAt() >= 180_000L
+                            ? new SquadStatusEntry(entry.name(), entry.health(), entry.maxHealth(), entry.totems(), "UNKNOWN", entry.pearl(), false, entry.updatedAt())
+                            : entry)
                     .sorted(Comparator.comparing(SquadStatusEntry::online).reversed().thenComparing(SquadStatusEntry::name, String.CASE_INSENSITIVE_ORDER))
                     .toList();
         }
