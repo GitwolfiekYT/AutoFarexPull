@@ -3,6 +3,9 @@ package com.autofarexpull.mixin;
 import com.autofarexpull.HubSessionRecorder;
 import net.minecraft.client.network.ClientPlayerInteractionManager;
 import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.Hand;
@@ -21,6 +24,21 @@ public abstract class ClientPlayerInteractionManagerMixin {
                                                SlotActionType actionType, PlayerEntity player,
                                                CallbackInfo ci) {
         HubSessionRecorder.recordSlotClick(syncId, slotId, button, actionType, player);
+    }
+
+    @Inject(method = "interactEntity", at = @At("RETURN"))
+    private void autofarexpull$recordEntityUse(PlayerEntity player, Entity entity, Hand hand,
+                                                CallbackInfoReturnable<ActionResult> cir) {
+        if (cir.getReturnValue() != null && cir.getReturnValue().isAccepted())
+            HubSessionRecorder.recordEntityUse(entity, hand, entity.getEntityPos(), player, false);
+    }
+
+    @Inject(method = "interactEntityAtLocation", at = @At("RETURN"))
+    private void autofarexpull$recordEntityUseAtLocation(PlayerEntity player, Entity entity,
+                                                          EntityHitResult hit, Hand hand,
+                                                          CallbackInfoReturnable<ActionResult> cir) {
+        if (cir.getReturnValue() != null && cir.getReturnValue().isAccepted())
+            HubSessionRecorder.recordEntityUse(entity, hand, hit.getPos(), player, true);
     }
 
     @Inject(method = "attackBlock", at = @At("HEAD"))
