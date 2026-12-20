@@ -197,6 +197,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
     private static boolean localPearlSawBubble;
+    private static int localPearlBounceCount;
+    private static double localPearlPreviousVelocityY;
     private static volatile boolean stasisWarningEnabled = true;
     private static volatile long stasisWarningRepeatMillis = 60_000L;
     private static final boolean[] previousArmorPresent = new boolean[4];
@@ -988,6 +990,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String scanLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
         if (mc == null || mc.world == null || player == null || localStasis == null) return "UNKNOWN";
         if (!mc.world.isChunkLoaded(localStasis.getX() >> 4, localStasis.getZ() >> 4)) return "UNKNOWN";
+        // A removed/replaced mechanism is not evidence that the pearl is missing.
+        if (!isValidStasisBlock(mc.world.getBlockState(localStasis))) return "UNKNOWN";
         Box search = Box.of(Vec3d.ofCenter(localStasis), 8.0, 8.0, 8.0);
         List<EnderPearlEntity> allPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, search, pearl -> true);
         boolean unresolvedOwner = false;
@@ -1009,18 +1013,31 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!pearl.getUuid().equals(localPearlCandidateId)) {
             localPearlCandidateId = pearl.getUuid(); localPearlCandidatePos = pos;
             localPearlStableSince = now; localPearlSawDescent = false; localPearlSawBubble = false;
+            localPearlBounceCount = 0; localPearlPreviousVelocityY = pearl.getVelocity().y;
         } else {
+            double velocityY = pearl.getVelocity().y;
             if (Math.hypot(pos.x - localPearlCandidatePos.x, pos.z - localPearlCandidatePos.z) > 0.12) {
-                localPearlStableSince = now; localPearlSawBubble = false;
+                localPearlStableSince = now;
+                localPearlSawBubble = false;
+                localPearlSawDescent = false;
+                localPearlBounceCount = 0;
             }
-            if (pearl.getVelocity().y < -0.015) localPearlSawDescent = true;
+            if (velocityY < -0.015) localPearlSawDescent = true;
             BlockPos pearlBlock = BlockPos.ofFloored(pos);
-            if (mc.world.getBlockState(pearlBlock).isOf(Blocks.BUBBLE_COLUMN)
+            boolean inBubble = mc.world.getBlockState(pearlBlock).isOf(Blocks.BUBBLE_COLUMN)
                     || mc.world.getBlockState(pearlBlock.down()).isOf(Blocks.BUBBLE_COLUMN)
-                    || mc.world.getBlockState(pearlBlock.up()).isOf(Blocks.BUBBLE_COLUMN)) localPearlSawBubble = true;
+                    || mc.world.getBlockState(pearlBlock.up()).isOf(Blocks.BUBBLE_COLUMN);
+            if (inBubble) {
+                localPearlSawBubble = true;
+                double previousY = localPearlPreviousVelocityY;
+                if ((previousY > 0.015 && velocityY < -0.015)
+                        || (previousY < -0.015 && velocityY > 0.015)) localPearlBounceCount++;
+            }
+            localPearlPreviousVelocityY = velocityY;
             localPearlCandidatePos = pos;
         }
-        return localPearlSawDescent && localPearlSawBubble && now - localPearlStableSince >= 1500L ? "READY" : "UNKNOWN";
+        return localPearlSawDescent && localPearlSawBubble && localPearlBounceCount >= 2
+                && now - localPearlStableSince >= 1500L ? "READY" : "UNKNOWN";
     }
 
     private static void publishLocalPearlStatus(MinecraftClient mc, ClientPlayerEntity player) {
@@ -1039,8 +1056,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
         if (!mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
         if (!pearlServerFingerprint(mc).equals(peer.pearlServerHash)) return "UNKNOWN";
+        if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)
+                || !isValidStasisBlock(mc.world.getBlockState(peer.stasis))) return "UNKNOWN";
         if ("EMPTY".equals(peer.pearlStatus)) {
-            if (peer.stasis == null || !mc.world.isChunkLoaded(peer.stasis.getX() >> 4, peer.stasis.getZ() >> 4)) return "UNKNOWN";
             Box chamber = Box.of(Vec3d.ofCenter(peer.stasis), 8.0, 8.0, 8.0);
             List<EnderPearlEntity> chamberPearls = mc.world.getEntitiesByClass(EnderPearlEntity.class, chamber, pearl -> true);
             boolean unresolvedOwner = false;
@@ -1054,6 +1072,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!"READY".equals(peer.pearlStatus) || peer.pearlPos == null) return "UNKNOWN";
         BlockPos candidate = BlockPos.ofFloored(peer.pearlPos);
         if (!mc.world.isChunkLoaded(candidate.getX() >> 4, candidate.getZ() >> 4)) return "UNKNOWN";
+        if (peer.pearlPos.squaredDistanceTo(Vec3d.ofCenter(peer.stasis)) > 64.0) return "UNKNOWN";
         Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
