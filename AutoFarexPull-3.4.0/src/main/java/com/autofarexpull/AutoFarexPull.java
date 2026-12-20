@@ -5674,7 +5674,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (int offsetY : new int[]{0, 1, -1}) {
                 BlockPos candidate = center.offset(direction).add(0, offsetY, 0);
                 if (!canStandAt(mc.world, candidate) || goals.contains(candidate)) continue;
-                if (finalApproach && Vec3d.ofCenter(candidate).distanceTo(destination) > 6.0) continue;
+                if (finalApproach && (Vec3d.ofCenter(candidate).distanceTo(destination) > 6.0
+                        || !canSeePlayerFrom(mc.world, host, candidate, target))) continue;
                 goals.add(candidate.toImmutable());
             }
         }
@@ -5693,7 +5694,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean tickHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target, long now) {
         ClientPlayerEntity host = mc == null ? null : mc.player;
         if (host == null || mc.world == null || target == null) return false;
-        if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5) {
+        if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5
+                && canSeePlayerFrom(mc.world, host, host.getBlockPos(), target)) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
             task.approachNavigation = null;
             task.approachTargetPosition = null;
@@ -5815,7 +5817,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (now < task.nextActionAt) return false;
         double distance = host.getEntityPos().distanceTo(target.getEntityPos());
-        if (distance > 6.5) {
+        boolean clearShot = canSeePlayerFrom(mc.world, host, host.getBlockPos(), target);
+        if (distance > 6.5 || !clearShot) {
             if (tickHealingApproach(mc, task, target, now)) return healingTask == null;
         } else {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
@@ -6239,6 +6242,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         var outline = world.getBlockState(target).getOutlineShape(world, target, ShapeContext.absent());
         if (outline.isEmpty()) return Vec3d.ofCenter(target);
         return outline.getBoundingBox().offset(target).getCenter();
+    }
+
+    private static boolean canSeePlayerFrom(World world, ClientPlayerEntity player, BlockPos stand, PlayerEntity target) {
+        if (world == null || player == null || target == null) return false;
+        Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
+        HitResult hit = world.raycast(new RaycastContext(from, target.getEyePos(),
+                RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
+        return hit.getType() == HitResult.Type.MISS;
     }
 
     private static boolean canSeeTargetFrom(World world, ClientPlayerEntity player, BlockPos stand, BlockPos target) {
