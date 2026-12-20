@@ -86,6 +86,16 @@ Status: implementation in progress. This document is the acceptance checklist fo
 - Deduplicate bursts, rate-limit alerts and provide manual /afp panic.
 - Relay bus payloads must be authenticated/encrypted by AFP and scoped to the same server; Relay does not infer or store the event.
 
+### Panic Lockdown — Relay v2 event bus implementation added (uncompiled)
+
+- Relay v2 now exchanges ephemeral X25519 public keys between online Host connections registered to the same SHA-256 server scope. Keys are held only in Relay memory and are removed when a Host disconnects, changes scope, or sends `SCOPE|CLEAR`.
+- Each Host-to-Host event is encrypted separately for its recipient using an X25519 shared secret and AES-256-GCM. Event ID, origin room, recipient room and server-scope hash are authenticated as AEAD additional data.
+- Relay accepts targeted events only from an authenticated protocol-v2 Host connection, routes only to the named online Host in the same scope, enforces per-origin event rate limits and bounded payload size, and does not persist event content or public keys.
+- The Java client refreshes its server scope while Host is active, decrypts incoming messages, validates event type, sender room, timestamp (30-second freshness window), and the locally calculated server-scope hash, then fans the alert out only to its own authenticated AFP clients.
+- Received events are not re-published, preventing cross-room event loops. Duplicate origin-room/event-ID pairs are suppressed. Legacy protocol-v1 clients and existing encrypted room sessions are unchanged.
+- Local panic alerts (manual panic, Host damage, attributed nearby block breaks, and the existing watchdog panic notifications) are also published to other online Hosts in the same Relay server scope when E2E peer keys are available. If no peers are available, local alert delivery remains unchanged.
+- This is implementation progress only. It has not been compiled or tested against a live Render Relay. Final validation must include two independent Host rooms on the same Minecraft server, a third Host on a different server scope, reconnect/scope-change behavior, replay/rate-limit checks, and v1 client compatibility.
+
 ## Anti-AFK
 - Monitor prolonged inactivity and warn before configured thresholds.
 - Do not imitate human input or attempt to bypass server anti-cheat/AFK rules.
