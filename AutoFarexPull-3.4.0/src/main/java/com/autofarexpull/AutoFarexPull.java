@@ -1249,7 +1249,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             PendingBlockBreak pending = PENDING_PANIC_BLOCK_BREAKS.remove(pos);
             if (pending == null || !isAir || !HOST_RUNNING.get() || !panicLockdownEnabled
                     || !panicBlockBreakAlertsEnabled || pending.teammate || pending.ambiguous
-                    || mc.player == null || mc.world == null) return;
+                    || mc.player == null || mc.world == null || hostAnchorDimension == null
+                    || !hostAnchorDimension.equals(mc.world.getRegistryKey())) return;
             long now = System.currentTimeMillis();
             if (now - pending.observedAt > 2500L || now - lastPanicBlockAlertAt < 2000L) return;
             String dedupeKey = pending.playerName.toLowerCase(Locale.ROOT) + "|" + pos.asLong();
