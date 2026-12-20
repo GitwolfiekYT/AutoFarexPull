@@ -2064,6 +2064,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                         feedback("Эндер-жемчуг снова стабильно находится в стазис-камере. Напоминание снято.", "green");
                     }
                 } else {
+                    if ("EMPTY".equals(localPearlStatus)
+                            && (!pearlReturnReminderPending
+                            || !Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow))) {
+                        pearlReturnReminderPending = true;
+                        pearlReturnReminderServerHash = pearlServerHashNow;
+                        pearlReturnReminderDimension = pearlDimensionNow;
+                        savePersistentSettings();
+                    }
                     boolean pearlNeedsReturn = "EMPTY".equals(localPearlStatus)
                             || (pearlReturnReminderPending
                             && Objects.equals(pearlReturnReminderServerHash, pearlServerHashNow));
