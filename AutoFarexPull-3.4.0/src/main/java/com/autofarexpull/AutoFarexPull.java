@@ -4150,7 +4150,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubRecoveryTriggered=true;
         boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
                 &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
-        boolean routeServerMatches = hubRouteServerAddress != null && address.equalsIgnoreCase(hubRouteServerAddress);
         if (spawn && routeServerMatches && hubRouteFinalized && hubRouteHasUsefulActions()) startHubReplay(mc);
         else startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);
     }
