@@ -692,6 +692,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!peer.shareTelemetry) {
                         peer.health = -1.0f; peer.maxHealth = -1.0f; peer.totems = 0; peer.armorStatus = "UNKNOWN"; peer.lastTelemetryAt = 0L;
                         peer.pearlStatus = "UNKNOWN"; peer.pearlPos = null; peer.lastPearlAt = 0L;
+                        peer.remotePearlStatus = "UNKNOWN"; peer.lastRemotePearlAt = 0L;
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
