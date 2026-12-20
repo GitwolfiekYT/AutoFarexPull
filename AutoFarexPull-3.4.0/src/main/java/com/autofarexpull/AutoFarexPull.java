@@ -7384,9 +7384,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             ItemStack stack = player.getInventory().getStack(slot);
             if (!isDoctorThrowPotion(stack)) continue;
             PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
-            if (contents != null && contents.getEffects().stream()
-                    .anyMatch(effect -> effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
-                            && effect.getAmplifier() >= 1)) return slot;
+            boolean hasStrongHealing = false;
+            if (contents != null) {
+                for (StatusEffectInstance effect : contents.getEffects()) {
+                    if (effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
+                            && effect.getAmplifier() >= 1) {
+                        hasStrongHealing = true;
+                        break;
+                    }
+                }
+            }
+            if (hasStrongHealing) return slot;
             if (regenerationFallback < 0) regenerationFallback = slot;
         }
         return regenerationFallback;
