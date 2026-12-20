@@ -232,6 +232,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long localPearlStableSince;
     private static boolean localPearlSawDescent;
     private static boolean localPearlSawBubble;
+    private static boolean localPearlThrowDirectionValid;
     private static int localPearlBounceCount;
     private static double localPearlPreviousVelocityY;
     private static volatile boolean stasisWarningEnabled = true;
@@ -1204,8 +1205,22 @@ public final class AutoFarexPull implements ClientModInitializer {
                     // Keep the latest observed projectile position while it is outside
                     // the chamber. If it later disappears, this becomes the saved impact
                     // estimate shown in the reminder.
-                    localPearlCandidateId = inFlight.getUuid();
-                    localPearlCandidatePos = inFlight.getEntityPos();
+                    if (!inFlight.getUuid().equals(localPearlCandidateId)) {
+                        localPearlCandidateId = inFlight.getUuid();
+                        localPearlCandidatePos = inFlight.getEntityPos();
+                        localPearlStableSince = System.currentTimeMillis();
+                        localPearlSawDescent = false;
+                        localPearlSawBubble = false;
+                        localPearlBounceCount = 0;
+                        localPearlPreviousVelocityY = inFlight.getVelocity().y;
+                        Vec3d towardStasis = Vec3d.ofCenter(localStasis).subtract(player.getEyePos());
+                        Vec3d throwVelocity = inFlight.getVelocity();
+                        localPearlThrowDirectionValid = towardStasis.lengthSquared() <= 1.0
+                                || throwVelocity.lengthSquared() > 0.01
+                                && throwVelocity.normalize().dotProduct(towardStasis.normalize()) >= 0.15;
+                    } else {
+                        localPearlCandidatePos = inFlight.getEntityPos();
+                    }
                     return "UNKNOWN";
                 }
             }
@@ -1216,7 +1231,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 savePersistentSettings();
             }
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
-            localPearlSawDescent = false; localPearlSawBubble = false;
+            localPearlSawDescent = false; localPearlSawBubble = false; localPearlThrowDirectionValid = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
             // EMPTY is only valid when the exact stasis column still has its bubble
             // context and entity tracking is plausible. Missing chamber context is UNKNOWN.
@@ -1229,6 +1244,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!pearl.getUuid().equals(localPearlCandidateId)) {
             localPearlCandidateId = pearl.getUuid(); localPearlCandidatePos = pos;
             localPearlStableSince = now; localPearlSawDescent = false; localPearlSawBubble = false;
+            // A pearl first observed inside the exact chamber is already localized;
+            // the following descent/bubble/bounce/stability checks still gate READY.
+            localPearlThrowDirectionValid = true;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = pearl.getVelocity().y;
         } else {
             double velocityY = pearl.getVelocity().y;
@@ -1252,8 +1270,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlPreviousVelocityY = velocityY;
             localPearlCandidatePos = pos;
         }
-        boolean ready = localPearlSawDescent && localPearlSawBubble && localPearlBounceCount >= 2
-                && now - localPearlStableSince >= 1500L;
+        boolean ready = localPearlThrowDirectionValid && localPearlSawDescent && localPearlSawBubble
+                && localPearlBounceCount >= 2 && now - localPearlStableSince >= 1500L;
         if (ready && (lastPearlStasisPosition == null
                 || !Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())
                 || lastPearlStasisPosition.squaredDistanceTo(pos) > 0.25)) {
