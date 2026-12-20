@@ -7116,12 +7116,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
-        if (!reserveEmptyHealingHand(mc, false)) {
-            feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
-            return;
-        }
+        // Healing must not be silently skipped just because the selected hotbar slot
+        // cannot be emptied. The Doctor can still use an existing hotbar potion, and
+        // may reserve the hand later if a refill is actually needed.
+        boolean handReserved = reserveEmptyHealingHand(mc, false);
         UUID targetUuid = null;
-        if (mc.world != null) {
+        if (targetName.equalsIgnoreCase(mc.player.getGameProfile().name())) {
+            targetUuid = mc.player.getUuid();
+        } else if (mc.world != null) {
             for (PlayerEntity candidate : mc.world.getPlayers()) {
                 if (candidate.getGameProfile().name().equalsIgnoreCase(targetName)) {
                     targetUuid = candidate.getUuid();
@@ -7130,7 +7132,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         healingTask = new HealingTask(targetName, targetUuid, mc.player);
-        feedback("Проверяю здоровье именно спасённого игрока " + targetName + " и наличие зелий Регенерации II...", "aqua");
+        feedback("Doctor запущен: проверяю здоровье " + targetName
+                + " и ищу splash-зелья Регенерации II."
+                + (handReserved ? "" : " Ведущую руку пока не удалось освободить; лечение продолжится без предварительного переноса предметов."),
+                handReserved ? "aqua" : "yellow");
     }
 
     private static RescueNavigation planHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target,
