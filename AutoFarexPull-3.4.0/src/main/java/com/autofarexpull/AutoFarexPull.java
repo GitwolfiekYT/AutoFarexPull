@@ -1860,7 +1860,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
         if ((sameDimension && exactPosition) || knownHomeMoved) {
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
-            locationWatchdogFailures = 0; anchorLastDistance = -1.0; anchorNoProgressSince = 0L;
+            hostAnchor = actual;
+            hostAnchorDimension = mc.world.getRegistryKey();
+            locationWatchdogFailures = 0;
+            locationWatchdogNextRecoveryAt = 0L;
+            anchorLastDistance = -1.0; anchorNoProgressSince = 0L;
             savePersistentSettings();
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
@@ -4743,8 +4747,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!mc.world.getRegistryKey().equals(hostAnchorDimension)) {
             if (returningToAnchor) abortReturn(mc);
-            registerLocationWatchdogFailure("измерение изменилось: ожидалось " + hostAnchorDimension.getValue()
-                    + ", текущее " + mc.world.getRegistryKey().getValue());
             if (!homeRecoveryActive && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt)
                 startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             return;
