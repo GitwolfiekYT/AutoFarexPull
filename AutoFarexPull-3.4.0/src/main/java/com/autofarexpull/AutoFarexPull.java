@@ -5785,6 +5785,24 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (host == null || mc.world == null || mc.interactionManager == null || !host.isAlive()) {
             finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
         }
+        if (task.stopAfterScreenCloseMessage != null) {
+            if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
+                if (task.approachNavigation != null) releaseReturnKeys(mc);
+                return false;
+            }
+            finishPostRescueHealing(mc, task.stopAfterScreenCloseMessage);
+            return true;
+        }
+        if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
+            String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
+            if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
+                task.stopAfterScreenCloseMessage = stopMessage;
+                if (task.approachNavigation != null) releaseReturnKeys(mc);
+                return false;
+            }
+            finishPostRescueHealing(mc, stopMessage);
+            return true;
+        }
         if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
             return false;
@@ -5795,9 +5813,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 task.creativeProbeAttempted = true;
                 feedback("Сервер не ответил на проверку TAB-команд Creative. Пополнение пропущено.", "yellow");
             } else return false;
-        }
-        if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
-            finishPostRescueHealing(mc, "Лечение " + task.targetName + " остановлено по лимиту времени/зелий."); return true;
         }
         PlayerEntity target = mc.world.getPlayers().stream()
                 .filter(p -> p.getGameProfile().getName().equalsIgnoreCase(task.targetName))
@@ -6465,6 +6480,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         long creativeSuggestionsStartedAt;
         final List<String> creativeCommandCandidates = new ArrayList<>();
         String creativeCommandUsed;
+        String stopAfterScreenCloseMessage;
         boolean creativeSuggestionsPending, creativeProbeAttempted, creativeCommandAttempted, creativeHintPublished;
 
         int throwsUsed;
