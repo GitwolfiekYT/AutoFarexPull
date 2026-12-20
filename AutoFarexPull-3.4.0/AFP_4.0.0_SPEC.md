@@ -300,3 +300,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Not compiled or tested.
 
 - Added a large-displacement branch to Host anchor monitoring: when the player is at least 16 blocks from the trusted Host anchor in the same dimension, AFP stops direct return steering and starts the existing verified Home Recovery flow. Smaller drift continues through the normal return-to-anchor behavior; the distance threshold itself does not emit a panic/attack alert.
+
+
+### Host settings heading alignment (implementation added; uncompiled)
+
+- The Host tab description is now centered relative to the settings screen, matching the page's heading alignment instead of being left-anchored to the button column.
+- No controls, coordinates, settings keys, or Host behavior were changed.
+- Not compiled or visually tested at different GUI scales/resolutions.
