@@ -3475,6 +3475,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}._:-]+", " ").trim();
     }
 
+    private static void clearPendingLobbyRoute() {
+        pendingLobbyRouteLabel = null;
+        pendingLobbyRouteMenuTitle = null;
+        pendingLobbyRouteSlot = -1;
+    }
+
+    private static void rememberPendingLobbyRoute() {
+        if (pendingLobbyRouteLabel == null || pendingLobbyRouteLabel.isBlank()) return;
+        rememberedLobbyRouteLabel = pendingLobbyRouteLabel;
+        rememberedLobbyRouteMenuTitle = pendingLobbyRouteMenuTitle;
+        rememberedLobbyRouteSlot = pendingLobbyRouteSlot;
+        clearPendingLobbyRoute();
+        savePersistentSettings();
+    }
+
     private static void inspectLobbySelectorMenu(MinecraftClient mc, HandledScreen<?> screen) {
         if (screen == null || mc == null || mc.player == null) return;
         String menuTitle = screen.getTitle().getString().replaceAll("\\s+", " ").trim();
@@ -3538,7 +3553,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         pendingLobbyRouteMenuTitle = menuTitle;
         pendingLobbyRouteSlot = target.id;
         mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
-        feedback("[Minecraft Reconnect] Найдено единственное точное совпадение с сохранённым сервером: «" + targetLabel
+        feedback(rememberedRouteFallback
+                ? "[Minecraft Reconnect] Совпадение по адресу/имени не найдено. Проверяю ранее сохранённый пункт меню: «" + targetLabel + "»."
+                : "[Minecraft Reconnect] Найдено единственное совпадение с сохранённым сервером: «" + targetLabel
                 + "». Отправляю один выбор и проверяю результат подключения.", "yellow");
     }
 
@@ -3550,6 +3567,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyRouteVerificationHandled = true;
             trustedRejoinCheckPending = false;
             lobbySelectorMenuDetected = false;
+            rememberPendingLobbyRoute();
             setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
             feedback("[Minecraft Reconnect] Маршрут восстановлен и проверен по сохранённой позиции.", "green");
             return;
@@ -3580,6 +3598,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
+        clearPendingLobbyRoute();
         setMinecraftReconnectState("LOCATION_MISMATCH",
                 "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
         beginLobbyHubFallback(mc);
