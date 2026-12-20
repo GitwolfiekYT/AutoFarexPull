@@ -2599,6 +2599,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         long now = System.currentTimeMillis();
         boolean changed = !state.equals(minecraftReconnectState);
         if (!changed && now - lastReconnectStateNoticeAt < 30_000L) return;
+        if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
+            lobbySelectorTried.clear();
+            lobbySelectorMenuDetected = false;
+            lobbySelectorNextProbeAt = 0L;
+            lastLobbySelectorSignature = "";
+        }
+        if (changed && "CONNECTED".equals(state)) {
+            lobbySelectorMenuDetected = false;
+            lobbySelectorTried.clear();
+        }
         minecraftReconnectState = state;
         lastReconnectStateNoticeAt = now;
         feedback("[Minecraft Reconnect] " + notice, "yellow");
@@ -3163,6 +3173,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             addDrawableChild(ButtonWidget.builder(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 lobbySelectorDiscoveryEnabled = !lobbySelectorDiscoveryEnabled;
                 lastLobbySelectorSignature = "";
+                if (!lobbySelectorDiscoveryEnabled) {
+                    restoreLobbyProbeSlot(MinecraftClient.getInstance());
+                    lobbySelectorProbeStartedAt = 0L;
+                }
                 button.setMessage(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 92, 290, 20).build());
