@@ -2500,15 +2500,31 @@ public final class AutoFarexPull implements ClientModInitializer {
             String[] outer = queued.split("\\|", 3);
             if (outer.length != 3 || outer[0].equals(hostRelayRoom)) continue;
             String[] event = outer[2].split("\\|", 6);
-            if (event.length != 6 || !"AFP_PANIC_V1".equals(event[0])
-                    || !Set.of("MANUAL", "DAMAGE", "BLOCK_BREAK", "WATCHDOG", "GENERAL").contains(event[4])) continue;
             String dedupe = outer[0] + ":" + outer[1];
             if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
             long timestamp;
-            try { timestamp = Long.parseLong(event[1]); } catch (NumberFormatException ignored) { continue; }
+            try { timestamp = Long.parseLong(event.length > 1 ? event[1] : ""); }
+            catch (NumberFormatException ignored) { continue; }
             if (timestamp < now - 30_000L || timestamp > now + 30_000L) continue;
             String expectedScope = relayServerScopeHash();
-            if (expectedScope == null || !expectedScope.equals(event[2])) continue;
+            if (expectedScope == null) continue;
+
+            if (event.length == 4 && "AFP_HOME_COOLDOWN_V1".equals(event[0])) {
+                long until;
+                try { until = Long.parseLong(event[3]); } catch (NumberFormatException ignored) { continue; }
+                if (!expectedScope.equals(event[2]) || until <= now || until - now > 86_401_000L) continue;
+                RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+                if (RELAY_GLOBAL_EVENT_SEEN.size() > 256) RELAY_GLOBAL_EVENT_SEEN.clear();
+                if (mergeHomeCooldown(event[2], until)) {
+                    String frame = "COOLDOWN|" + event[2] + "|" + until;
+                    for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
+                }
+                continue;
+            }
+
+            if (event.length != 6 || !"AFP_PANIC_V1".equals(event[0])
+                    || !Set.of("MANUAL", "DAMAGE", "BLOCK_BREAK", "WATCHDOG", "GENERAL").contains(event[4])
+                    || !expectedScope.equals(event[2])) continue;
             String sourceName = event[3].replaceAll("[^A-Za-z0-9_.-]", "_");
             if (sourceName.isBlank()) sourceName = "Host";
             String message = event[5].replace('|', '/').replaceAll("[\\r\\n]", " ").trim();
@@ -2917,20 +2933,39 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) { System.out.println(TAG + "Could not save /home cooldown cache: " + e.getMessage()); }
     }
 
+    private static boolean mergeHomeCooldown(String hash, long until) {
+        long now = System.currentTimeMillis();
+        if (hash == null || !hash.matches("[a-f0-9]{64}") || until <= now || until - now > 86_401_000L) return false;
+        long previous = HOME_COOLDOWN_UNTIL.getOrDefault(hash, 0L);
+        if (until <= previous) return false;
+        HOME_COOLDOWN_UNTIL.put(hash, until);
+        saveHomeCooldownCache();
+        return true;
+    }
+
     private static void applySharedHomeCooldown(String frame) {
         String[] parts = frame.split("\\|", 3);
         if (parts.length != 3) return;
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.world == null) return;
         try {
-            String hash = parts[1]; long until = Long.parseLong(parts[2]); long now = System.currentTimeMillis();
-            if (!hash.matches("[a-f0-9]{64}") || !hash.equals(pearlServerFingerprint(mc)) || until <= now || until - now > 86_401_000L) return;
-            long previous = HOME_COOLDOWN_UNTIL.getOrDefault(hash, 0L);
-            if (until > previous) { HOME_COOLDOWN_UNTIL.put(hash, until); saveHomeCooldownCache(); }
+            String hash = parts[1];
+            long until = Long.parseLong(parts[2]);
+            if (!hash.equals(pearlServerFingerprint(mc))) return;
+            mergeHomeCooldown(hash, until);
         } catch (NumberFormatException ignored) { }
     }
 
-    private static void setMinecraftReconnectState(String state, String notice) {
+    private static void publishSharedHomeCooldown(String serverHash, long until) {
+        RelayHostTransport relay = relayHostTransport;
+        if (relay == null || hostRelayRoom == null || serverHash == null
+                || !serverHash.matches("[a-f0-9]{64}")) return;
+        String payload = "AFP_HOME_COOLDOWN_V1|" + System.currentTimeMillis()
+                + "|" + serverHash + "|" + until;
+        relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
+    }
+
+    private static void setMinecraftReconnectState(String state, String notice) {    private static void setMinecraftReconnectState(String state, String notice) {
         if (!reconnectStateDetectionEnabled || state == null || state.isBlank()) return;
         long now = System.currentTimeMillis();
         boolean changed = !state.equals(minecraftReconnectState);
@@ -3372,9 +3407,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (serverHash == null || !serverHash.matches("[a-f0-9]{64}")) return;
             long previousUntil = HOME_COOLDOWN_UNTIL.getOrDefault(serverHash, 0L);
             long acceptedUntil = Math.max(previousUntil, until);
-            if (acceptedUntil > previousUntil) {
-                HOME_COOLDOWN_UNTIL.put(serverHash, acceptedUntil);
-                saveHomeCooldownCache();
+            if (mergeHomeCooldown(serverHash, acceptedUntil)) {
                 feedback("Сервер ограничил /home: запомнил задержку " + (duration / 1000L) + " сек. для этого сервера.", "yellow");
             }
             if (recentRecoveryCommand) {
@@ -3384,8 +3417,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (HOST_RUNNING.get()) {
                 String frame = "COOLDOWN|" + serverHash + "|" + acceptedUntil;
                 for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
+                publishSharedHomeCooldown(serverHash, acceptedUntil);
             }
         } catch (Exception ignored) { }
+    }
+
+    private static Path squadCacheFile()        } catch (Exception ignored) { }
     }
 
     private static Path squadCacheFile() {
