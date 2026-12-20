@@ -5430,6 +5430,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (player.isTouchingWater()) {
             // Water movement is not represented reliably by the solid-floor A* graph.
+            watchdogNavigation = null;
+            watchdogNavigationTarget = null;
             Vec3d current = player.getEntityPos();
             if (watchdogWaterLastPosition == null || current.squaredDistanceTo(watchdogWaterLastPosition) >= 0.005) {
                 watchdogWaterLastPosition = current;
