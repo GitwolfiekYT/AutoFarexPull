@@ -4178,7 +4178,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 drawHpSummary(context, width / 2 - 145, 256, "С тотемом в инвентаре: ", autoRescueWithTotemHp);
                 context.drawTextWithShadow(textRenderer, Text.literal("Значение можно ввести вручную; диапазон 1–20 HP."), width / 2 - 145, 274, 0xFF888888);
             } else {
-                context.drawTextWithShadow(textRenderer, Text.literal("Настройки поведения экземпляра AFP в роли Host"), width / 2 - 145, 36, 0xFFFFFFFF);
+                context.drawCenteredTextWithShadow(textRenderer,
+                        Text.literal("Настройки поведения экземпляра AFP в роли Host"),
+                        width / 2, 36, 0xFFFFFFFF);
             }
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString())),
