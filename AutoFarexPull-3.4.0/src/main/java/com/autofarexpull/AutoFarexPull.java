@@ -349,10 +349,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         loadHomeCooldownCache();
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-            ScreenMouseEvents.afterMouseClick(screen).register((clickedScreen, context, consumed) -> {
-                recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button());
-                return false;
-            });
+            ScreenMouseEvents.beforeMouseClick(screen).register((clickedScreen, context) ->
+                    recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button()));
             if (screen instanceof AccessibilityOptionsScreen) {
                 Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Настройки"),
                         button -> client.setScreen(new RelaySettingsScreen(screen)))
@@ -4048,10 +4046,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 return;
             }
-            net.minecraft.screen.slot.Slot target=null;
-            for(net.minecraft.screen.slot.Slot slot:menu.getScreenHandler().slots){ItemStack stack=slot.getStack();
-                if(!stack.isEmpty()&&Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
-                        &&stack.getName().getString().equals(a.menuItemName)){target=slot;break;}}
+            net.minecraft.screen.slot.Slot target = null;
+            for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
+                ItemStack stack = slot.getStack();
+                if (slot.id == a.menuSlot && !stack.isEmpty()
+                        && Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
+                        && stack.getName().getString().equals(a.menuItemName)) { target = slot; break; }
+            }
+            if (target == null) {
+                for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
+                    ItemStack stack = slot.getStack();
+                    if (!stack.isEmpty() && Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
+                            && stack.getName().getString().equals(a.menuItemName)) { target = slot; break; }
+                }
+            }
             if(target==null){
                 if (System.currentTimeMillis() - hubReplayWaitStartedAt > 12000L) {
                     hubReplayIndex = 0; hubReplayTicksLeft = 0; hubReplayWaitStartedAt = 0L;
