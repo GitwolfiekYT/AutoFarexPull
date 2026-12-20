@@ -3779,7 +3779,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || value.contains("select server") || value.contains("select game") || value.contains("game mode")
                 || value.contains("сервер") || value.contains("режим") || value.contains("выбор игры")
                 || value.contains("выбор режима") || value.contains("лобби") || value.contains("играть")
-                || value.contains("мини-игр") || value.contains("мини игр");
+                || value.contains("мини-игр") || value.contains("мини игр")
+                || value.contains("compass") || value.contains("navigator")
+                || value.contains("компас") || value.contains("навигатор") || value.contains("навигац")
+                || value.contains("portal") || value.contains("портал");
     }
 
     private static void restoreLobbyProbeSlot(MinecraftClient mc) {
@@ -4229,6 +4232,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Some servers open the selector GUI directly after /hub without requiring
         // an inventory item click. Inspect that already-open GUI as part of recovery.
         if (!lobbySelectorMenuDetected && mc.currentScreen instanceof HandledScreen<?> openedMenu) {
+            // This GUI appeared without a probe item (for example, /hub opened it directly).
+            if (!lobbySelectorProbeSwapped && lobbySelectorProbeStartedAt == 0L) {
+                lobbySelectorProbeItemId = null;
+                lobbySelectorProbeItemName = null;
+                lobbySelectorProbeSlot = -1;
+            }
+            lobbySelectorRetryPending = false;
             lobbySelectorMenuDetected = true;
             inspectLobbySelectorMenu(mc, openedMenu);
             return;
