@@ -2463,7 +2463,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickHomeRecovery(MinecraftClient mc) {
         if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
-        if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
+        if (!homeRecoveryActive || healingTask != null || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         if (!homeRecoveryTabFallbackRequested) {
             requestHomeRecoverySuggestions(mc);
             return;
@@ -6639,7 +6639,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && (reconnectHubSuggestionsPending || reconnectHubCommandInFlight != null
                 || lobbySelectorRetryPending || lobbySelectorMenuDetected || lobbySelectorRouteClickIssued
                 || reconnectHubCommandAttempts < 2);
-        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive
+        if (!HOST_RUNNING.get() || rescueNavigation != null || healingTask != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive
                 || reconnectRoutePending || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
