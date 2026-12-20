@@ -2688,7 +2688,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 trimRelayGlobalEventSeen();
                 query.chosenRoom = outer[0];
                 boolean hasCandidate = query.candidate != null;
-                Vec3d candidate = hasCandidate ? query.candidate : Vec3d.ZERO;
+                Vec3d candidate = hasCandidate ? query.candidate : new Vec3d(0.0, 0.0, 0.0);
                 String verify = "AFP_PEARL_VERIFY_QUERY_V1|" + now + "|" + query.scopeHash + "|"
                         + query.serverHash + "|" + query.queryId + "|" + hostRelayRoom + "|" + query.peerName
                         + "|" + query.dimension + "|" + query.stasis.getX() + "|" + query.stasis.getY()
