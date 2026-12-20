@@ -5304,7 +5304,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     panicDamageAlertsEnabled = true;
                     panicBlockBreakAlertsEnabled = true;
                     postPullHealingEnabled = true;
-                    postPullCreativeRefillEnabled = false;
+                    postPullCreativeRefillEnabled = true;
                     postPullCreativeRefillCount = 8;
                     postPullHealingTimeoutMillis = 25_000L;
                     postPullHealingMaxThrows = 8;
@@ -7347,9 +7347,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             return healingTask == null;
         }
         if (now < task.nextActionAt) return false;
-        double distance = host.getEntityPos().distanceTo(target.getEntityPos());
-        boolean clearShot = canSeePlayerFrom(mc.world, host, host.getBlockPos(), target);
-        if (distance > 6.5 || !clearShot) {
+        boolean selfHealing = target.getUuid().equals(host.getUuid());
+        double distance = selfHealing ? 0.0 : host.getEntityPos().distanceTo(target.getEntityPos());
+        boolean clearShot = selfHealing || canSeePlayerFrom(mc.world, host, host.getBlockPos(), target);
+        if (!selfHealing && (distance > 6.5 || !clearShot)) {
             if (tickHealingApproach(mc, task, target, now)) return healingTask == null;
         } else {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
