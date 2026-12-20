@@ -253,6 +253,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean lobbyRouteVerificationHandled;
     private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle;
     private static int rememberedLobbyRouteSlot = -1;
+    private static String pendingLobbyRouteLabel, pendingLobbyRouteMenuTitle;
+    private static int pendingLobbyRouteSlot = -1;
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -3497,17 +3499,26 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
         }
 
-        // Only a unique, explicit match to the previously saved server label/address is eligible.
-        // Proxy addresses often hide the backend server name, so ambiguity means no click.
+        // Prefer a unique explicit server name/address match. If a proxy hides both,
+        // fall back only to a previously verified route label in the same menu.
         String savedName = normalizeReconnectLabel(lastMinecraftServerName);
         String savedAddress = normalizeReconnectLabel(lastMinecraftServerAddress);
-        if (savedName.isBlank() && savedAddress.isBlank()) return;
         List<net.minecraft.screen.slot.Slot> matches = new ArrayList<>();
         for (var slot : serverEntries) {
             String label = normalizeReconnectLabel(slot.getStack().getName().getString());
             boolean nameMatch = !savedName.isBlank() && label.contains(savedName);
             boolean addressMatch = !savedAddress.isBlank() && label.contains(savedAddress);
             if (nameMatch || addressMatch) matches.add(slot);
+        }
+        boolean rememberedRouteFallback = false;
+        if (matches.isEmpty() && rememberedLobbyRouteLabel != null && !rememberedLobbyRouteLabel.isBlank()
+                && normalizeReconnectLabel(menuTitle).equals(normalizeReconnectLabel(rememberedLobbyRouteMenuTitle))) {
+            String rememberedLabel = normalizeReconnectLabel(rememberedLobbyRouteLabel);
+            for (var slot : serverEntries) {
+                if (normalizeReconnectLabel(slot.getStack().getName().getString()).equals(rememberedLabel))
+                    matches.add(slot);
+            }
+            rememberedRouteFallback = !matches.isEmpty();
         }
         if (matches.size() != 1) {
             if (matches.size() > 1 && !lobbySelectorRouteClickIssued) {
@@ -3523,10 +3534,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         lobbySelectorRouteClickAt = System.currentTimeMillis();
         lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
         lobbyRouteVerificationHandled = false;
-        rememberedLobbyRouteLabel = targetLabel;
-        rememberedLobbyRouteMenuTitle = menuTitle;
-        rememberedLobbyRouteSlot = target.id;
-        savePersistentSettings();
+        pendingLobbyRouteLabel = targetLabel;
+        pendingLobbyRouteMenuTitle = menuTitle;
+        pendingLobbyRouteSlot = target.id;
         mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
         feedback("[Minecraft Reconnect] Найдено единственное точное совпадение с сохранённым сервером: «" + targetLabel
                 + "». Отправляю один выбор и проверяю результат подключения.", "yellow");
