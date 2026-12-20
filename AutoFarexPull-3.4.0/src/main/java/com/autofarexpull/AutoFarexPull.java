@@ -3905,6 +3905,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyRouteVerificationHandled = true;
             trustedRejoinCheckPending = false;
             lobbySelectorMenuDetected = false;
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
+            lobbySelectorTried.removeIf(key -> key.startsWith("MENU|"));
             rememberPendingLobbyRoute();
             setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
             feedback("[Minecraft Reconnect] Маршрут восстановлен и проверен по сохранённой позиции.", "green");
@@ -3926,6 +3929,25 @@ public final class AutoFarexPull implements ClientModInitializer {
             rememberedLobbyRouteServerAddress = null;
             savePersistentSettings();
             feedback("[Minecraft Reconnect] Сохранённый маршрут селектора сброшен после подтверждённого несовпадения адреса сервера.", "yellow");
+        }
+
+        if (sameServer && lobbyMenuEntryCurrentKey != null && !lobbyMenuEntryCurrentExact) {
+            // A generic mode/server entry did not restore the expected server location.
+            // Re-open the same verified selector and test its next safe entry instead
+            // of incorrectly treating the first option as the only possible route.
+            String failedEntry = pendingLobbyRouteLabel == null ? "неизвестный пункт" : pendingLobbyRouteLabel;
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
+            lobbySelectorRouteClickIssued = false;
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
+            lobbySelectorMenuDetected = false;
+            inspectedLobbyMenuSignature = "";
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
+            restoreLobbyProbeSlot(mc);
+            feedback("[Minecraft Reconnect] Пункт «" + failedEntry
+                    + "» не восстановил сохранённую позицию. Проверяю следующий пункт селектора.", "yellow");
+            return;
         }
 
         if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
