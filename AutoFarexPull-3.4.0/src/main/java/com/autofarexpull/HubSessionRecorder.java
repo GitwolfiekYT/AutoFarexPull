@@ -134,6 +134,7 @@ public final class HubSessionRecorder {
      */
     public static void onHostStarting(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) return;
+        if (recording) recordFrame(mc);
         recording = false;
         events.clear();
         events.addAll(recordingEvents);
