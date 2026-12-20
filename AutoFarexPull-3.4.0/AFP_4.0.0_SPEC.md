@@ -221,3 +221,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - AFP will issue one ordinary left-click only when exactly one non-player-inventory menu entry contains an explicit saved-name or saved-address match. Zero matches or multiple matches cause no selection; ambiguous matches are reported and left for manual handling.
 - The selected entry label, menu title and handler slot are persisted locally for diagnostics and route continuity. This does not claim that a proxy's backend server is identified when the saved Minecraft address/name does not appear in the menu.
 - The selection is one-shot per lobby episode; AFP does not repeatedly click an unverified entry. Successful return to the saved server and trusted location still requires separate post-selection verification. Not compiled or tested in-game.
+
+### Post-selection route verification progress (implementation added; uncompiled)
+
+- After the unique saved-server menu entry is clicked, AFP starts a bounded 12-second verification window.
+- A route is accepted only when the current server address, saved dimension and previous trusted location are all confirmed. Only then is reconnect state marked CONNECTED.
+- If the same server is reached but the old position/dimension is still missing, Host mode hands the saved target to the existing verified Home Recovery routine. A successful Home Recovery now marks the reconnect state CONNECTED and persists the verified location.
+- If the route cannot be verified, AFP reports LOCATION_MISMATCH and does not issue blind /hub commands, repeat menu clicks, or guess server aliases. Non-Host sessions are left for manual recovery rather than invoking a Host-only Home Recovery routine.
+- This is an implementation milestone only. The existing Home Recovery and the new route-verification integration remain uncompiled and untested in-game.
