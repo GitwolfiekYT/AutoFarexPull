@@ -307,3 +307,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The Host tab description is now centered relative to the settings screen, matching the page's heading alignment instead of being left-anchored to the button column.
 - No controls, coordinates, settings keys, or Host behavior were changed.
 - Not compiled or visually tested at different GUI scales/resolutions.
+
+
+### Post-Pull Healing configurable safety limits (implementation added; uncompiled)
+
+- Added persisted Host controls for the maximum healing task duration (15/25/40 seconds; default 25) and maximum Regeneration II splash-potion throws (4/8/12; default 8).
+- The healing task now reads these configured limits rather than fixed constants. Existing 3.8.x configs remain compatible through bounded defaults when the new keys are absent or malformed.
+- Creative refill remains independently opt-in and its stock target remains independently configurable.
+- Not compiled or tested in-game. Verify settings persistence, screen layout, restoration of selected slot/view, and bounded stop behavior.
