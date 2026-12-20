@@ -1196,7 +1196,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (EnderPearlEntity pearl : chamberPearls) {
                 net.minecraft.entity.Entity owner = pearl.getOwner();
                 if (owner == null) unresolvedOwner = true;
-                else if (owner.getName().getString().equals(peer.name)) return "READY";
+                else if (owner.getName().getString().equalsIgnoreCase(peer.name)) return "READY";
             }
             return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
@@ -1206,7 +1206,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         Box exact = Box.of(peer.pearlPos, 1.5, 1.5, 1.5);
         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
             net.minecraft.entity.Entity owner = pearl.getOwner();
-            return owner != null && owner.getName().getString().equals(peer.name) && pearl.getPos().squaredDistanceTo(peer.pearlPos) <= 0.75;
+            return owner != null && owner.getName().getString().equalsIgnoreCase(peer.name) && pearl.getPos().squaredDistanceTo(peer.pearlPos) <= 0.75;
         });
         return matches.isEmpty() ? "UNKNOWN" : "READY";
     }
@@ -2747,7 +2747,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Box exact = Box.of(candidate, 1.5, 1.5, 1.5);
                         List<EnderPearlEntity> matches = mc.world.getEntitiesByClass(EnderPearlEntity.class, exact, pearl -> {
                             net.minecraft.entity.Entity owner = pearl.getOwner();
-                            return owner != null && owner.getName().getString().equals(ownerName)
+                            return owner != null && owner.getName().getString().equalsIgnoreCase(ownerName)
                                     && pearl.getPos().squaredDistanceTo(candidate) <= 0.75;
                         });
                         if (!matches.isEmpty()) status = "READY";
@@ -2759,7 +2759,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         for (EnderPearlEntity pearl : pearls) {
                             net.minecraft.entity.Entity owner = pearl.getOwner();
                             if (owner == null) unresolved = true;
-                            else if (owner.getName().getString().equals(ownerName)) { status = "READY"; break; }
+                            else if (owner.getName().getString().equalsIgnoreCase(ownerName)) { status = "READY"; break; }
                         }
                         if ("UNKNOWN".equals(status) && !unresolved) status = "EMPTY";
                     }
