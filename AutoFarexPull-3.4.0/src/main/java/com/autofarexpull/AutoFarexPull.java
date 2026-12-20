@@ -25,6 +25,7 @@ import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
 import com.mojang.brigadier.suggestion.Suggestions;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.gui.screen.multiplayer.ConnectScreen;
 import net.minecraft.client.input.KeyInput;
@@ -1930,8 +1931,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (player == null || mc.world == null) {
-            // Preserve the last live position across the temporary no-player respawn screen.
-            if (lastObservedAlive && lastObservedPosition != null && lastObservedDimension != null)
+            // Only a real death screen should schedule death recovery. Disconnects and
+            // server transfers are handled by Minecraft Reconnect and must retain the
+            // small-drift walking path instead of forcing an unnecessary /home.
+            if (lastObservedAlive && lastObservedPosition != null && lastObservedDimension != null
+                    && mc.currentScreen instanceof DeathScreen)
                 homeRecoveryDeathPending = true;
             lastObservedAlive = false;
             return;
