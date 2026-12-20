@@ -1755,6 +1755,43 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void handleAlreadyAtHubHostAnchor(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null) return;
+        homeRecoveryActive = false;
+        homeRecoveryWalkPending = false;
+        homeRecoveryDeathPending = false;
+        homeRecoveryCommandIssued = false;
+        homeRecoveryCooldownPending = false;
+        homeRecoverySuggestionsPending = false;
+        homeRecoveryCompletionId = -1;
+        homeRecoveryTabFallbackRequested = false;
+        homeRecoveryCommandStartPosition = null;
+        homeRecoveryCommandStartDimension = null;
+        homeRecoveryNames = List.of();
+        homeRecoveryIndex = 0;
+        homeRecoveryNextActionAt = 0L;
+        clearPendingLobbyRoute();
+
+        RescueNavigation nav = rescueNavigation;
+        if (nav == null || !nav.waitingForHealing) {
+            rescueNavigation = null;
+            rescueInteractionActive = false;
+            rescueBreakingBlock = null;
+            returningToAnchor = false;
+            releaseReturnKeys(mc);
+            if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
+        }
+
+        trustedRejoinCheckPending = false;
+        lastObservedPosition = mc.player.getEntityPos();
+        lastObservedDimension = mc.world.getRegistryKey();
+        lastObservedAlive = mc.player.isAlive();
+        locationWatchdogFailures = 0;
+        locationWatchdogNextRecoveryAt = 0L;
+        persistTrustedLocation(mc);
+        setMinecraftReconnectState("CONNECTED", "Farex уже на сохранённой точке Host; восстановление отключено.");
+    }
+
     private static void startHubHomeFallback(MinecraftClient mc) {
         syncSavedHubHostAnchor();
         Vec3d target = HubSessionRecorder.hostPosition();
@@ -1787,7 +1824,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (HOST_RUNNING.get() && HubSessionRecorder.reconnectDecisionPending()) {
                     syncSavedHubHostAnchor();
                     int recoveryDecision = HubSessionRecorder.evaluateReconnect(mc);
-                    if (recoveryDecision == 1 || recoveryDecision == 2) return;
+                    if (recoveryDecision == 1) {\n                        handleAlreadyAtHubHostAnchor(mc);\n                        return;\n                    }\n                    if (recoveryDecision == 2) return;
                     if (recoveryDecision == 3) {
                         startHubHomeFallback(mc);
                         return;
