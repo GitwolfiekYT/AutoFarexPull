@@ -26,6 +26,7 @@ import net.minecraft.client.network.ServerInfo;
 import net.minecraft.client.network.ServerAddress;
 import net.minecraft.network.packet.c2s.play.RequestCommandCompletionsC2SPacket;
 import com.mojang.brigadier.suggestion.Suggestions;
+import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.DeathScreen;
@@ -5733,15 +5734,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             return true;
         }
 
-        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (button == 0) for (PlayerHistoryHitbox hitbox : historyHitboxes) {
+        @Override public boolean mouseClicked(Click click, boolean doubled) {
+            double mouseX = click.x();
+            double mouseY = click.y();
+            if (click.button() == 0) for (PlayerHistoryHitbox hitbox : historyHitboxes) {
                 if (mouseX >= hitbox.left() && mouseX <= hitbox.right()
                         && mouseY >= hitbox.top() && mouseY <= hitbox.bottom()) {
                     client.setScreen(new RescueHistoryScreen(this, hitbox.player()));
                     return true;
                 }
             }
-            return super.mouseClicked(mouseX, mouseY, button);
+            return super.mouseClicked(click, doubled);
         }
 
         @Override public void close() { client.setScreen(parent); }
