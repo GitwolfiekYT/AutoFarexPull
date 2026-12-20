@@ -3846,16 +3846,41 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             rememberedRouteFallback = !matches.isEmpty();
         }
-        if (matches.size() != 1) {
-            if (matches.size() > 1 && !lobbySelectorRouteClickIssued) {
-                lobbySelectorRouteClickIssued = true;
-                feedback("[Minecraft Reconnect] В меню несколько совпадений с сохранённым сервером. Автоматический выбор отменён.", "yellow");
-            }
+        if (lobbySelectorRouteClickIssued) return;
+        boolean uniqueSavedMatch = matches.size() == 1;
+        List<net.minecraft.screen.slot.Slot> candidates = new ArrayList<>();
+        if (!matches.isEmpty()) candidates.addAll(matches);
+        for (var entry : serverEntries) if (!candidates.contains(entry)) candidates.add(entry);
+        net.minecraft.screen.slot.Slot target = null;
+        String targetKey = null;
+        for (var candidate : candidates) {
+            if (!isSafeLobbyEntry(candidate.getStack())) continue;
+            String label = candidate.getStack().getName().getString();
+            String key = "MENU|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id
+                    + "|" + normalizeReconnectLabel(label);
+            if (lobbySelectorTried.contains(key)) continue;
+            target = candidate;
+            targetKey = key;
+            break;
+        }
+        if (target == null) {
+            String selectorItemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
+            if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(selectorItemKey);
+            restoreLobbyProbeSlot(mc);
+            lobbySelectorMenuDetected = false;
+            lobbySelectorRouteClickIssued = false;
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
+            inspectedLobbyMenuSignature = "";
+            lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
+            mc.setScreen(null);
+            feedback("[Minecraft Reconnect] Все безопасные пункты этого селектора уже проверены. Перехожу к следующему найденному селектору.", "yellow");
             return;
         }
-        if (lobbySelectorRouteClickIssued) return;
-        var target = matches.get(0);
         String targetLabel = target.getStack().getName().getString();
+        lobbySelectorTried.add(targetKey);
+        lobbyMenuEntryCurrentKey = targetKey;
+        lobbyMenuEntryCurrentExact = uniqueSavedMatch;
         lobbySelectorRouteClickIssued = true;
         lobbySelectorRouteClickAt = System.currentTimeMillis();
         lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
@@ -3864,10 +3889,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         pendingLobbyRouteMenuTitle = menuTitle;
         pendingLobbyRouteSlot = target.id;
         mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
-        feedback(rememberedRouteFallback
-                ? "[Minecraft Reconnect] Совпадение по адресу/имени не найдено. Проверяю ранее сохранённый пункт меню: «" + targetLabel + "»."
-                : "[Minecraft Reconnect] Найдено единственное совпадение с сохранённым сервером: «" + targetLabel
-                + "». Отправляю один выбор и проверяю результат подключения.", "yellow");
+        feedback(uniqueSavedMatch
+                ? (rememberedRouteFallback
+                    ? "[Minecraft Reconnect] Проверяю ранее подтверждённый пункт меню: «" + targetLabel + "»."
+                    : "[Minecraft Reconnect] Найдено единственное совпадение с сохранённым сервером: «" + targetLabel + "». Проверяю результат.")
+                : "[Minecraft Reconnect] Проверяю пункт селектора «" + targetLabel + "» по очереди. Если сервер/позиция не совпадут, перейду к следующему.",
+                "yellow");
     }
 
     private static void tickLobbyRouteVerification(MinecraftClient mc) {
