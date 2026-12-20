@@ -4128,7 +4128,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                 restoreLobbyProbeSlot(mc);
                 lobbySelectorMenuDetected = false;
                 lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
-                lobbySelectorRetryPending = true;
+                if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 12) {
+                    lobbyMenuReopenAttempts++;
+                    reconnectHubFallbackAttempted = false;
+                    reconnectHubRetryUsed = false;
+                    reconnectHubSuggestionsPending = false;
+                    reconnectHubCompletionId = -1;
+                    reconnectHubCommandInFlight = null;
+                    reconnectHubVerificationDeadline = 0L;
+                    lobbySelectorRetryPending = false;
+                    beginLobbyHubFallback(mc);
+                    feedback("[Minecraft Reconnect] Меню закрылось после неудачного пункта. Повторно открываю его только через подтверждённую сервером команду /hub или /lobby.", "yellow");
+                } else {
+                    lobbySelectorRetryPending = true;
+                }
             }
             feedback("[Minecraft Reconnect] Пункт «" + failedEntry
                     + "» не восстановил сохранённую позицию. Проверяю следующий пункт селектора.", "yellow");
