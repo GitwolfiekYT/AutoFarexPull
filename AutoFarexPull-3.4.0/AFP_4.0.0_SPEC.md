@@ -95,6 +95,7 @@ Status: implementation in progress. This document is the acceptance checklist fo
 - Received events are not re-published, preventing cross-room event loops. Duplicate origin-room/event-ID pairs are suppressed. Legacy protocol-v1 clients and existing encrypted room sessions are unchanged.
 - Local panic alerts (manual panic, Host damage, attributed nearby block breaks, and the existing watchdog panic notifications) are also published to other online Hosts in the same Relay server scope when E2E peer keys are available. If no peers are available, local alert delivery remains unchanged.
 - This is implementation progress only. It has not been compiled or tested against a live Render Relay. Final validation must include two independent Host rooms on the same Minecraft server, a third Host on a different server scope, reconnect/scope-change behavior, replay/rate-limit checks, and v1 client compatibility.
+- Trust boundary: the current ephemeral public-key exchange relies on the authenticated TLS Relay to associate public keys with Host rooms. AES-GCM authenticates ciphertext and protects it from passive Relay inspection, but does not prevent an actively malicious Relay from substituting keys. Do not describe this as protection from a malicious Relay; a pinned/signature-backed Host identity layer would be needed for that stronger guarantee.
 
 ## Anti-AFK
 - Monitor prolonged inactivity and warn before configured thresholds.
