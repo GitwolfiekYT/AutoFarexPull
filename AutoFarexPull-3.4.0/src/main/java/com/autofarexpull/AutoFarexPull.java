@@ -2851,6 +2851,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
 
             if (event.length == 6 && "AFP_HOME_COOLDOWN_QUERY_V1".equals(event[0])) {
+                if (!homeCooldownSharingEnabled) continue;
                 if (!expectedScope.equals(event[2]) || !event[3].equals(pearlServerFingerprint(mc))
                         || !event[4].matches("[A-Za-z0-9_-]{8,64}")
                         || !event[5].equals(outer[0]) || hostRelayRoom == null) continue;
@@ -2866,6 +2867,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
 
             if (event.length == 7 && "AFP_HOME_COOLDOWN_REPORT_V1".equals(event[0])) {
+                if (!homeCooldownSharingEnabled) continue;
                 CooldownQuorum quorum = activeCooldownQuorum;
                 long reportedUntil;
                 try { reportedUntil = Long.parseLong(event[5]); } catch (NumberFormatException ignored) { continue; }
@@ -2881,6 +2883,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
             if ((event.length == 4 && "AFP_HOME_COOLDOWN_V1".equals(event[0]))
                     || (event.length == 5 && "AFP_HOME_COOLDOWN_V2".equals(event[0]))) {
+                if (!homeCooldownSharingEnabled) continue;
                 String cacheServerHash;
                 long until;
                 try {
@@ -2925,7 +2928,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastCooldownQuorumQueryAt = 0L;
         }
         finishSharedHomeCooldownQuorum(now);
-        if (activeCooldownQuorum == null && now - lastCooldownQuorumQueryAt >= 60_000L) {
+        if (homeCooldownSharingEnabled && activeCooldownQuorum == null && now - lastCooldownQuorumQueryAt >= 60_000L) {
             RelayHostTransport relay = relayHostTransport;
             if (relay != null && relay.busPeerCount() > 0) {
                 String scope = relayServerScopeHash();
@@ -2945,6 +2948,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void finishSharedHomeCooldownQuorum(long now) {
+        if (!homeCooldownSharingEnabled) { activeCooldownQuorum = null; return; }
         CooldownQuorum quorum = activeCooldownQuorum;
         if (quorum == null || now - quorum.startedAt < 2500L) return;
         activeCooldownQuorum = null;
@@ -3388,6 +3392,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void applySharedHomeCooldown(String frame) {
+        if (!homeCooldownSharingEnabled) return;
         String[] parts = frame.split("\\|", 3);
         if (parts.length != 3) return;
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -3401,6 +3406,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void publishSharedHomeCooldown(String serverHash, long until) {
+        if (!homeCooldownSharingEnabled) return;
         RelayHostTransport relay = relayHostTransport;
         String scopeHash = relayServerScopeHash();
         if (relay == null || hostRelayRoom == null || serverHash == null
@@ -3888,7 +3894,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 homeRecoveryCooldownPending = true;
                 homeRecoveryNextActionAt = acceptedUntil;
             }
-            if (HOST_RUNNING.get()) {
+            if (HOST_RUNNING.get() && homeCooldownSharingEnabled) {
                 String frame = "COOLDOWN|" + serverHash + "|" + acceptedUntil;
                 for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
                 publishSharedHomeCooldown(serverHash, acceptedUntil);
