@@ -389,6 +389,17 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 feedback("Это не точка спасения. Подойдут люки, кнопки и рычаги.", "red"); return 0;
                             }
                             localStasis = pos;
+                            // A new mechanism invalidates all evidence gathered around the old chamber.
+                            localPearlCandidateId = null;
+                            localPearlCandidatePos = null;
+                            localPearlStableSince = 0L;
+                            localPearlSawDescent = false;
+                            localPearlSawBubble = false;
+                            localPearlBounceCount = 0;
+                            localPearlPreviousVelocityY = 0.0;
+                            localPearlStatus = "UNKNOWN";
+                            lastStasisWarningShownAt = 0L;
+                            stasisWarningVisibleUntil = 0L;
                             savePersistentSettings();
                             if (clientConnection != null) sendClient("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
                             feedback("Точка спасения сохранена (" + stasisType(mc.world.getBlockState(pos)) + "): " + pos.toShortString(), "green");
