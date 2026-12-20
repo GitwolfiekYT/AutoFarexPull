@@ -3781,8 +3781,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         if (lobbySelectorMenuDetected) {
-            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) inspectLobbySelectorMenu(mc, handledScreen);
-            return;
+            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) {
+                inspectLobbySelectorMenu(mc, handledScreen);
+                return;
+            }
+            // The player may close an unmatched/ambiguous selector menu manually.
+            // Release the menu lock so the next explicitly named selector item can be tested.
+            lobbySelectorMenuDetected = false;
+            inspectedLobbyMenuSignature = "";
+            if (lobbyRouteVerificationStartedAt == 0L) lobbySelectorRouteClickIssued = false;
+            lobbySelectorNextProbeAt = now + 1200L;
         }
         if (now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
         List<Integer> candidateSlots = new ArrayList<>();
