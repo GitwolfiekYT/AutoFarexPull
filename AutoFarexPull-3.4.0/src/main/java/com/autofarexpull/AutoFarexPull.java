@@ -4222,6 +4222,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
             lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
         }
+        if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 12) {
+            lobbyMenuReopenAttempts++;
+            reconnectHubFallbackAttempted = false;
+            reconnectHubRetryUsed = false;
+            reconnectHubSuggestionsPending = false;
+            reconnectHubCompletionId = -1;
+            reconnectHubCommandInFlight = null;
+            reconnectHubVerificationDeadline = 0L;
+        }
         beginLobbyHubFallback(mc);
     }
 
