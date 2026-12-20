@@ -5678,6 +5678,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback(message, "red");
     }
 
+    private static String currentGameModeCommand(ClientPlayerEntity player) {
+        if (player == null) return "survival";
+        if (player.isSpectator()) return "spectator";
+        if (player.isCreative()) return "creative";
+        return player.getAbilities().allowModifyWorld ? "survival" : "adventure";
+    }
+
     private static void startPostRescueHealing(String targetName) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
@@ -5898,17 +5905,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (task.creativePhase == 2) {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
-                    if (!task.originalCreativeMode && host.isCreative()) {
-                        mc.getNetworkHandler().sendChatCommand("gamemode survival");
-                        task.creativePhase = 3; task.creativePhaseStartedAt = now;
-                        feedback("Зелья получены. Возвращаю Survival перед бросками.", "aqua");
+                    if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
+                        mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                        task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
+                        feedback("Зелья получены. Возвращаю исходный режим перед бросками.", "aqua");
                     } else { task.creativePhase = 0; task.creativeProbeAttempted = true; }
                     return false;
                 }
                 if (now - task.creativePhaseStartedAt > 3500L) {
-                    if (!task.originalCreativeMode && host.isCreative()) {
-                        mc.getNetworkHandler().sendChatCommand("gamemode survival");
-                        task.creativePhase = 3; task.creativePhaseStartedAt = now;
+                    if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
+                        mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                        task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
                     } else {
                         task.creativePhase = 0; task.creativeProbeAttempted = true;
                         feedback("Сервер не выдал зелья командой /give. Пополнение пропущено.", "yellow");
@@ -5917,12 +5924,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return false;
             }
             if (task.creativePhase == 3) {
-                if (host.isCreative() == task.originalCreativeMode) {
+                if (currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
                     task.creativePhase = 0; task.creativeProbeAttempted = true;
                     feedback("Исходный игровой режим восстановлен.", "green");
                 } else if (now - task.creativePhaseStartedAt > 1200L && task.creativeRestoreAttempts < 3) {
                     task.creativeRestoreAttempts++; task.creativePhaseStartedAt = now;
-                    mc.getNetworkHandler().sendChatCommand("gamemode survival");
+                    mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
                 } else if (now - task.creativePhaseStartedAt > 4500L) {
                     finishPostRescueHealing(mc, "Не удалось подтвердить возврат в исходный игровой режим. Проверьте режим вручную.");
                     return true;
@@ -6092,9 +6099,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         int amount = Math.min(postPullCreativeRefillCount, countEmptyMainInventorySlots(player));
         if (amount <= 0) {
             feedback("Creative разрешён, но в инвентаре нет свободных слотов для зелий. Ничего не выбрасываю.", "yellow");
-            if (!task.originalCreativeMode && player.isCreative()) {
-                mc.getNetworkHandler().sendChatCommand("gamemode survival");
-                task.creativePhase = 3; task.creativePhaseStartedAt = now;
+            if (!task.originalCreativeMode && !currentGameModeCommand(player).equals(task.originalGameModeCommand)) {
+                mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
             } else task.creativePhase = 0;
             return;
         }
@@ -6133,8 +6140,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
-            if (task.creativeCommandAttempted && !task.originalCreativeMode && mc.getNetworkHandler() != null && mc.player.isCreative())
-                mc.getNetworkHandler().sendChatCommand("gamemode survival");
+            if (task.creativeCommandAttempted && mc.getNetworkHandler() != null
+                    && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand))
+                mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
@@ -6504,6 +6512,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         ItemStack displacedHotbarStack = ItemStack.EMPTY;
         final float originalYaw, originalPitch;
         final boolean originalCreativeMode;
+        final String originalGameModeCommand;
         long nextActionAt, creativePhaseStartedAt;
         int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
         RescueNavigation approachNavigation;
@@ -6526,6 +6535,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.originalYaw = player.getYaw();
             this.originalPitch = player.getPitch();
             this.originalCreativeMode = player.isCreative();
+            this.originalGameModeCommand = currentGameModeCommand(player);
             this.nextActionAt = System.currentTimeMillis() + 700L;
         }
     }
