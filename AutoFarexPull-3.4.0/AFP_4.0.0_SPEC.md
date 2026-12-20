@@ -332,3 +332,12 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Reaching the trusted anchor clears the failure count and backoff. Not compiled or tested in-game; validate repeated failed /home recovery and recovery after the backoff expires.
 
 - Follow-up correctness adjustment: a dimension mismatch is treated as the trigger for recovery, not counted as a failed recovery cycle. The backoff is applied only after an actual failed Home Recovery. When a saved home is verified, its observed XYZ and dimension become the new trusted Host anchor and the retry backoff is cleared, preventing immediate re-triggering against the stale pre-teleport anchor.
+
+
+### Shared /home cooldown quorum query (implementation added; uncompiled)
+
+- Relay v2 Hosts now snapshot the unique online Host-room identities registered under the same server scope and issue an encrypted cooldown-state query when peers become available (at most once per minute).
+- Each receiving Host validates the sender's server scope and per-server cache fingerprint, then returns its current unexpired observed cooldown (or an explicit no-data vote) only to the requesting Host room over the existing end-to-end encrypted bus.
+- The requester accepts at most one report per expected Relay room, validates freshness, query ID, target room, server scope, server fingerprint and bounded expiry, then waits for the bounded collection window. A matching expiry cluster must reach a strict majority of the snapshotted unique online Host rooms before it can update the local cache. Different expiries within five seconds are treated as the same observed cooldown window; the latest expiry in the winning cluster is retained.
+- No quorum means no remote cache update. Existing locally observed server rejections remain authoritative for that Host; this gossip step only synchronizes cached observations. Reports contain no coordinates, player names, passwords or raw server addresses. They are encrypted per recipient and are not persisted by Relay.
+- This implements the join-time / periodic peer query and majority validation stage. The separate rejection-escalation workflow (asking peers to confirm a newly rejected retry before accepting a revised cooldown) is still outstanding. Not compiled or tested against live Render; test duplicate rooms, missing peers, stale/replayed reports, server-scope changes and mixed cooldown expiries.
