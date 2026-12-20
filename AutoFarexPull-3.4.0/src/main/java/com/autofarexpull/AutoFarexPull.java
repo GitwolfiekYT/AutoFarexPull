@@ -163,6 +163,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean postPullHealingEnabled = true;
     private static volatile boolean postPullCreativeRefillEnabled;
     private static volatile int postPullCreativeRefillCount = 8;
+    private static volatile long postPullHealingTimeoutMillis = 25_000L;
+    private static volatile int postPullHealingMaxThrows = 8;
     private static volatile boolean antiAfkReminderEnabled;
     private static volatile boolean squadTelemetrySharingEnabled = true;
     private static volatile long antiAfkReminderIntervalMillis = 900_000L;
@@ -3537,6 +3539,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             postPullHealingEnabled = Boolean.parseBoolean(p.getProperty("host.postPullHealing", "true"));
             postPullCreativeRefillEnabled = Boolean.parseBoolean(p.getProperty("host.postPullCreativeRefill", "false"));
             postPullCreativeRefillCount = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullCreativeRefillCount", "8"))));
+            postPullHealingTimeoutMillis = Math.max(10_000L, Math.min(60_000L, Long.parseLong(p.getProperty("host.postPullHealingTimeoutMillis", "25000"))));
+            postPullHealingMaxThrows = Math.max(1, Math.min(16, Integer.parseInt(p.getProperty("host.postPullHealingMaxThrows", "8"))));
             antiAfkReminderEnabled = Boolean.parseBoolean(p.getProperty("host.antiAfkReminder", "false"));
             squadTelemetrySharingEnabled = Boolean.parseBoolean(p.getProperty("privacy.squadTelemetrySharing", "true"));
             antiAfkReminderIntervalMillis = Math.max(300_000L, Math.min(7_200_000L, Long.parseLong(p.getProperty("host.antiAfkReminderIntervalMillis", "900000"))));
@@ -3627,6 +3631,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("host.postPullHealing", Boolean.toString(postPullHealingEnabled));
             p.setProperty("host.postPullCreativeRefill", Boolean.toString(postPullCreativeRefillEnabled));
             p.setProperty("host.postPullCreativeRefillCount", Integer.toString(postPullCreativeRefillCount));
+            p.setProperty("host.postPullHealingTimeoutMillis", Long.toString(postPullHealingTimeoutMillis));
+            p.setProperty("host.postPullHealingMaxThrows", Integer.toString(postPullHealingMaxThrows));
             p.setProperty("host.antiAfkReminder", Boolean.toString(antiAfkReminderEnabled));
             p.setProperty("privacy.squadTelemetrySharing", Boolean.toString(squadTelemetrySharingEnabled));
             p.setProperty("host.antiAfkReminderIntervalMillis", Long.toString(antiAfkReminderIntervalMillis));
@@ -4114,6 +4120,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Запас Regeneration II: " + postPullCreativeRefillCount));
                 savePersistentSettings();
             }).dimensions(center - 145, 290, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"), button -> {
+                postPullHealingTimeoutMillis = switch ((int) (postPullHealingTimeoutMillis / 1000L)) { case 15 -> 25_000L; case 25 -> 40_000L; default -> 15_000L; };
+                button.setMessage(Text.literal("Лимит лечения: " + (postPullHealingTimeoutMillis / 1000L) + " сек"));
+                savePersistentSettings();
+            }).dimensions(center - 145, 338, 290, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows), button -> {
+                postPullHealingMaxThrows = switch (postPullHealingMaxThrows) { case 4 -> 8; case 8 -> 12; default -> 4; };
+                button.setMessage(Text.literal("Максимум лечебных зелий: " + postPullHealingMaxThrows));
+                savePersistentSettings();
+            }).dimensions(center - 145, 362, 290, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Anti-AFK напоминания: " + (antiAfkReminderEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 antiAfkReminderEnabled = !antiAfkReminderEnabled;
                 lastAfkActivityAt = System.currentTimeMillis(); lastAfkReminderAt = 0L; afkActivityBaselineReady = false;
@@ -5136,7 +5152,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
         }
         if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) return false;
-        if (now - task.startedAt > 25000L || task.throwsUsed >= 8) {
+        if (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows) {
             finishPostRescueHealing(mc, "Лечение " + task.targetName + " остановлено по лимиту времени/зелий."); return true;
         }
         PlayerEntity target = mc.world.getPlayers().stream()
