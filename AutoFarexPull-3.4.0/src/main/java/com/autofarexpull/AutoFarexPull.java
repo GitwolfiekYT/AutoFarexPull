@@ -5818,9 +5818,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Порог Anti-AFK: " + (antiAfkReminderIntervalMillis / 60000L) + " мин"));
                 savePersistentSettings();
             }).dimensions(center - 145, 282, 290, 20).build());
-            addScrollable(ButtonWidget.builder(Text.literal("Hub Action Replay: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
+            addScrollable(ButtonWidget.builder(Text.literal("Запись/повтор маршрута HUB: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
                 hubActionReplayEnabled = !hubActionReplayEnabled;
-                button.setMessage(Text.literal("Hub Action Replay: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")));
+                button.setMessage(Text.literal("Запись/повтор маршрута HUB: " + (hubActionReplayEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 450, 290, 20).build());
             addScrollable(ButtonWidget.builder(Text.literal("Лечение после спасения: " + (postPullHealingEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
