@@ -213,3 +213,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - After a previously identified selector opens a handled-container screen, AFP reads the menu title and up to 54 non-empty menu slots, recording each visible entry's handler slot index, display name and item ID.
 - The snapshot is reported once per changed menu contents and retained only for the current client session. AFP does not click, shift-click, drag, swap or otherwise activate any menu entry.
 - This is discovery only: matching an entry to the previously trusted game server, selecting it, and verifying the returned server/location remain outstanding. Not compiled or tested in-game.
+
+
+### Saved-server selector route matching progress (implementation added; uncompiled)
+
+- Selector menu entries are compared against the previously saved Minecraft server name and address using normalized text.
+- AFP will issue one ordinary left-click only when exactly one non-player-inventory menu entry contains an explicit saved-name or saved-address match. Zero matches or multiple matches cause no selection; ambiguous matches are reported and left for manual handling.
+- The selected entry label, menu title and handler slot are persisted locally for diagnostics and route continuity. This does not claim that a proxy's backend server is identified when the saved Minecraft address/name does not appear in the menu.
+- The selection is one-shot per lobby episode; AFP does not repeatedly click an unverified entry. Successful return to the saved server and trusted location still requires separate post-selection verification. Not compiled or tested in-game.
