@@ -315,3 +315,11 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - The healing task now reads these configured limits rather than fixed constants. Existing 3.8.x configs remain compatible through bounded defaults when the new keys are absent or malformed.
 - Creative refill remains independently opt-in and its stock target remains independently configurable.
 - Not compiled or tested in-game. Verify settings persistence, screen layout, restoration of selected slot/view, and bounded stop behavior.
+
+
+### Shared cooldown Relay hash-scope correction (implementation added; uncompiled)
+
+- Corrected a mismatch between two intentionally different identifiers: the Relay routing scope is SHA-256 of the canonical multiplayer server address, while the local cooldown-cache fingerprint is SHA-256 of a namespaced server identifier.
+- New Relay cooldown events use `AFP_HOME_COOLDOWN_V2` and carry both hashes separately. Receivers require the Relay scope to match the locally registered scope and the cache fingerprint to match the current Minecraft server before merging.
+- The receiver retains guarded compatibility for V1 cooldown events by validating their single fingerprint against the current local cache fingerprint. The Relay's authenticated same-scope routing remains required.
+- This fixes a condition where V1 events could be rejected because the two distinct hashes were compared as though they were identical. Not compiled or tested against live Render.
