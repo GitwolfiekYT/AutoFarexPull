@@ -285,6 +285,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String hubRouteServerAddress, hubSpawnDimension, hubTargetDimension;
     private static volatile double hubSpawnX, hubSpawnY, hubSpawnZ, hubTargetX, hubTargetY, hubTargetZ;
     private static volatile boolean hubRecording, hubRouteFinalized, hubReplayActive, hubRecoveryTriggered;
+    private static volatile boolean hubReplayFailed;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -1817,6 +1818,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!autoReconnectMinecraftEnabled || lastMinecraftServerAddress == null || lastMinecraftServerAddress.isBlank()
                 || Set.of("CAPTCHA", "QUEUE", "MAINTENANCE", "JAIL").contains(minecraftReconnectState)
                 || !(mc.currentScreen instanceof DisconnectedScreen)) return;
+        hubReplayFailed = false;
         long now = System.currentTimeMillis();
         if (lastMinecraftReconnectAttemptAt != 0L && now - lastMinecraftReconnectAttemptAt < 10_000L) return;
         if (!ServerAddress.isValid(lastMinecraftServerAddress)) {
@@ -4024,7 +4026,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubRoute.clear();hubRouteServerAddress=server.address.trim().toLowerCase(Locale.ROOT);
         hubSpawnDimension=mc.world.getRegistryKey().getValue().toString();hubSpawnX=mc.player.getX();hubSpawnY=mc.player.getY();hubSpawnZ=mc.player.getZ();
         hubTargetDimension=null;hubRouteFinalized=false;hubRecording=true;hubRecoveryTriggered=false;hubReplayActive=false;
-        hubReplayIndex=0;hubReplayTicksLeft=0;hubLastScreenTitle=null;
+        hubReplayIndex=0;hubReplayTicksLeft=0;hubLastScreenTitle=null;hubReplayFailed=false;
         homeRecoveryActive=false;homeRecoveryCommandIssued=false;homeRecoverySuggestionsPending=false;
         homeRecoveryTabFallbackRequested=false;homeRecoveryGeneration++;
     }
@@ -4183,6 +4185,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         releaseHubReplayKeys(mc);
         hubReplayActive = true;
         hubRecoveryTriggered = true;
+        hubReplayFailed = false;
         hubReplayIndex = 0;
         hubReplayTicksLeft = 0;
         hubReplayWaitStartedAt = 0L;
@@ -4192,6 +4195,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         releaseHubReplayKeys(mc);
         hubReplayActive = false;
         hubRecoveryTriggered = false;
+        hubReplayFailed = true;
         hubReplayIndex = 0;
         hubReplayTicksLeft = 0;
         hubReplayWaitStartedAt = 0L;
@@ -4205,6 +4209,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             releaseHubReplayKeys(mc);
             hubReplayActive = false;
             hubRecoveryTriggered = false;
+            hubReplayFailed = true;
             hubReplayIndex = 0;
             hubReplayTicksLeft = 0;
             feedback("Маршрут HUB закончился, но точка Host не достигнута. Replay остановлен без вызова /home.", "red");
@@ -4335,14 +4340,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        if (!hubRouteFinalized || !address.equalsIgnoreCase(hubRouteServerAddress)) return;
-        boolean atRecordedHubSpawn = hubSpawnDimension != null
-                && mc.world.getRegistryKey().getValue().toString().equals(hubSpawnDimension)
-                && mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX, hubSpawnY, hubSpawnZ)) <= 64.0;
-        if (atRecordedHubSpawn) {
-            hubRecoveryTriggered = true;
-            startHubReplay(mc);
-        }
+        if (!hubRouteFinalized || !address.equalsIgnoreCase(hubRouteServerAddress) || hubReplayFailed) return;
+        // The route is bound to this exact server. Any position on that server
+        // other than the saved Host point is treated as the HUB/re-entry state.
+        hubRecoveryTriggered = true;
+        startHubReplay(mc);
     }
 
     private static void setMinecraftReconnectState(String state, String notice) {
