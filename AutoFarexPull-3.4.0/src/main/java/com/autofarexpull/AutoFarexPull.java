@@ -1217,9 +1217,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         localPearlPreviousVelocityY = inFlight.getVelocity().y;
                         Vec3d towardStasis = Vec3d.ofCenter(localStasis).subtract(player.getEyePos());
                         Vec3d throwVelocity = inFlight.getVelocity();
-                        localPearlThrowDirectionValid = towardStasis.lengthSquared() <= 1.0
-                                || throwVelocity.lengthSquared() > 0.01
-                                && throwVelocity.normalize().dotProduct(towardStasis.normalize()) >= 0.15;
+                        if (towardStasis.lengthSquared() <= 1.0) {
+                            localPearlThrowDirectionValid = true;
+                        } else if (throwVelocity.lengthSquared() > 0.01) {
+                            Vec3d velocityDirection = throwVelocity.normalize();
+                            Vec3d stasisDirection = towardStasis.normalize();
+                            double alignment = velocityDirection.x * stasisDirection.x
+                                    + velocityDirection.y * stasisDirection.y
+                                    + velocityDirection.z * stasisDirection.z;
+                            localPearlThrowDirectionValid = alignment >= 0.15;
+                        } else {
+                            localPearlThrowDirectionValid = false;
+                        }
                     } else {
                         localPearlCandidatePos = inFlight.getEntityPos();
                     }
