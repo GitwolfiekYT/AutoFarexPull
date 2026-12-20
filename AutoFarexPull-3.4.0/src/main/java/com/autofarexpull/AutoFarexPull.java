@@ -283,6 +283,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, Long> HOME_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
     private static volatile CooldownQuorum activeCooldownQuorum;
     private static long lastCooldownQuorumQueryAt;
+    private static String lastCooldownQuorumServerHash;
     private static final Pattern HOME_COOLDOWN_DURATION = Pattern.compile("(?i)(\\d{1,4})\\s*(seconds?|secs?|s|minutes?|mins?|m|секунд\\w*|сек\\.?|минут\\w*|мин\\.?)");
     private static volatile boolean homeRecoveryDeathPending;
     private static volatile boolean homeRecoverySuggestionsPending;
@@ -2606,12 +2607,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             broadcastHostAlertFromRelay("[" + event[4] + "] Тревога от Host " + sourceName
                     + " (комната " + outer[0] + "): " + message);
         }
+        String currentCooldownServerHash = pearlServerFingerprint(mc);
+        if (!Objects.equals(lastCooldownQuorumServerHash, currentCooldownServerHash)) {
+            activeCooldownQuorum = null;
+            lastCooldownQuorumServerHash = currentCooldownServerHash;
+            lastCooldownQuorumQueryAt = 0L;
+        }
         finishSharedHomeCooldownQuorum(now);
         if (activeCooldownQuorum == null && now - lastCooldownQuorumQueryAt >= 60_000L) {
             RelayHostTransport relay = relayHostTransport;
             if (relay != null && relay.busPeerCount() > 0) {
                 String scope = relayServerScopeHash();
-                String serverHash = pearlServerFingerprint(mc);
+                String serverHash = currentCooldownServerHash;
                 Set<String> peers = relay.busPeerRooms();
                 if (scope != null && serverHash != null && !peers.isEmpty() && hostRelayRoom != null) {
                     CooldownQuorum quorum = new CooldownQuorum(UUID.randomUUID().toString().replace("-", ""),
