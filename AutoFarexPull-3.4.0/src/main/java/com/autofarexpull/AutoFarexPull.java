@@ -2652,7 +2652,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                         || !mc.world.isChunkLoaded(sx, sz)
                         || (hasCandidate && !mc.world.isChunkLoaded(cx, cz))) continue;
                 Vec3d approximateChamber = new Vec3d(sx * 16.0 + 8.0, sy + 0.5, sz * 16.0 + 8.0);
-                if (mc.player.getEntityPos().squaredDistanceTo(approximateChamber) > 400.0) continue;
+                // The chunk center can be up to 11.4 blocks from the actual chamber.
+                // Keep the observer close enough that even a reduced entity-tracking range is plausible.
+                if (mc.player.getEntityPos().squaredDistanceTo(approximateChamber) > 20.25) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
                 trimRelayGlobalEventSeen();
                 String available = "AFP_PEARL_OBSERVER_AVAILABLE_V1|" + now + "|" + expectedScope
