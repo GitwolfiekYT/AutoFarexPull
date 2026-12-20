@@ -5037,7 +5037,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private EditBoxWidget messageField;
         private TextFieldWidget intervalField;
         private ButtonWidget unitButton, toggleButton;
-        private SliderWidget intervalSlider;
+        private AdvertisementIntervalSlider intervalSlider;
         private String selectedUnit;
         private int selectedInterval;
 
@@ -5071,7 +5071,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 try {
                     selectedInterval = Math.max(1, Math.min(60, Integer.parseInt(value)));
                     advertisementIntervalValue = selectedInterval;
-                    if (intervalSlider != null) intervalSlider.setValue((selectedInterval - 1) / 59.0);
+                    if (intervalSlider != null) intervalSlider.sync(selectedInterval);
                     savePersistentSettings();
                 } catch (NumberFormatException ignored) { }
             });
@@ -5089,17 +5089,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 savePersistentSettings();
             }).dimensions(center + 5, 178, 110, 20).build());
 
-            intervalSlider = new SliderWidget(center - 115, 210, 230, 20, Text.literal("Интервал"), (selectedInterval - 1) / 59.0) {
-                @Override protected void updateMessage() {
-                    setMessage(Text.literal("Ползунок: " + (1 + (int) Math.round(value * 59))));
-                }
-                @Override protected void applyValue() {
-                    selectedInterval = 1 + (int) Math.round(value * 59);
-                    advertisementIntervalValue = selectedInterval;
-                    if (intervalField != null) intervalField.setText(Integer.toString(selectedInterval));
-                    savePersistentSettings();
-                }
-            };
+            intervalSlider = new AdvertisementIntervalSlider(center - 115, 210, 230, 20,
+                    (selectedInterval - 1) / 59.0);
             addDrawableChild(intervalSlider);
 
             toggleButton = addDrawableChild(ButtonWidget.builder(Text.literal("Реклама: " + (advertisementEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
@@ -5132,6 +5123,26 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void close() {
             savePersistentSettings();
             client.setScreen(parent);
+        }
+
+        private final class AdvertisementIntervalSlider extends SliderWidget {
+            AdvertisementIntervalSlider(int x, int y, int width, int height, double value) {
+                super(x, y, width, height, Text.literal("Интервал"), value);
+                updateMessage();
+            }
+            void sync(int interval) {
+                setValue((Math.max(1, Math.min(60, interval)) - 1) / 59.0);
+                updateMessage();
+            }
+            @Override protected void updateMessage() {
+                setMessage(Text.literal("Интервал: " + (1 + (int) Math.round(value * 59))));
+            }
+            @Override protected void applyValue() {
+                selectedInterval = 1 + (int) Math.round(value * 59);
+                advertisementIntervalValue = selectedInterval;
+                if (intervalField != null) intervalField.setText(Integer.toString(selectedInterval));
+                savePersistentSettings();
+            }
         }
     }
 
