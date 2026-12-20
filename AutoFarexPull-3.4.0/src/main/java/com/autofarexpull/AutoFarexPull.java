@@ -2472,6 +2472,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickRelayGlobalEvents(MinecraftClient mc) {
+        RelayHostTransport activeRelay = relayHostTransport;
+        if (HOST_RUNNING.get() && activeRelay != null) activeRelay.refreshBusScope();
         if (mc == null || !HOST_RUNNING.get() || mc.player == null || mc.world == null) {
             RELAY_GLOBAL_EVENTS.clear();
             return;
@@ -2595,6 +2597,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final StringBuilder fragments = new StringBuilder();
         private KeyPair busKeyPair;
         private String busScope;
+        private long lastBusScopeRefreshAt;
         void connect(URI uri) throws Exception {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
             if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Relay не подтвердил создание комнаты");
@@ -2609,6 +2612,29 @@ public final class AutoFarexPull implements ClientModInitializer {
                     socket.sendText("SCOPE|" + busScope + "|" + publicKey, true).get(5, TimeUnit.SECONDS);
             }
         }
+        void refreshBusScope() {
+            long now = System.currentTimeMillis();
+            if (now - lastBusScopeRefreshAt < 2000L) return;
+            lastBusScopeRefreshAt = now;
+            String currentScope = relayServerScopeHash();
+            if (Objects.equals(currentScope, busScope)) return;
+            busPeerKeys.clear();
+            WebSocket socket = ws;
+            if (socket == null || socket.isOutputClosed()) return;
+            try {
+                if (currentScope == null) {
+                    socket.sendText("SCOPE|CLEAR", true);
+                    busScope = null;
+                    busKeyPair = null;
+                    return;
+                }
+                if (busKeyPair == null) busKeyPair = KeyPairGenerator.getInstance("X25519").generateKeyPair();
+                String publicKey = Base64.getEncoder().encodeToString(busKeyPair.getPublic().getEncoded());
+                socket.sendText("SCOPE|" + currentScope + "|" + publicKey, true);
+                busScope = currentScope;
+            } catch (Exception ignored) { }
+        }
+
         public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
             fragments.append(data);
