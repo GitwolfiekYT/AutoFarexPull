@@ -26,7 +26,7 @@ Relay v2 deliberately preserves the v1 WebSocket contract:
 - `READY|...`, `PING` / `PONG`, `JOIN|...`, `LEAVE|...`, `DATA|...`, `C|...`, `H|...`, `STATUS|...`
 - Existing LAN and room discovery endpoints.
 
-Clients that do not send a `protocol` query parameter are treated as protocol v1. Relay accepts both protocol v1 and v2. Existing 3.8.x clients therefore continue to connect without a client update.
+Clients that do not send a `protocol` query parameter are treated as protocol v1. Relay accepts both protocol v1 and v2. Existing 3.8.x room sessions continue to connect without a client update. Older protocol-v2 clients that send the former `SCOPE|<sha256>` form still retain normal room transport, but do not register an E2E bus key and therefore do not participate in cross-Host bus events until updated.
 
 ## v2 additions
 
