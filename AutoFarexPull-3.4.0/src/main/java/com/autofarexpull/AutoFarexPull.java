@@ -4045,12 +4045,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("Farex вернулся на сохранённые координаты Host. Восстановление HUB завершено.","green");
     }
     private static void startHubHomeFallback(MinecraftClient mc,Vec3d target,RegistryKey<World> dimension) {
+        if (returningToAnchor) abortReturn(mc);
         releaseHubReplayKeys(mc);hubReplayActive=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubRecoveryTriggered=true;
         hostAnchor=target;hostAnchorDimension=dimension;
         if(!homeRecoveryActive){feedback("Farex оказался не на точке появления HUB. Использую /home для возврата к Host.","yellow");startHomeRecovery(mc,target,dimension);}
     }
     private static void startHubReplay(MinecraftClient mc) {
         if(hubRoute.isEmpty()){startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);return;}
+        if (returningToAnchor) abortReturn(mc);
         releaseHubReplayKeys(mc);hubReplayActive=true;hubRecoveryTriggered=true;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
         feedback("Обнаружен HUB. Воспроизвожу записанные действия до точки Host...","aqua");
     }
