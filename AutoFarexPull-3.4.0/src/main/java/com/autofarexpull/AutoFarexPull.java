@@ -172,6 +172,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
     private static int locationWatchdogFailures;
+    private static long lastLocationWatchdogFailureAt;
     private static double anchorLastDistance = -1.0;
     private static long anchorNoProgressSince;
     private static float lastHostHealth = -1.0f;
@@ -952,6 +953,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
     private static void registerLocationWatchdogFailure(String reason) {
         if (!locationWatchdogEnabled || !HOST_RUNNING.get()) return;
+        long now = System.currentTimeMillis();
+        // Dimension/world callbacks may repeat every client tick while a recovery is starting.
+        // Count one failure per observation window, not dozens of identical alerts in a burst.
+        if (lastLocationWatchdogFailureAt != 0L && now - lastLocationWatchdogFailureAt < 8000L) return;
+        lastLocationWatchdogFailureAt = now;
         locationWatchdogFailures++;
         if (locationWatchdogFailures >= 3) {
             broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Location Watchdog зафиксировал три последовательных сбоя восстановления. Последняя причина: " + reason + ".");
