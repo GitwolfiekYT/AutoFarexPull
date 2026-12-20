@@ -534,7 +534,7 @@ public final class HubSessionRecorder {
             String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                     ? "none" : mc.currentScreen.getClass().getName();
             if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName())
-                    || !event.screenTitle.equals(screenTitle(mc))) return false;
+                    || (!event.screenTitle.isEmpty() && !event.screenTitle.equals(screenTitle(mc)))) return false;
             mc.interactionManager.clickButton(mc.player.currentScreenHandler.syncId, event.button);
             return true;
         }
@@ -542,7 +542,7 @@ public final class HubSessionRecorder {
             String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                     ? "none" : mc.currentScreen.getClass().getName();
             if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName())
-                    || !event.screenTitle.equals(screenTitle(mc))) return false;
+                    || (!event.screenTitle.isEmpty() && !event.screenTitle.equals(screenTitle(mc)))) return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
             if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()
