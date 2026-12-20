@@ -2665,7 +2665,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         String signature = snapshot.toString();
         if (signature.equals(inspectedLobbyMenuSignature)) return;
         inspectedLobbyMenuSignature = signature;
-        savePersistentSettings();
         feedback("[Minecraft Reconnect] Содержимое меню селектора обнаружено (без выбора): " + signature, "aqua");
     }
 
