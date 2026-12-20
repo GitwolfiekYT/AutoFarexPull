@@ -39,7 +39,7 @@ import java.util.Locale;
  */
 public final class HubSessionRecorder {
     private static final int MAGIC = 0x41465048; // AFPH
-    private static final int FORMAT = 4;
+    private static final int FORMAT = 5;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 200;
     private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
@@ -165,12 +165,13 @@ public final class HubSessionRecorder {
                 && floor(hostX) == floor(mc.player.getX())
                 && floor(hostY) == floor(mc.player.getY())
                 && floor(hostZ) == floor(mc.player.getZ());
+        boolean meaningfulNewRoute = hasMeaningfulRecordedRoute();
         recording = false;
-        if (wasRecording || !recordingEvents.isEmpty()) {
+        // A reconnect that already placed Farex on the saved Host Anchor can produce
+        // a one-frame "recording". Never let that overwrite the previously trained route.
+        if (meaningfulNewRoute || events.isEmpty() || !sameSavedAnchor) {
             events.clear();
             events.addAll(recordingEvents);
-        } else if (!sameSavedAnchor) {
-            events.clear();
         }
         recordingEvents.clear();
         hostX = mc.player.getX();
@@ -262,8 +263,8 @@ public final class HubSessionRecorder {
         if (mc == null || mc.player == null || mc.world == null
                 || mc.player.currentScreenHandler.syncId != syncId) return;
         Event event = actionEvent(BUTTON_CLICK, mc);
-        event.screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
-                ? "none" : mc.currentScreen.getClass().getName();
+        event.screen = screenName(mc);
+        event.screenTitle = screenTitle(mc);
         event.handler = mc.player.currentScreenHandler.getClass().getName();
         event.button = buttonId;
         addEvent(event);
@@ -276,16 +277,19 @@ public final class HubSessionRecorder {
         if (mc == null || mc.player == null || !mc.player.getUuid().equals(player.getUuid())) return;
         ItemStack stack = player.currentScreenHandler.getSlot(slotId).getStack();
         Event event = actionEvent(SLOT_CLICK, mc);
-        event.screen = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+        event.screen = screenName(mc);
+        event.screenTitle = screenTitle(mc);
         event.handler = player.currentScreenHandler.getClass().getName();
         event.slot = slotId;
         event.button = button;
         event.action = action.name();
         event.item = itemId(stack);
+        event.itemData = stackSignature(stack);
         event.count = stack.getCount();
         event.label = stack.isEmpty() ? "" : stack.getName().getString();
         ItemStack cursor = player.currentScreenHandler.getCursorStack();
         event.cursorItem = itemId(cursor);
+        event.cursorData = stackSignature(cursor);
         event.cursorCount = cursor.getCount();
         event.cursorLabel = cursor.isEmpty() ? "" : cursor.getName().getString();
         addEvent(event);
@@ -305,6 +309,7 @@ public final class HubSessionRecorder {
         event.block = Registries.ENTITY_TYPE.getId(entity.getType()).toString();
         event.hand = hand.name();
         event.item = itemId(player.getStackInHand(hand));
+        event.itemData = stackSignature(player.getStackInHand(hand));
         event.button = atLocation ? 1 : 0;
         return new Capture(event);
     }
@@ -318,6 +323,8 @@ public final class HubSessionRecorder {
         event.x = pos.getX(); event.y = pos.getY(); event.z = pos.getZ();
         event.face = direction.name();
         event.block = Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString();
+        event.item = itemId(player.getMainHandStack());
+        event.itemData = stackSignature(player.getMainHandStack());
         return new Capture(event);
     }
 
@@ -328,6 +335,7 @@ public final class HubSessionRecorder {
         Event event = actionEvent(ITEM_USE, mc);
         event.hand = hand.name();
         event.item = itemId(player.getStackInHand(hand));
+        event.itemData = stackSignature(player.getStackInHand(hand));
         return new Capture(event);
     }
 
@@ -345,6 +353,7 @@ public final class HubSessionRecorder {
         event.face = hit.getSide().name();
         event.block = Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString();
         event.item = itemId(player.getStackInHand(hand));
+        event.itemData = stackSignature(player.getStackInHand(hand));
         return new Capture(event);
     }
 
@@ -358,7 +367,7 @@ public final class HubSessionRecorder {
         recordTick = 0;
         playbackFinished = false;
         recording = true;
-        lastScreen = "none";
+        lastScreen = "none|";
     }
 
     private static void saveSpawnAnchor(MinecraftClient mc) {
@@ -390,17 +399,20 @@ public final class HubSessionRecorder {
         frame.dimension = dimension(mc);
         frame.slot = player.getInventory().getSelectedSlot();
         frame.item = itemId(player.getMainHandStack());
+        frame.itemData = stackSignature(player.getMainHandStack());
         frame.count = player.getMainHandStack().getCount();
         frame.offhandItem = itemId(player.getOffHandStack());
+        frame.offhandData = stackSignature(player.getOffHandStack());
         frame.offhandCount = player.getOffHandStack().getCount();
-        String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
-                ? "none" : mc.currentScreen.getClass().getName();
-        if (!currentScreen.equals(lastScreen)) {
+        String currentScreen = screenName(mc);
+        String currentScreenIdentity = currentScreen + "|" + screenTitle(mc);
+        if (!currentScreenIdentity.equals(lastScreen)) {
             Event screenEvent = actionEvent(SCREEN_CHANGE, mc);
             screenEvent.screen = currentScreen;
+            screenEvent.screenTitle = screenTitle(mc);
             screenEvent.handler = player.currentScreenHandler.getClass().getName();
             recordingEvents.add(screenEvent);
-            lastScreen = currentScreen;
+            lastScreen = currentScreenIdentity;
         }
         recordingEvents.add(frame);
     }
@@ -498,14 +510,16 @@ public final class HubSessionRecorder {
         if (event.slot >= 0 && event.slot <= 8) {
             mc.player.getInventory().setSelectedSlot(event.slot);
             ItemStack held = mc.player.getMainHandStack();
-            if (!event.item.equals(itemId(held)) || event.count != held.getCount()) {
+            if (!event.item.equals(itemId(held)) || event.count != held.getCount()
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(held)))) {
                 if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
                     stopPlayback(mc, true, "Предмет в выбранном слоте не совпал с записью.");
                 return false;
             }
         }
         ItemStack offhand = mc.player.getOffHandStack();
-        if (!event.offhandItem.equals(itemId(offhand)) || event.offhandCount != offhand.getCount()) {
+        if (!event.offhandItem.equals(itemId(offhand)) || event.offhandCount != offhand.getCount()
+                || (!event.offhandData.isEmpty() && !event.offhandData.equals(stackSignature(offhand)))) {
             if (++replayWaitTicks > MAX_REPLAY_WAIT_TICKS)
                 stopPlayback(mc, true, "Предмет во второй руке не совпал с записью.");
             return false;
@@ -519,23 +533,25 @@ public final class HubSessionRecorder {
         if (event.type == BUTTON_CLICK) {
             String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                     ? "none" : mc.currentScreen.getClass().getName();
-            if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
-                return false;
+            if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName())
+                    || !event.screenTitle.equals(screenTitle(mc))) return false;
             mc.interactionManager.clickButton(mc.player.currentScreenHandler.syncId, event.button);
             return true;
         }
         if (event.type == SLOT_CLICK) {
             String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
                     ? "none" : mc.currentScreen.getClass().getName();
-            if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
-                return false;
+            if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName())
+                    || !event.screenTitle.equals(screenTitle(mc))) return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
             if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()
-                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())) return false;
+                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(stack)))) return false;
             ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();
             if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()
-                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())) return false;
+                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())
+                    || (!event.cursorData.isEmpty() && !event.cursorData.equals(stackSignature(cursor)))) return false;
             SlotActionType action;
             try { action = SlotActionType.valueOf(event.action); }
             catch (Exception ignored) { return false; }
@@ -547,14 +563,16 @@ public final class HubSessionRecorder {
             Hand hand;
             try { hand = Hand.valueOf(event.hand); }
             catch (Exception ignored) { return false; }
-            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
+            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(mc.player.getStackInHand(hand))))) return false;
             mc.interactionManager.interactItem(mc.player, hand);
             return true;
         }
         if (event.type == ENTITY_USE) {
             Hand hand;
             try { hand = Hand.valueOf(event.hand); } catch (Exception ignored) { return false; }
-            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
+            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(mc.player.getStackInHand(hand))))) return false;
             Vec3d recordedPos = new Vec3d(event.x, event.y, event.z);
             Entity target = null;
             double bestDistance = 16.0;
@@ -581,12 +599,13 @@ public final class HubSessionRecorder {
             try { face = Direction.valueOf(event.face); } catch (Exception ignored) { return false; }
             BlockPos pos = new BlockPos((int) event.x, (int) event.y, (int) event.z);
             if (!Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString().equals(event.block)) return false;
+            if (!event.item.equals(itemId(mc.player.getMainHandStack()))
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(mc.player.getMainHandStack())))) return false;
             mc.interactionManager.attackBlock(pos, face);
             return true;
         }
         if (event.type == SCREEN_CHANGE) {
-            String current = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
-                    ? "none" : mc.currentScreen.getClass().getName();
+            String current = screenName(mc);
             if ("none".equals(event.screen) && !"none".equals(current)) {
                 if (mc.currentScreen instanceof HandledScreen<?>
                         && mc.player.currentScreenHandler != mc.player.playerScreenHandler)
@@ -599,6 +618,7 @@ public final class HubSessionRecorder {
                 return true;
             }
             return event.screen.equals(current)
+                    && (event.screenTitle.isEmpty() || event.screenTitle.equals(screenTitle(mc)))
                     && (event.handler.isEmpty() || event.handler.equals(mc.player.currentScreenHandler.getClass().getName()));
         }
         if (event.type == BLOCK_USE) {
@@ -608,7 +628,8 @@ public final class HubSessionRecorder {
             catch (Exception ignored) { return false; }
             BlockPos pos = new BlockPos((int) event.x, (int) event.y, (int) event.z);
             if (!Registries.BLOCK.getId(mc.world.getBlockState(pos).getBlock()).toString().equals(event.block)) return false;
-            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
+            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))
+                    || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(mc.player.getStackInHand(hand))))) return false;
             BlockHitResult hit = new BlockHitResult(new Vec3d(event.hitX, event.hitY, event.hitZ), face, pos, false);
             mc.interactionManager.interactBlock(mc.player, hand, hit);
             return true;
@@ -647,6 +668,7 @@ public final class HubSessionRecorder {
         if (mc.options.sneakKey.isPressed()) mask |= 32;
         if (mc.options.sprintKey.isPressed() || mc.player.isSprinting()) mask |= 64;
         if (mc.options.attackKey.isPressed()) mask |= 128;
+        if (mc.options.useKey.isPressed()) mask |= 256;
         return mask;
     }
 
@@ -659,6 +681,7 @@ public final class HubSessionRecorder {
         mc.options.sneakKey.setPressed((mask & 32) != 0);
         mc.options.sprintKey.setPressed((mask & 64) != 0);
         mc.options.attackKey.setPressed((mask & 128) != 0);
+        mc.options.useKey.setPressed((mask & 256) != 0);
     }
 
     private static String itemId(ItemStack stack) {
@@ -694,7 +717,9 @@ public final class HubSessionRecorder {
         events.clear();
         if (activeFile == null || !Files.isRegularFile(activeFile)) return;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(activeFile)))) {
-            if (in.readInt() != MAGIC || in.readInt() != FORMAT) return;
+            if (in.readInt() != MAGIC) return;
+            int format = in.readInt();
+            if (format < 4 || format > FORMAT) return;
             spawnDimension = in.readUTF();
             spawnX = in.readInt(); spawnY = in.readInt(); spawnZ = in.readInt();
             String loadedHostDimension = in.readUTF();
@@ -702,7 +727,7 @@ public final class HubSessionRecorder {
             hostX = in.readDouble(); hostY = in.readDouble(); hostZ = in.readDouble();
             int count = in.readInt();
             if (count < 0 || count > MAX_EVENTS) throw new IOException("invalid event count");
-            for (int i = 0; i < count; i++) events.add(readEvent(in));
+            for (int i = 0; i < count; i++) events.add(readEvent(in, format));
         } catch (Exception e) {
             events.clear();
             hostDimension = null;
@@ -742,9 +767,11 @@ public final class HubSessionRecorder {
         out.writeUTF(n(e.item)); out.writeInt(e.count); out.writeUTF(n(e.offhandItem)); out.writeInt(e.offhandCount); out.writeUTF(n(e.hand));
         out.writeUTF(n(e.face)); out.writeUTF(n(e.block));
         out.writeDouble(e.hitX); out.writeDouble(e.hitY); out.writeDouble(e.hitZ);
+        out.writeUTF(n(e.itemData)); out.writeUTF(n(e.offhandData));
+        out.writeUTF(n(e.cursorData)); out.writeUTF(n(e.screenTitle));
     }
 
-    private static Event readEvent(DataInputStream in) throws IOException {
+    private static Event readEvent(DataInputStream in, int format) throws IOException {
         Event e = new Event();
         e.type = in.readByte(); e.tick = in.readInt(); e.mask = in.readInt();
         e.yaw = in.readFloat(); e.pitch = in.readFloat();
@@ -755,10 +782,54 @@ public final class HubSessionRecorder {
         e.item = in.readUTF(); e.count = in.readInt(); e.offhandItem = in.readUTF(); e.offhandCount = in.readInt(); e.hand = in.readUTF();
         e.face = in.readUTF(); e.block = in.readUTF();
         e.hitX = in.readDouble(); e.hitY = in.readDouble(); e.hitZ = in.readDouble();
+        if (format >= 5) {
+            e.itemData = in.readUTF(); e.offhandData = in.readUTF();
+            e.cursorData = in.readUTF(); e.screenTitle = in.readUTF();
+        }
         return e;
     }
 
     private static String n(String value) { return value == null ? "" : value; }
+
+    private static String screenName(MinecraftClient mc) {
+        return mc == null || mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                ? "none" : mc.currentScreen.getClass().getName();
+    }
+
+    private static String screenTitle(MinecraftClient mc) {
+        return mc == null || mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                ? "" : mc.currentScreen.getTitle().getString();
+    }
+
+    private static String stackSignature(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(stack.getComponents().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception ignored) {
+            return stack.getComponents().toString();
+        }
+    }
+
+    private static boolean hasMeaningfulRecordedRoute() {
+        int frames = 0;
+        double maxDistanceSquared = 0.0;
+        for (Event event : recordingEvents) {
+            if (event.type != FRAME) continue;
+            frames++;
+            if (spawnDimension != null && spawnDimension.equals(event.dimension)) {
+                double dx = event.x - (spawnX + 0.5);
+                double dy = event.y - spawnY;
+                double dz = event.z - (spawnZ + 0.5);
+                maxDistanceSquared = Math.max(maxDistanceSquared, dx * dx + dy * dy + dz * dz);
+            } else if (event.dimension != null && !event.dimension.isBlank()) {
+                maxDistanceSquared = Math.max(maxDistanceSquared, 16.0);
+            }
+        }
+        return frames >= 2 && maxDistanceSquared >= 1.0;
+    }
+
     private static int floor(double value) { return (int) Math.floor(value); }
 
     private static void notify(MinecraftClient mc, String message, String color) {
@@ -778,7 +849,9 @@ public final class HubSessionRecorder {
         int type, tick, mask, slot = -1, button, count, cursorCount, offhandCount;
         float yaw, pitch;
         double x, y, z, hitX, hitY, hitZ;
-        String dimension = "", screen = "", handler = "", label = "", cursorItem = "minecraft:air", cursorLabel = "", action = "", item = "minecraft:air";
+        String dimension = "", screen = "", screenTitle = "", handler = "", label = "";
+        String cursorItem = "minecraft:air", cursorData = "", cursorLabel = "", action = "";
+        String item = "minecraft:air", itemData = "", offhandData = "";
         String hand = "", face = "", block = "", offhandItem = "minecraft:air";
     }
 }
