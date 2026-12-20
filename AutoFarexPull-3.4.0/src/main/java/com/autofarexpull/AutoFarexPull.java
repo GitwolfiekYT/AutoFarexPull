@@ -36,6 +36,7 @@ import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.gui.screen.option.AccessibilityOptionsScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.EditBoxWidget;
 import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
@@ -5025,15 +5026,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (now < advertisementNextSendAt) return;
         // A due advertisement waits while Minecraft is disconnected or reconnecting.
         if (mc == null || mc.player == null || mc.world == null || mc.getNetworkHandler() == null) return;
-        String message = advertisementMessage;
-        if (message.length() > 256) message = message.substring(0, 256);
+        String message = advertisementMessage.length() > 256 ? advertisementMessage.substring(0, 256) : advertisementMessage;
+        message = message.replace('\\n', ' ').replace('\\r', ' ');
         mc.getNetworkHandler().sendChatMessage(message);
         advertisementNextSendAt = now + advertisementIntervalMillis();
     }
 
     private static final class AdvertisementScreen extends Screen {
         private final Screen parent;
-        private TextFieldWidget messageField, intervalField;
+        private EditBoxWidget messageField;
+        private TextFieldWidget intervalField;
         private ButtonWidget unitButton, toggleButton;
         private SliderWidget intervalSlider;
         private String selectedUnit;
@@ -5050,17 +5052,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             int center = width / 2;
             int fieldWidth = Math.min(440, width - 40);
             int left = center - fieldWidth / 2;
-            messageField = new TextFieldWidget(textRenderer, left, 62, fieldWidth, 24, Text.literal("Рекламное сообщение"));
+            messageField = EditBoxWidget.builder()
+                    .x(left).y(62)
+                    .placeholder(Text.literal("Введите текст, который Farex будет отправлять в игровой чат"))
+                    .build(textRenderer, fieldWidth, 86, Text.literal("Рекламное сообщение"));
             messageField.setMaxLength(256);
             messageField.setText(advertisementMessage == null ? "" : advertisementMessage);
-            messageField.setPlaceholder(Text.literal("Введите текст для отправки в игровой чат"));
-            messageField.setChangedListener(value -> {
+            messageField.setChangeListener(value -> {
                 advertisementMessage = value;
                 savePersistentSettings();
             });
             addDrawableChild(messageField);
 
-            intervalField = new TextFieldWidget(textRenderer, center - 115, 145, 70, 20, Text.literal("Интервал"));
+            intervalField = new TextFieldWidget(textRenderer, center - 115, 178, 70, 20, Text.literal("Интервал"));
             intervalField.setMaxLength(2);
             intervalField.setText(Integer.toString(selectedInterval));
             intervalField.setChangedListener(value -> {
@@ -5083,9 +5087,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 advertisementIntervalUnit = selectedUnit;
                 button.setMessage(Text.literal(selectedUnit));
                 savePersistentSettings();
-            }).dimensions(center + 5, 145, 110, 20).build());
+            }).dimensions(center + 5, 178, 110, 20).build());
 
-            intervalSlider = new SliderWidget(center - 115, 180, 230, 20, Text.literal("Интервал"), (selectedInterval - 1) / 59.0) {
+            intervalSlider = new SliderWidget(center - 115, 210, 230, 20, Text.literal("Интервал"), (selectedInterval - 1) / 59.0) {
                 @Override protected void updateMessage() {
                     setMessage(Text.literal("Ползунок: " + (1 + (int) Math.round(value * 59))));
                 }
@@ -5120,9 +5124,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (messageField != null && messageField.getText().length() >= 256) {
                 context.drawCenteredTextWithShadow(textRenderer,
                         Text.literal("Превышен лимит текста в Minecraft").styled(style -> style.withColor(0xFFFF5555)),
-                        width / 2, 94, 0xFFFF5555);
+                        width / 2, 153, 0xFFFF5555);
             }
-            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 124, 0xFFAAAAAA);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Периодичность отправки"), width / 2, 160, 0xFFAAAAAA);
         }
 
         @Override public void close() {
