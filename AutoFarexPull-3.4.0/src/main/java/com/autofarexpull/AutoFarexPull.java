@@ -2215,7 +2215,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static boolean armorStackStillInInventory(ClientPlayerEntity player, ItemStack previous) {
         if (player == null || previous == null || previous.isEmpty()) return false;
-        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
+        for (int slot = 0; slot < player.getInventory().size(); slot++) {
             ItemStack candidate = player.getInventory().getStack(slot);
             if (!candidate.isEmpty() && ItemStack.areItemsAndComponentsEqual(candidate, previous)
                     && candidate.getCount() >= previous.getCount()) return true;
