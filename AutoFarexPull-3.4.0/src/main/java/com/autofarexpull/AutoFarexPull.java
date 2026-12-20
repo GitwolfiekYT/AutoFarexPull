@@ -5651,6 +5651,133 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("Проверяю здоровье " + targetName + " и наличие зелий Регенерации II...", "aqua");
     }
 
+    private static RescueNavigation planHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target,
+                                                              double maxStep) {
+        ClientPlayerEntity host = mc == null ? null : mc.player;
+        if (host == null || mc.world == null || target == null) return null;
+        Vec3d origin = host.getEntityPos();
+        Vec3d destination = target.getEntityPos();
+        double distance = origin.distanceTo(destination);
+        double dy = destination.y - origin.y;
+        boolean finalApproach = distance <= maxStep + 6.0 && Math.abs(dy) <= 6.0;
+        Vec3d waypoint = destination;
+        if (!finalApproach) {
+            double move = Math.min(maxStep, Math.max(0.0, distance - 5.5));
+            double factor = distance <= 0.001 ? 0.0 : move / distance;
+            double vertical = Math.max(-4.0, Math.min(4.0, dy * factor));
+            waypoint = new Vec3d(origin.x + (destination.x - origin.x) * factor,
+                    origin.y + vertical, origin.z + (destination.z - origin.z) * factor);
+        }
+        BlockPos center = BlockPos.ofFloored(waypoint);
+        List<BlockPos> goals = new ArrayList<>();
+        for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (int offsetY : new int[]{0, 1, -1}) {
+                BlockPos candidate = center.offset(direction).add(0, offsetY, 0);
+                if (!canStandAt(mc.world, candidate) || goals.contains(candidate)) continue;
+                if (finalApproach && Vec3d.ofCenter(candidate).distanceTo(destination) > 6.0) continue;
+                goals.add(candidate.toImmutable());
+            }
+        }
+        if (goals.isEmpty()) return null;
+        List<BlockPos> path = findRescuePath(mc.world, host, host.getBlockPos(), goals, task.approachBlockedDoors);
+        if (path.isEmpty()) return null;
+        RescueNavigation nav = new RescueNavigation(
+                new RescueRequest(task.targetName, target.getBlockPos(), "Post-Pull Healing approach"),
+                origin, host.getBlockPos().toImmutable(), mc.world.getRegistryKey(),
+                host.getYaw(), host.getPitch(), goals, path, false);
+        nav.blockedDoors.addAll(task.approachBlockedDoors);
+        return nav;
+    }
+
+    /** Move only through the existing safe A* graph; never break blocks or mutate inventory while approaching. */
+    private static boolean tickHealingApproach(MinecraftClient mc, HealingTask task, PlayerEntity target, long now) {
+        ClientPlayerEntity host = mc == null ? null : mc.player;
+        if (host == null || mc.world == null || target == null) return false;
+        if (host.getEntityPos().distanceTo(target.getEntityPos()) <= 6.5) {
+            if (task.approachNavigation != null) releaseReturnKeys(mc);
+            task.approachNavigation = null;
+            task.approachTargetPosition = null;
+            task.approachReplans = 0;
+            task.approachBlockedDoors.clear();
+            return false;
+        }
+        boolean targetMoved = task.approachTargetPosition == null
+                || task.approachTargetPosition.squaredDistanceTo(target.getEntityPos()) > 4.0;
+        RescueNavigation nav = task.approachNavigation;
+        if (nav == null || targetMoved || nav.path.isEmpty() || nav.pathIndex >= nav.path.size()) {
+            if (nav != null) task.approachBlockedDoors.addAll(nav.blockedDoors);
+            nav = null;
+            for (double step : new double[]{18.0, 12.0, 6.0}) {
+                nav = planHealingApproach(mc, task, target, step);
+                if (nav != null) break;
+            }
+            task.approachTargetPosition = target.getEntityPos();
+            task.approachNavigation = nav;
+            if (nav == null) {
+                releaseReturnKeys(mc);
+                if (++task.approachReplans >= 3) {
+                    finishPostRescueHealing(mc, "Не найден безопасный маршрут к игроку " + task.targetName + "; блоки не разрушались.");
+                    return true;
+                }
+                if (!task.approachAnnounced) {
+                    feedback("Игрок далеко. Ищу безопасный маршрут для подхода перед лечением...", "yellow");
+                    task.approachAnnounced = true;
+                }
+                task.nextActionAt = now + 750L;
+                return true;
+            }
+            if (!task.approachAnnounced) {
+                feedback("Игрок далеко. Подхожу по безопасному маршруту для лечения...", "aqua");
+                task.approachAnnounced = true;
+            }
+        }
+        nav = task.approachNavigation;
+        if (nav == null || nav.pathIndex >= nav.path.size()) return true;
+        BlockPos waypoint = nav.path.get(nav.pathIndex);
+        if (openDoorOnPath(mc, nav, waypoint)) {
+            task.approachBlockedDoors.addAll(nav.blockedDoors);
+            return true;
+        }
+        Vec3d currentPosition = host.getEntityPos();
+        if (nav.lastProgressPosition == null || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.04) {
+            nav.lastProgressPosition = currentPosition;
+            nav.stuckTicks = 0;
+        } else if (++nav.stuckTicks >= 30) {
+            task.approachBlockedDoors.addAll(nav.blockedDoors);
+            task.approachNavigation = null;
+            releaseReturnKeys(mc);
+            if (++task.approachReplans >= 3) {
+                finishPostRescueHealing(mc, "Не удалось безопасно подойти к игроку " + task.targetName + " после перестроения маршрута.");
+                return true;
+            }
+            return true;
+        }
+        Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
+        double dx = waypointCenter.x - host.getX();
+        double dz = waypointCenter.z - host.getZ();
+        if (dx * dx + dz * dz < 0.01 && Math.abs(waypointCenter.y - host.getY()) < 0.25) {
+            nav.pathIndex++;
+            releaseReturnKeys(mc);
+            if (nav.pathIndex >= nav.path.size()) task.approachNavigation = null;
+            return true;
+        }
+        aimHorizontallyAt(host, waypointCenter);
+        mc.options.forwardKey.setPressed(true);
+        mc.options.sprintKey.setPressed(false);
+        mc.options.jumpKey.setPressed(waypoint.getY() > host.getBlockPos().getY()
+                || host.horizontalCollision || (host.isTouchingWater() && waypoint.getY() > host.getBlockPos().getY()));
+        if (host.horizontalCollision) {
+            task.approachBlockedDoors.addAll(nav.blockedDoors);
+            task.approachNavigation = null;
+            releaseReturnKeys(mc);
+            if (++task.approachReplans >= 3) {
+                finishPostRescueHealing(mc, "Безопасный маршрут к игроку " + task.targetName + " заблокирован.");
+                return true;
+            }
+        }
+        return true;
+    }
+
     private static boolean tickPostRescueHealing(MinecraftClient mc) {
         HealingTask task = healingTask;
         ClientPlayerEntity host = mc == null ? null : mc.player;
@@ -5659,7 +5786,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (host == null || mc.world == null || mc.interactionManager == null || !host.isAlive()) {
             finishPostRescueHealing(mc, "Лечение остановлено: Host недоступен."); return true;
         }
-        if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) return false;
+        if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
+            if (task.approachNavigation != null) releaseReturnKeys(mc);
+            return false;
+        }
         if (task.creativeSuggestionsPending) {
             if (now - task.creativeSuggestionsStartedAt > 4000L) {
                 task.creativeSuggestionsPending = false; task.creativeCompletionId = -1;
@@ -5694,8 +5824,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (now < task.nextActionAt) return false;
         double distance = host.getEntityPos().distanceTo(target.getEntityPos());
         if (distance > 6.5) {
-            if (now - task.startedAt > 8000L) finishPostRescueHealing(mc, "Игрок " + task.targetName + " слишком далеко для безопасного броска зелья.");
-            return healingTask == null;
+            if (tickHealingApproach(mc, task, target, now)) return healingTask == null;
+        } else {
+            if (task.approachNavigation != null) releaseReturnKeys(mc);
+            task.approachNavigation = null;
+            task.approachTargetPosition = null;
+            task.approachReplans = 0;
+            task.approachBlockedDoors.clear();
         }
         if (task.creativePhase != 0) {
             if (task.creativePhase == 1) {
@@ -5947,6 +6082,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         HealingTask task = healingTask;
         healingTask = null;
         if (task != null && mc != null && mc.player != null) {
+            if (task.approachNavigation != null) releaseReturnKeys(mc);
             if (task.creativeCommandAttempted && !task.originalCreativeMode && mc.getNetworkHandler() != null && mc.player.isCreative())
                 mc.getNetworkHandler().sendChatCommand("gamemode survival");
             if (mc.currentScreen == null && mc.interactionManager != null
@@ -6311,6 +6447,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         final boolean originalCreativeMode;
         long nextActionAt, creativePhaseStartedAt;
         int creativePhase, potionCountBeforeGive, creativeRestoreAttempts;
+        RescueNavigation approachNavigation;
+        Vec3d approachTargetPosition;
+        int approachReplans;
+        final Set<BlockPos> approachBlockedDoors = new HashSet<>();
+        boolean approachAnnounced;
         int creativeCompletionId = -1, creativeSuggestionStage, creativeCandidateIndex;
         long creativeSuggestionsStartedAt;
         final List<String> creativeCommandCandidates = new ArrayList<>();
