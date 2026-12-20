@@ -1207,12 +1207,20 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (hostAnchor == null || hostAnchorDimension == null
                     || !hostAnchorDimension.equals(mc.world.getRegistryKey())
                     || hostAnchor.squaredDistanceTo(Vec3d.ofCenter(pos)) > 256.0) return;
+            if (entityId == mc.player.getId()) return;
             var entity = mc.world.getEntityById(entityId);
-            if (!(entity instanceof PlayerEntity breaker) || breaker.getUuid().equals(mc.player.getUuid())) return;
-            String candidateName = breaker.getGameProfile().getName();
-            final String name = candidateName == null || candidateName.isBlank()
-                    ? breaker.getName().getString() : candidateName;
-            boolean teammate = PEERS.values().stream().anyMatch(peer -> peer.name.equalsIgnoreCase(name));
+            final String name;
+            final boolean teammate;
+            if (entity instanceof PlayerEntity breaker) {
+                if (breaker.getUuid().equals(mc.player.getUuid())) return;
+                String candidateName = breaker.getGameProfile().getName();
+                name = candidateName == null || candidateName.isBlank()
+                        ? breaker.getName().getString() : candidateName;
+                teammate = PEERS.values().stream().anyMatch(peer -> peer.name.equalsIgnoreCase(name));
+            } else {
+                name = "unknown";
+                teammate = false;
+            }
             long now = System.currentTimeMillis();
             PENDING_PANIC_BLOCK_BREAKS.entrySet().removeIf(entry -> now - entry.getValue().observedAt > 2500L);
             if (PENDING_PANIC_BLOCK_BREAKS.size() >= 64) {
@@ -1251,9 +1259,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             PANIC_BLOCK_ALERT_HISTORY.entrySet().removeIf(entry -> now - entry.getValue() > 30_000L);
             if (PANIC_BLOCK_ALERT_HISTORY.size() > 128) PANIC_BLOCK_ALERT_HISTORY.clear();
             lastPanicBlockAlertAt = now;
-            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString()
-                    + ". Minecraft связал финальную стадию разрушения с игроком " + pending.playerName
-                    + "; это подтверждённая игровая атрибуция анимации, но не доказательство намеренной атаки.");
+            String attribution = "unknown".equals(pending.playerName)
+                    ? "Источник не определён: сервер не предоставил видимого игрока для этой анимации."
+                    : "Minecraft связал финальную стадию разрушения с игроком " + pending.playerName
+                            + "; это атрибуция игровой анимации, а не доказательство намеренной атаки.";
+            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString() + ". " + attribution);
         });
     }
     private static void disconnect() {
