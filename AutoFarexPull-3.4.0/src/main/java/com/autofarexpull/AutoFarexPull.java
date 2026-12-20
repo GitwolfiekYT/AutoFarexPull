@@ -1822,6 +1822,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (homeRecoveryCooldownPending) {
+            CooldownQuorum cooldownQuorum = activeCooldownQuorum;
+            if (cooldownQuorum != null && cooldownQuorum.serverHash.equals(pearlServerFingerprint(mc))
+                    && now - cooldownQuorum.startedAt < 2500L) return;
             if (now < homeRecoveryNextActionAt) return;
             homeRecoveryCooldownPending = false;
             homeRecoveryCommandIssued = false;
@@ -2659,6 +2662,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && mergeHomeCooldown(quorum.serverHash, bestExpiry)) {
             String frame = "COOLDOWN|" + quorum.serverHash + "|" + bestExpiry;
             for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
+            if (homeRecoveryActive && homeRecoveryCooldownPending)
+                homeRecoveryNextActionAt = Math.max(homeRecoveryNextActionAt, bestExpiry);
             feedback("Подтвердил задержку /home по большинству уникальных AFP Host-комнат (" + bestVotes + "/" + quorum.expectedRooms.size() + ").", "aqua");
         }
     }
@@ -3556,6 +3561,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 String frame = "COOLDOWN|" + serverHash + "|" + acceptedUntil;
                 for (ClientPeer peer : PEERS.values()) try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
                 publishSharedHomeCooldown(serverHash, acceptedUntil);
+                // A fresh server rejection starts a new peer-confirmation round for this server.
+                lastCooldownQuorumQueryAt = 0L;
             }
         } catch (Exception ignored) { }
     }
