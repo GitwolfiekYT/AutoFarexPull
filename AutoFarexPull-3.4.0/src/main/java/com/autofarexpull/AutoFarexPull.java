@@ -4416,7 +4416,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) {
             reconnectHubSuggestionsPending = false;
             reconnectHubCompletionId = -1;
-            feedback("[Minecraft Reconnect] Не удалось запросить список команд. Автоматический fallback остановлен.", "red");
+            // Do not leave Location Watchdog paused forever if the packet itself
+            // cannot be sent. Count the bounded discovery attempt as exhausted.
+            reconnectHubCommandAttempts = 2;
+            feedback("[Minecraft Reconnect] Не удалось запросить список команд. Безопасный повтор недоступен; разрешаю запасной возврат.", "red");
         }
     }
 
