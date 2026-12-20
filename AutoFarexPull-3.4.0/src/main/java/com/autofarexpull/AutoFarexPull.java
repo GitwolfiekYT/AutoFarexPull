@@ -2021,7 +2021,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
         if (homeRecoveryActive) return;
         if (target == null || dimension == null) {
-            registerLocationWatchdogFailure("нет сохранённой доверенной XYZ-точки или измерения");
+            // Missing anchor data is not evidence of an attack and must not count as a
+            // failed recovery cycle. Wait before reporting again; never invent XYZ/home.
+            locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
             feedback("Home Recovery остановлен: доверенная исходная точка неизвестна. Не буду угадывать координаты.", "red");
             return;
         }
