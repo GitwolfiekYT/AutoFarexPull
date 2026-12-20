@@ -6479,6 +6479,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
         RescueNavigation nav = rescueNavigation;
+        if (healingTask != null) finishPostRescueHealing(mc, "Лечение прервано вместе с навигацией спасения.");
         if (nav != null) releaseRescueHoldWhenReady(nav.request.owner);
         rescueInteractionActive = false;
         releaseReturnKeys(mc);
