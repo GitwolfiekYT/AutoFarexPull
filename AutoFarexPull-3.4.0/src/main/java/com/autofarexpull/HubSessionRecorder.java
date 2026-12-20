@@ -4,7 +4,7 @@ import com.mojang.authlib.GameProfile;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
@@ -300,7 +300,7 @@ public final class HubSessionRecorder {
         frame.slot = player.getInventory().getSelectedSlot();
         frame.item = itemId(player.getMainHandStack());
         frame.count = player.getMainHandStack().getCount();
-        String currentScreen = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+        String currentScreen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen\n                ? "none" : mc.currentScreen.getClass().getName();
         if (!currentScreen.equals(lastScreen)) {
             Event screenEvent = actionEvent(SCREEN_CHANGE, mc);
             screenEvent.screen = currentScreen;
@@ -414,7 +414,7 @@ public final class HubSessionRecorder {
     private static boolean applyAction(MinecraftClient mc, Event event) {
         if (event.dimension != null && !event.dimension.equals(dimension(mc))) return false;
         if (event.type == SLOT_CLICK) {
-            String screen = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+            String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen\n                    ? "none" : mc.currentScreen.getClass().getName();
             if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
                 return false;
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
