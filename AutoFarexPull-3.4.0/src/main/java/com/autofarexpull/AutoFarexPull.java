@@ -1620,6 +1620,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         HOST_RUNNING.set(false);
         if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
         homeRecoveryActive = false;
+        homeRecoveryWalkPending = false;
         homeRecoveryCommandIssued = false;
         MinecraftClient.getInstance().execute(() -> releaseReturnKeys(MinecraftClient.getInstance()));
         ServerSocket server = hostServer; if (server != null) try { server.close(); } catch (IOException ignored) { }
@@ -1948,6 +1949,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             lastObservedAlive = false;
             homeRecoveryDeathPending = false;
             homeRecoveryActive = false;
+            homeRecoveryWalkPending = false;
             homeRecoveryCommandIssued = false;
             return;
         }
