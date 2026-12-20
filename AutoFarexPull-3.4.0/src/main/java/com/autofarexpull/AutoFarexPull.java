@@ -274,7 +274,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String inspectedLobbyMenuSignature = "";
     private static String lobbyMenuEntryCurrentKey;
     private static boolean lobbyMenuEntryCurrentExact;
-    private static boolean lobbySelectorRetryPending;
+    private static boolean lobbySelectorRetryPending, lobbySelectorDirectMenu;
+    private static int lobbyMenuReopenAttempts;
     private static boolean lobbySelectorRouteClickIssued;
     private static long lobbySelectorRouteClickAt;
     private static long lobbyRouteVerificationStartedAt;
@@ -2312,6 +2313,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             rememberPendingLobbyRoute();
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
+            lobbySelectorDirectMenu = false;
+            lobbyMenuReopenAttempts = 0;
             lobbySelectorRetryPending = false;
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
@@ -4078,6 +4081,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbySelectorMenuDetected = false;
             lobbyMenuEntryCurrentKey = null;
             lobbyMenuEntryCurrentExact = false;
+            lobbySelectorDirectMenu = false;
+            lobbyMenuReopenAttempts = 0;
             lobbySelectorTried.removeIf(key -> key.startsWith("MENU|"));
             lobbySelectorRetryPending = false;
             rememberPendingLobbyRoute();
@@ -4321,6 +4326,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
                         "Предмет открыл меню. Проверяю названия серверов и выбираю только единственное совпадение с сохранённым сервером.");
                 lobbySelectorMenuDetected = true;
+                lobbySelectorDirectMenu = false;
                 lobbySelectorRetryPending = false;
                 lobbySelectorProbeStartedAt = 0L;
                 return;
@@ -4352,6 +4358,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lobbySelectorProbeItemName = null;
                 lobbySelectorProbeSlot = -1;
             }
+            if (!lobbySelectorDirectMenu) lobbyMenuReopenAttempts = 0;
+            lobbySelectorDirectMenu = true;
             lobbySelectorRetryPending = false;
             lobbySelectorMenuDetected = true;
             inspectLobbySelectorMenu(mc, openedMenu);
