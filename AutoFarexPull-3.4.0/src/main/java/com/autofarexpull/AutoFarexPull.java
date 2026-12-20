@@ -1,5 +1,7 @@
 package com.autofarexpull;
 
+import com.autofarexpull.mixin.HandledScreenAccessor;
+
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
@@ -3982,18 +3984,15 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void recordHubMenuClick(Screen screen,double mouseX,double mouseY,int button) {
         if(!hubRecording||!(screen instanceof HandledScreen<?> menu)||hubRoute.size()>=60000)return;
-        try{
-            String mappedMethod = FabricLoader.getInstance().getMappingResolver().mapMethodName("named",
-                    "net.minecraft.client.gui.screen.ingame.HandledScreen", "getSlotAt",
-                    "(DD)Lnet/minecraft/screen/slot/Slot;");
-            java.lang.reflect.Method method = HandledScreen.class.getDeclaredMethod(mappedMethod, double.class, double.class);
-            method.setAccessible(true);
-            Object result = method.invoke(menu, mouseX, mouseY);
-            if(!(result instanceof net.minecraft.screen.slot.Slot slot)||slot.getStack().isEmpty())return;
-            ItemStack stack=slot.getStack();
-            hubRoute.add(new HubAction(0,0,0,-1,"",false,false,false,false,false,false,false,false,false,
-                    menu.getTitle().getString(),slot.id,Registries.ITEM.getId(stack.getItem()).toString(),stack.getName().getString(),button));
-        }catch(ReflectiveOperationException ignored){}
+        try {
+            net.minecraft.screen.slot.Slot slot = ((HandledScreenAccessor) menu)
+                    .autofarexpull$invokeGetSlotAt(mouseX, mouseY);
+            if (slot == null || slot.getStack().isEmpty()) return;
+            ItemStack stack = slot.getStack();
+            hubRoute.add(new HubAction(0, 0, 0, -1, "", false, false, false, false, false, false,
+                    false, false, false, menu.getTitle().getString(), slot.id,
+                    Registries.ITEM.getId(stack.getItem()).toString(), stack.getName().getString(), button));
+        } catch (RuntimeException ignored) {}
     }
     private static void setHubReplayKeys(MinecraftClient mc,HubAction a) {
         mc.options.forwardKey.setPressed(a.forward);mc.options.backKey.setPressed(a.back);mc.options.leftKey.setPressed(a.left);
