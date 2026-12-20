@@ -1195,6 +1195,57 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         feedback("[PANIC] " + safe, "red");
     }
+
+    public static void onServerBlockBreakingProgress(int entityId, BlockPos pos, int progress) {
+        if (progress != 9 || pos == null) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null) return;
+        mc.execute(() -> {
+            if (!HOST_RUNNING.get() || !panicLockdownEnabled || !panicBlockBreakAlertsEnabled
+                    || mc.player == null || mc.world == null || !mc.world.isChunkLoaded(pos)) return;
+            if (hostAnchor == null || hostAnchorDimension == null
+                    || !hostAnchorDimension.equals(mc.world.getRegistryKey())
+                    || hostAnchor.squaredDistanceTo(Vec3d.ofCenter(pos)) > 256.0) return;
+            var entity = mc.world.getEntityById(entityId);
+            if (!(entity instanceof PlayerEntity breaker) || breaker.getUuid().equals(mc.player.getUuid())) return;
+            String name = breaker.getGameProfile().getName();
+            if (name == null || name.isBlank()) name = breaker.getName().getString();
+            boolean teammate = PEERS.values().stream().anyMatch(peer -> peer.name.equalsIgnoreCase(name));
+            long now = System.currentTimeMillis();
+            PENDING_PANIC_BLOCK_BREAKS.entrySet().removeIf(entry -> now - entry.getValue().observedAt > 2500L);
+            if (PENDING_PANIC_BLOCK_BREAKS.size() >= 64) {
+                BlockPos oldest = PENDING_PANIC_BLOCK_BREAKS.entrySet().stream()
+                        .min(Comparator.comparingLong(entry -> entry.getValue().observedAt))
+                        .map(Map.Entry::getKey).orElse(null);
+                if (oldest != null) PENDING_PANIC_BLOCK_BREAKS.remove(oldest);
+            }
+            PENDING_PANIC_BLOCK_BREAKS.put(pos.toImmutable(),
+                    new PendingBlockBreak(name, teammate, now));
+        });
+    }
+
+    public static void onServerBlockUpdate(BlockPos pos, boolean isAir) {
+        if (pos == null) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null) return;
+        mc.execute(() -> {
+            PendingBlockBreak pending = PENDING_PANIC_BLOCK_BREAKS.remove(pos);
+            if (pending == null || !isAir || !HOST_RUNNING.get() || !panicLockdownEnabled
+                    || !panicBlockBreakAlertsEnabled || pending.teammate || mc.player == null || mc.world == null) return;
+            long now = System.currentTimeMillis();
+            if (now - pending.observedAt > 2500L || now - lastPanicBlockAlertAt < 2000L) return;
+            String dedupeKey = pending.playerName.toLowerCase(Locale.ROOT) + "|" + pos.asLong();
+            Long previous = PANIC_BLOCK_ALERT_HISTORY.get(dedupeKey);
+            if (previous != null && now - previous < 10_000L) return;
+            PANIC_BLOCK_ALERT_HISTORY.put(dedupeKey, now);
+            PANIC_BLOCK_ALERT_HISTORY.entrySet().removeIf(entry -> now - entry.getValue() > 30_000L);
+            if (PANIC_BLOCK_ALERT_HISTORY.size() > 128) PANIC_BLOCK_ALERT_HISTORY.clear();
+            lastPanicBlockAlertAt = now;
+            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString()
+                    + ". Minecraft связал финальную стадию разрушения с игроком " + pending.playerName
+                    + "; это подтверждённая игровая атрибуция анимации, но не доказательство намеренной атаки.");
+        });
+    }
     private static void disconnect() {
         reconnectGeneration++;
         LineConnection connection = clientConnection; clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
@@ -5341,6 +5392,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return new RescueHistoryEntry(Long.parseLong(parts[0]), parts[1], parts[2].startsWith("trigger=") ? parts[2].substring(8) : parts[2], parts[3], parts[4].startsWith("rescued=") ? parts[4].substring(8) : parts[4], parts[5].startsWith("stasis=") ? parts[5].substring(7) : parts[5], parts[6], parts[7]);
         }
     }
+    private record PendingBlockBreak(String playerName, boolean teammate, long observedAt) { }
     private record RestoreView(float yaw, float pitch) { }
     private static final class ClientPeer {
         final String id; final String name; final LineConnection connection; volatile BlockPos stasis;
