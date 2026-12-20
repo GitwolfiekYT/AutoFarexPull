@@ -5,6 +5,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
@@ -452,7 +453,17 @@ public final class HubSessionRecorder {
             return true;
         }
         if (event.type == SCREEN_CHANGE) {
-            String current = mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName();
+            String current = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                    ? "none" : mc.currentScreen.getClass().getName();
+            if ("none".equals(event.screen) && !"none".equals(current)) {
+                mc.player.closeHandledScreen();
+                mc.setScreen(null);
+                return true;
+            }
+            if (event.screen.equals(InventoryScreen.class.getName()) && "none".equals(current)) {
+                mc.setScreen(new InventoryScreen(mc.player));
+                return true;
+            }
             return event.screen.equals(current)
                     && (event.handler.isEmpty() || event.handler.equals(mc.player.currentScreenHandler.getClass().getName()));
         }
