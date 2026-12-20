@@ -804,8 +804,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                             default -> false;
                         };
                         if (!contextMatches || !statusMatches) valid = false;
+                        String acceptedCandidateId = valid ? candidateId : "-";
+                        String acceptedTrajectoryStatus = valid ? nextStatus : "UNKNOWN";
+                        if (!Objects.equals(peer.pearlTrajectoryCandidateId, acceptedCandidateId)
+                                || !Objects.equals(peer.pearlTrajectoryStatus, acceptedTrajectoryStatus)) {
+                            peer.remotePearlStatus = "UNKNOWN";
+                            peer.lastRemotePearlAt = 0L;
+                        }
                         peer.pearlTrajectoryExpected = true;
-                        peer.pearlTrajectoryStatus = valid ? nextStatus : "UNKNOWN";
+                        peer.pearlTrajectoryStatus = acceptedTrajectoryStatus;
                         peer.pearlTrajectoryPos = valid ? nextPos : null;
                         peer.pearlTrajectoryDimension = trajectory[5];
                         peer.pearlTrajectoryServerHash = trajectory[6];
@@ -813,7 +820,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.pearlTrajectoryVelocityY = velocityY;
                         peer.pearlTrajectoryStableMillis = stableMillis;
                         peer.pearlTrajectoryBounceCount = bounceCount;
-                        peer.pearlTrajectoryCandidateId = valid ? candidateId : "-";
+                        peer.pearlTrajectoryCandidateId = acceptedCandidateId;
                         peer.lastPearlTrajectoryAt = System.currentTimeMillis();
                     }
                 } else if (line.equals("PLAYERSINFO")) {
