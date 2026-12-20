@@ -6738,6 +6738,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (task.creativePhase == 2) {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
+                    // /give may place the first potion into the selected hotbar slot.
+                    // Move it back into storage before any waiting or mode transition.
+                    if (!reserveEmptyHealingHand(mc)) {
+                        finishPostRescueHealing(mc, "Пополнение прошло, но не удалось сохранить пустую ведущую руку. Броски отменены.");
+                        return true;
+                    }
                     if (!"survival".equals(currentGameModeCommand(host))) {
                         mc.getNetworkHandler().sendChatCommand(creativeModeCommand(task, "survival"));
                         task.survivalModeSwitchAttempted = true;
