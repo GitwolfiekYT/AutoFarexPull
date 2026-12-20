@@ -203,7 +203,7 @@ public final class HubSessionRecorder {
 
     public static boolean isPlaybackActive() { return playback; }
 
-    public static boolean legacyRecoverySuppressed() { return recoveryHandledForConnection || playback; }
+    public static boolean legacyRecoverySuppressed() { return recoveryHandledForConnection || playback; }\n\n    public static boolean hasHostAnchor() { return hostDimension != null; }\n\n    public static void suppressLegacyRecoveryForConnection() { recoveryHandledForConnection = true; }
 
     public static boolean playbackFailed() { return playbackFailed; }
 
