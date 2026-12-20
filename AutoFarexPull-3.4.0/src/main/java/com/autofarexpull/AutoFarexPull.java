@@ -2811,7 +2811,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 long reportedUntil;
                 try { reportedUntil = Long.parseLong(event[5]); } catch (NumberFormatException ignored) { continue; }
                 if (quorum == null || now - quorum.startedAt > 4000L || !event[4].equals(quorum.queryId)
-                        || !event[6].equals(hostRelayRoom) || !quorum.scopeHash.equals(event[2])
+                        || !event[6].equals(hostRelayRoom) || !expectedScope.equals(event[2]) || !quorum.scopeHash.equals(event[2])
                         || !quorum.serverHash.equals(event[3]) || !quorum.expectedRooms.contains(outer[0])
                         || reportedUntil < 0L || (reportedUntil > now && reportedUntil - now > 86_401_000L)) continue;
                 RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
