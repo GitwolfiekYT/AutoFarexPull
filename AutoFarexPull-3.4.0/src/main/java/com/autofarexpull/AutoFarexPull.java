@@ -257,7 +257,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long lobbySelectorRouteClickAt;
     private static long lobbyRouteVerificationStartedAt;
     private static boolean lobbyRouteVerificationHandled;
-    private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle;
+    private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle, rememberedLobbyRouteServerAddress;
     private static int rememberedLobbyRouteSlot = -1;
     private static String pendingLobbyRouteLabel, pendingLobbyRouteMenuTitle;
     private static int pendingLobbyRouteSlot = -1;
@@ -3516,6 +3516,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         rememberedLobbyRouteLabel = pendingLobbyRouteLabel;
         rememberedLobbyRouteMenuTitle = pendingLobbyRouteMenuTitle;
         rememberedLobbyRouteSlot = pendingLobbyRouteSlot;
+        rememberedLobbyRouteServerAddress = lastTrustedServerAddress;
         clearPendingLobbyRoute();
         savePersistentSettings();
     }
@@ -3557,6 +3558,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         boolean rememberedRouteFallback = false;
         if (matches.isEmpty() && rememberedLobbyRouteLabel != null && !rememberedLobbyRouteLabel.isBlank()
+                && rememberedLobbyRouteServerAddress != null && lastTrustedServerAddress != null
+                && rememberedLobbyRouteServerAddress.equalsIgnoreCase(lastTrustedServerAddress)
                 && normalizeReconnectLabel(menuTitle).equals(normalizeReconnectLabel(rememberedLobbyRouteMenuTitle))) {
             String rememberedLabel = normalizeReconnectLabel(rememberedLobbyRouteLabel);
             for (var slot : serverEntries) {
@@ -4076,6 +4079,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             rememberedLobbySelectorSlot = boundedIntSetting(p, "minecraft.reconnect.selector.slot", -1, -1, 8);
             rememberedLobbyRouteLabel = p.getProperty("minecraft.reconnect.route.label");
             rememberedLobbyRouteMenuTitle = p.getProperty("minecraft.reconnect.route.menuTitle");
+            rememberedLobbyRouteServerAddress = p.getProperty("minecraft.reconnect.route.serverAddress");
+            if (rememberedLobbyRouteServerAddress != null && !ServerAddress.isValid(rememberedLobbyRouteServerAddress))
+                rememberedLobbyRouteServerAddress = null;
             rememberedLobbyRouteSlot = boundedIntSetting(p, "minecraft.reconnect.route.slot", -1, -1, 255);
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
@@ -4158,6 +4164,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             p.setProperty("minecraft.reconnect.selector.slot", Integer.toString(rememberedLobbySelectorSlot));
             put(p, "minecraft.reconnect.route.label", rememberedLobbyRouteLabel);
             put(p, "minecraft.reconnect.route.menuTitle", rememberedLobbyRouteMenuTitle);
+            put(p, "minecraft.reconnect.route.serverAddress", rememberedLobbyRouteServerAddress);
             p.setProperty("minecraft.reconnect.route.slot", Integer.toString(rememberedLobbyRouteSlot));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
