@@ -5363,8 +5363,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             watchdogBlockedDoors.clear();
-            broadcastHostAlert("Location Watchdog: Farex не смог безопасно вернуться к доверенной XYZ-позиции после трёх попыток. Причина: "
-                    + reason + ". Возможное принудительное смещение или препятствие; атакующий не установлен.");
+            // A* path failures are not proof that three recovery cycles failed.
+            // Escalation is reserved for registerLocationWatchdogFailure(), which
+            // counts independently observed failed Home Recovery cycles.
+            feedback("Location Watchdog: безопасный возврат пешком не удался (" + reason
+                    + "). Перехожу к проверенному Home Recovery без обвинений в атаке.", "yellow");
             locationWatchdogNextRecoveryAt = now + 10_000L;
             startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
         } else {
