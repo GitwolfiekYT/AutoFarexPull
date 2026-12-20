@@ -39,7 +39,7 @@ import java.util.Locale;
  */
 public final class HubSessionRecorder {
     private static final int MAGIC = 0x41465048; // AFPH
-    private static final int FORMAT = 5;
+    private static final int FORMAT = 6;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 200;
     private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
@@ -410,6 +410,9 @@ public final class HubSessionRecorder {
             Event screenEvent = actionEvent(SCREEN_CHANGE, mc);
             screenEvent.screen = currentScreen;
             screenEvent.screenTitle = screenTitle(mc);
+            int separator = lastScreen.indexOf('|');
+            screenEvent.previousScreen = separator < 0 ? lastScreen : lastScreen.substring(0, separator);
+            screenEvent.previousScreenTitle = separator < 0 ? "" : lastScreen.substring(separator + 1);
             screenEvent.handler = player.currentScreenHandler.getClass().getName();
             recordingEvents.add(screenEvent);
             lastScreen = currentScreenIdentity;
@@ -606,6 +609,10 @@ public final class HubSessionRecorder {
         }
         if (event.type == SCREEN_CHANGE) {
             String current = screenName(mc);
+            if (!event.previousScreen.isEmpty()
+                    && (!event.previousScreen.equals(current)
+                    || (!event.previousScreenTitle.isEmpty()
+                    && !event.previousScreenTitle.equals(screenTitle(mc))))) return false;
             if ("none".equals(event.screen) && !"none".equals(current)) {
                 if (mc.currentScreen instanceof HandledScreen<?>
                         && mc.player.currentScreenHandler != mc.player.playerScreenHandler)
@@ -769,6 +776,7 @@ public final class HubSessionRecorder {
         out.writeDouble(e.hitX); out.writeDouble(e.hitY); out.writeDouble(e.hitZ);
         out.writeUTF(n(e.itemData)); out.writeUTF(n(e.offhandData));
         out.writeUTF(n(e.cursorData)); out.writeUTF(n(e.screenTitle));
+        out.writeUTF(n(e.previousScreen)); out.writeUTF(n(e.previousScreenTitle));
     }
 
     private static Event readEvent(DataInputStream in, int format) throws IOException {
@@ -785,6 +793,9 @@ public final class HubSessionRecorder {
         if (format >= 5) {
             e.itemData = in.readUTF(); e.offhandData = in.readUTF();
             e.cursorData = in.readUTF(); e.screenTitle = in.readUTF();
+        }
+        if (format >= 6) {
+            e.previousScreen = in.readUTF(); e.previousScreenTitle = in.readUTF();
         }
         return e;
     }
@@ -861,6 +872,7 @@ public final class HubSessionRecorder {
         String dimension = "", screen = "", screenTitle = "", handler = "", label = "";
         String cursorItem = "minecraft:air", cursorData = "", cursorLabel = "", action = "";
         String item = "minecraft:air", itemData = "", offhandData = "";
+        String previousScreen = "", previousScreenTitle = "";
         String hand = "", face = "", block = "", offhandItem = "minecraft:air";
     }
 }
