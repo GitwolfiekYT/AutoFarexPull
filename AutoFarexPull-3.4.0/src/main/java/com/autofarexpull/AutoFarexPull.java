@@ -1004,6 +1004,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (owned.isEmpty()) {
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
+            localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
             return unresolvedOwner ? "UNKNOWN" : "EMPTY";
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
