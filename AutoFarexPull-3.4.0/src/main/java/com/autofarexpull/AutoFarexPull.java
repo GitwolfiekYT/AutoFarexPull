@@ -5736,10 +5736,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         nav = task.approachNavigation;
         if (nav == null || nav.pathIndex >= nav.path.size()) return true;
         BlockPos waypoint = nav.path.get(nav.pathIndex);
-        if (openDoorOnPath(mc, nav, waypoint)) {
-            task.approachBlockedDoors.addAll(nav.blockedDoors);
+        int blockedDoorCount = nav.blockedDoors.size();
+        boolean doorHandled = openDoorOnPath(mc, nav, waypoint);
+        task.approachBlockedDoors.addAll(nav.blockedDoors);
+        if (nav.blockedDoors.size() > blockedDoorCount) {
+            task.approachNavigation = null;
+            releaseReturnKeys(mc);
             return true;
         }
+        if (doorHandled) return true;
         Vec3d currentPosition = host.getEntityPos();
         if (nav.lastProgressPosition == null || currentPosition.squaredDistanceTo(nav.lastProgressPosition) >= 0.04) {
             nav.lastProgressPosition = currentPosition;
