@@ -1218,9 +1218,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
             localPearlBounceCount = 0; localPearlPreviousVelocityY = 0.0;
-            // The pearl is absent from the loaded, nearby chamber and is not in flight.
-            // A bubble column is not required for the warning: no pearl here means no stasis.
-            return unresolvedOwner ? "UNKNOWN" : "EMPTY";
+            // EMPTY is only valid when the exact stasis column still has its bubble
+            // context and entity tracking is plausible. Missing chamber context is UNKNOWN.
+            return unresolvedOwner || !hasStasisBubbleColumn(mc.world, localStasis, 4) ? "UNKNOWN" : "EMPTY";
         }
         EnderPearlEntity pearl = owned.stream().min(Comparator.comparingDouble(e -> e.squaredDistanceTo(Vec3d.ofCenter(localStasis)))).orElse(null);
         if (pearl == null) return "UNKNOWN";
