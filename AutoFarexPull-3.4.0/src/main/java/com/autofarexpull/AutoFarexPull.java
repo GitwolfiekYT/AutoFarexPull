@@ -5761,7 +5761,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void tick() {
             super.tick();
             long now = System.currentTimeMillis();
-            if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && now - lastRefreshAt >= 5000L) {
+            if (HOST_RUNNING.get() && now - lastRefreshAt >= 2000L) {
+                lastRefreshAt = now;
+                reloadEntries();
+            } else if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null
+                    && now - lastRefreshAt >= 5000L) {
                 lastRefreshAt = now;
                 requestSharedRescueHistory();
             }
@@ -5864,7 +5868,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "/afp settings — открыть настройки.",
                 "/afp clients — показать подключённых клиентов Host.",
                 "/afp playersinfo — запросить состояние команды (HP, тотемы, броня).",
-                "/afp history — показать последние записи; /afp history export — экспортировать файл; /afp history clear — очистить.",
+                "/afp history — открыть общую историю спасений команды; /afp history export — экспортировать; /afp history clear — очистить на Host.",
                 "/afp panic — вручную отправить Panic Lockdown всем клиентам комнаты Host.",
                 "/afp disconnect — отключить Client и забыть его сессию.",
                 "/afp stop — остановить Host.",
