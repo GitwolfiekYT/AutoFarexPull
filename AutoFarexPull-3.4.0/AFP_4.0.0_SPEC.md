@@ -316,7 +316,7 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Creative refill remains independently opt-in and its stock target remains independently configurable.
 - Not compiled or tested in-game. Verify settings persistence, screen layout, restoration of selected slot/view, and bounded stop behavior.
 
-- Creative refill now snapshots the original vanilla mode (Creative, Spectator, Adventure or Survival) from the player's abilities, switches back to confirmed Survival before throwing healing potions, and restores that exact original mode after the operation rather than always forcing Survival. Restoration reuses the same TAB-verified `gamemode`/`gm` alias that successfully enabled Creative.
+- Creative refill now snapshots the original vanilla mode (Creative, Spectator, Adventure or Survival) from the player's abilities, switches back to confirmed Survival before throwing healing potions, and requests restoration of that exact original mode after the operation rather than always forcing Survival. Restoration reuses the same TAB-verified `gamemode`/`gm` alias that successfully enabled Creative; restoration itself still needs live permission/runtime verification.
 
 ### Shared cooldown Relay hash-scope correction (implementation added; uncompiled)
 
