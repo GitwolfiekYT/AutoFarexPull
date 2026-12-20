@@ -185,3 +185,10 @@ Do not mark any of these items complete until a manual Gradle build succeeds and
 - Added a persistent `Minecraft Reconnect` toggle in General settings. It defaults ON for the requested recovery workflow. The feature does not trigger from the main menu, does not act in singleplayer, and does not attempt arbitrary selector-item interactions.
 - Lobby detection, `/hub` aliases, safe server-selector discovery/cycling, jail-message handling, and persisted last-trusted XYZ/dimension are still pending. This is only the first reconnect stage.
 - The reconnect groundwork now also persists the last trusted block position, dimension and server address. On rejoin to that same server it restores the prior trusted location before accepting the new position; a large displacement or dimension mismatch is left for the existing Location Watchdog/Home Recovery path. The trusted point is refreshed after a verified Home Recovery, not merely because the player spawned somewhere else.
+
+### Reconnect state detection progress (implementation added; uncompiled)
+
+- Added a dedicated Recovery settings tab with an independently persisted toggle for server-state detection.
+- Incoming English/Russian chat and game messages are classified as lobby/hub, queue, captcha/verification, jail/restriction, maintenance/restart, or successful join. Notifications are transition-based and rate-limited to avoid chat spam.
+- The trusted-location rejoin check also reports an unexpected location/dimension after reconnect, without blindly interacting with inventory selectors or issuing server commands.
+- This is the detection/reporting stage only. Safe selector discovery, remembered selector-route execution, /hub fallback and verified return-to-game flow remain outstanding. Not compiled or tested in-game.
