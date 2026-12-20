@@ -4444,7 +4444,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lobbySelectorRouteClickIssued = false;
                 lobbySelectorMenuDetected = false;
                 lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
-                feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Перехожу к другим найденным селекторам; случайные команды не отправляю.", "yellow");
+                if (mc.player != null && mc.getNetworkHandler() != null && reconnectHubCommandAttempts < 2) {
+                    reconnectHubFallbackAttempted = false;
+                    feedback("[Minecraft Reconnect] TAB не предложил точный /hub или /lobby. Повторно проверяю список команд; случайные команды не отправляю.", "yellow");
+                    beginLobbyHubFallback(mc);
+                } else {
+                    feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Перехожу к другим найденным селекторам; случайные команды не отправляю.", "yellow");
+                }
                 return;
             }
             reconnectHubCommandInFlight = selected;
