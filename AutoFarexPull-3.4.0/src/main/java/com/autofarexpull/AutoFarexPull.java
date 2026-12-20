@@ -2292,6 +2292,44 @@ public final class AutoFarexPull implements ClientModInitializer {
                     + " подтвердил доверенные XYZ и измерение. Сохранил его как первый вариант восстановления.", "green");
             return;
         }
+        boolean walkableOffset = sameDimension
+                && canStandAt(mc.world, mc.player.getBlockPos())
+                && canStandAt(mc.world, BlockPos.ofFloored(homeRecoveryTarget))
+                && Math.abs(actual.x - homeRecoveryTarget.x) <= 24.0
+                && Math.abs(actual.z - homeRecoveryTarget.z) <= 24.0
+                && Math.abs(actual.y - homeRecoveryTarget.y) <= 6.0;
+        if (walkableOffset) {
+            rememberPendingLobbyRoute();
+            preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
+            savePersistentSettings();
+            hostAnchor = homeRecoveryTarget;
+            hostAnchorDimension = homeRecoveryDimension;
+            homeRecoveryActive = false;
+            homeRecoveryCommandIssued = false;
+            homeRecoveryCooldownPending = false;
+            homeRecoveryNextActionAt = 0L;
+            homeRecoverySuggestionsPending = false;
+            homeRecoveryCompletionId = -1;
+            homeRecoveryNames = List.of();
+            homeRecoveryIndex = 0;
+            homeRecoveryCommandStartPosition = null;
+            homeRecoveryCommandStartDimension = null;
+            trustedRejoinCheckPending = false;
+            returningToAnchor = false;
+            watchdogNavigation = null;
+            watchdogNavigationTarget = null;
+            watchdogBlockedDoors.clear();
+            watchdogReplans = 0;
+            locationWatchdogNextRecoveryAt = 0L;
+            homeRecoveryWalkPending = true;
+            lobbyMenuEntryCurrentKey = null;
+            lobbyMenuEntryCurrentExact = false;
+            lobbySelectorRetryPending = false;
+            markHomeRecoveryPositionHandled(mc);
+            feedback("Дом /home " + preferredRecoveryHome
+                    + " вернул Farex рядом с исходной точкой. Возвращаюсь пешком к точным XYZ.", "yellow");
+            return;
+        }
         if (now < homeRecoveryNextActionAt) return;
         feedback("/home " + homeRecoveryNames.get(homeRecoveryIndex) + " не совпал с исходными координатами. Проверяю следующий дом.", "yellow");
         homeRecoveryIndex++;
