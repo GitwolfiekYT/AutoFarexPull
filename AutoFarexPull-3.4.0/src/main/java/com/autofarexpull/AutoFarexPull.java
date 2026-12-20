@@ -5416,6 +5416,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             watchdogBlockedDoors.clear();
             watchdogReplans = 0;
             watchdogNextPlanAt = 0L;
+            watchdogWaterLastPosition = null;
+            watchdogWaterStuckTicks = 0;
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
             return;
