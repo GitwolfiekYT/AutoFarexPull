@@ -4256,25 +4256,40 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             net.minecraft.screen.slot.Slot target = null;
+            net.minecraft.screen.slot.Slot sameSlotFallback = null;
+            net.minecraft.screen.slot.Slot uniqueItemFallback = null;
+            int matchingItemCount = 0;
             for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
-                if (slot.id != a.menuSlot) continue;
                 ItemStack stack = slot.getStack();
-                if ("minecraft:air".equals(a.menuItemId)
-                        ? stack.isEmpty()
-                        : !stack.isEmpty() && itemId(stack).equals(a.menuItemId)
-                            && (a.menuItemName == null || a.menuItemName.isEmpty()
-                                || stack.getName().getString().equals(a.menuItemName))) {
-                    target = slot; break;
+                if (slot.id == a.menuSlot) {
+                    if ("minecraft:air".equals(a.menuItemId)) {
+                        if (stack.isEmpty()) { target = slot; break; }
+                    } else if (!stack.isEmpty() && itemId(stack).equals(a.menuItemId)) {
+                        // Prefer the exact recorded name, but keep the same slot/item as a
+                        // fallback: server menus can decorate or localize names differently
+                        // between the first visit and a later replay.
+                        if (a.menuItemName == null || a.menuItemName.isEmpty()
+                                || stack.getName().getString().equals(a.menuItemName)) {
+                            target = slot;
+                            break;
+                        }
+                        sameSlotFallback = slot;
+                    }
+                }
+                if (!"minecraft:air".equals(a.menuItemId) && !stack.isEmpty()
+                        && itemId(stack).equals(a.menuItemId)) {
+                    matchingItemCount++;
+                    uniqueItemFallback = slot;
+                    if (a.menuItemName != null && !a.menuItemName.isEmpty()
+                            && stack.getName().getString().equals(a.menuItemName)) {
+                        target = slot;
+                    }
                 }
             }
-            if (target == null && !"minecraft:air".equals(a.menuItemId)) {
-                for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
-                    ItemStack stack = slot.getStack();
-                    if (!stack.isEmpty() && itemId(stack).equals(a.menuItemId)
-                            && (a.menuItemName == null || a.menuItemName.isEmpty()
-                                || stack.getName().getString().equals(a.menuItemName))) { target = slot; break; }
-                }
-            }
+            if (target == null) target = sameSlotFallback;
+            // If the menu layout shifted, only fall back to item identity when it is
+            // unambiguous. Never guess between several identical menu icons.
+            if (target == null && matchingItemCount == 1) target = uniqueItemFallback;
             if (target == null) {
                 if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
                 else if (System.currentTimeMillis() - hubReplayWaitStartedAt > 20000L)
