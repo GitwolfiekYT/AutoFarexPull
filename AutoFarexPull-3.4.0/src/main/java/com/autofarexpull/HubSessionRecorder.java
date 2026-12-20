@@ -245,7 +245,7 @@ public final class HubSessionRecorder {
         Vec3d entityPos = entity.getEntityPos();
         event.x = entityPos.x; event.y = entityPos.y; event.z = entityPos.z;
         Vec3d hit = hitPosition == null ? entityPos : hitPosition;
-        event.hitX = hit.x; event.hitY = hit.y; event.hitZ = hit.z;
+        event.hitX = hit.x - entityPos.x; event.hitY = hit.y - entityPos.y; event.hitZ = hit.z - entityPos.z;
         event.block = Registries.ENTITY_TYPE.getId(entity.getType()).toString();
         event.hand = hand.name();
         event.item = itemId(player.getStackInHand(hand));
@@ -483,7 +483,7 @@ public final class HubSessionRecorder {
             if (target == null) return false;
             if (event.button == 1) {
                 mc.interactionManager.interactEntityAtLocation(mc.player, target,
-                        new EntityHitResult(target, new Vec3d(event.hitX, event.hitY, event.hitZ)), hand);
+                        new EntityHitResult(target, target.getEntityPos().add(event.hitX, event.hitY, event.hitZ)), hand);
             } else {
                 mc.interactionManager.interactEntity(mc.player, target, hand);
             }
