@@ -3984,7 +3984,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean savedTargetListed = !savedNameProbe.isBlank() && menuContext.contains(savedNameProbe)
                 || !savedAddressProbe.isBlank() && menuContext.contains(savedAddressProbe);
         boolean selectorTitle = menuTitle.toLowerCase(Locale.ROOT).matches(
-                "(?s).*(server|сервер|lobby|лобби|выбор игры|выбор режима|режим|играть|мини.?игр|select game|game selector).*");
+                "(?s).*(server|сервер|lobby|лобби|выбор игры|выбор режима|режим|играть|мини.?игр|select game|game selector|navigator|навигатор|навигац|compass|компас).*");
         if (donationMenu || (!selectorTitle && !savedTargetListed)) {
             String itemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
             if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(itemKey);
