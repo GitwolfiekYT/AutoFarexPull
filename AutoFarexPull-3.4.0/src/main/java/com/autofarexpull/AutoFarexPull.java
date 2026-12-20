@@ -1331,6 +1331,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!antiAfkReminderEnabled) { afkActivityBaselineReady = false; lastAfkReminderAt = 0L; return; }
         long now = System.currentTimeMillis();
         Vec3d pos = player.getEntityPos();
+        // An open GUI (inventory, chat, menus, containers) is an intentional
+        // interaction context. Suspend AFK reminders until it closes rather
+        // than warning while the player is reading or using a screen.
+        if (mc.currentScreen != null || player.isSleeping()) {
+            lastAfkX = pos.x; lastAfkY = pos.y; lastAfkZ = pos.z;
+            lastAfkYaw = player.getYaw(); lastAfkPitch = player.getPitch();
+            lastAfkActivityAt = now; lastAfkReminderAt = 0L;
+            afkActivityBaselineReady = true;
+            return;
+        }
         if (!afkActivityBaselineReady) {
             lastAfkX = pos.x; lastAfkY = pos.y; lastAfkZ = pos.z; lastAfkYaw = player.getYaw(); lastAfkPitch = player.getPitch();
             lastAfkActivityAt = now; afkActivityBaselineReady = true; return;
