@@ -6018,44 +6018,76 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             List<RescueHistoryEntry> filtered = filteredEntries();
-            int maxCards = Math.max(1, (height - 170) / 82);
-            scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - maxCards)));
+            scroll = Math.max(0, Math.min(scroll, Math.max(0, filtered.size() - 1)));
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 12, 0xFFFFFFFF);
             String scope = playerFilter == null ? "Общая история команды" : "Только игрок: " + playerFilter;
             context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(scope + "  •  Записей: " + filtered.size() + "  •  Новые сверху"), width / 2, 62, 0xFF55FFFF);
+
             int y = 78;
-            int end = Math.min(filtered.size(), scroll + maxCards);
+            int bottomLimit = height - 64;
+            int renderedEnd = scroll;
+            int left = 18, right = width - 18;
+            int textX = left + 40;
+            int textWidth = Math.max(40, right - textX - 10);
             var network = client == null ? null : client.getNetworkHandler();
-            for (int i = scroll; i < end; i++) {
+
+            for (int i = scroll; i < filtered.size(); i++) {
                 RescueHistoryEntry entry = filtered.get(i);
-                int left = 18, right = width - 18;
-                context.fill(left, y, right, y + 76, 0xAA202C32);
+                String date = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss")
+                        .format(new java.util.Date(entry.timestamp()));
+                String outcome = entry.outcome();
+                int outcomeColor = outcome.startsWith("SUCCESS") ? 0xFF55FF55
+                        : outcome.startsWith("FAILED") ? 0xFFFF5555 : 0xFFFFDD55;
+
+                List<List<OrderedText>> wrapped = new ArrayList<>();
+                List<Integer> colors = new ArrayList<>();
+                wrapped.add(textRenderer.wrapLines(Text.literal(entry.owner() + "  •  " + date), textWidth));
+                colors.add(0xFFFFFFFF);
+                wrapped.add(textRenderer.wrapLines(Text.literal("Причина: " + entry.trigger()), textWidth));
+                colors.add(0xFF55FFFF);
+                wrapped.add(textRenderer.wrapLines(Text.literal("Откуда телепортирован: " + entry.rescuedPosition()), textWidth));
+                colors.add(0xFFDDDDDD);
+                wrapped.add(textRenderer.wrapLines(Text.literal("Результат: " + outcome + "  •  " + entry.dimension()), textWidth));
+                colors.add(outcomeColor);
+                wrapped.add(textRenderer.wrapLines(Text.literal("Точка спасения: " + entry.targetPosition()), textWidth));
+                colors.add(0xFFAAAAAA);
+
+                int cardHeight = 10;
+                for (List<OrderedText> lines : wrapped) cardHeight += Math.max(1, lines.size()) * 11 + 2;
+                cardHeight = Math.max(76, cardHeight);
+                if (y + cardHeight > bottomLimit && renderedEnd > scroll) break;
+
+                context.fill(left, y, right, y + cardHeight, 0xAA202C32);
+                context.fill(left, y, left + 2, y + cardHeight, 0xFF35AFA5);
                 var playerEntry = network == null ? null : network.getPlayerListEntry(entry.owner());
                 if (playerEntry != null) PlayerSkinDrawer.draw(context, playerEntry.getSkinTextures(), left + 8, y + 8, 24);
                 else context.drawItem(new ItemStack(Items.PLAYER_HEAD), left + 8, y + 8);
-                String date = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss").format(new java.util.Date(entry.timestamp()));
-                context.drawTextWithShadow(textRenderer, Text.literal(entry.owner() + "  •  " + date), left + 40, y + 5, 0xFFFFFFFF);
-                context.drawTextWithShadow(textRenderer, Text.literal("Причина: " + entry.trigger()), left + 40, y + 19, 0xFF55FFFF);
-                context.drawTextWithShadow(textRenderer, Text.literal("Откуда телепортирован: " + entry.rescuedPosition()), left + 40, y + 33, 0xFFDDDDDD);
-                String outcome = entry.outcome();
-                int outcomeColor = outcome.startsWith("SUCCESS") ? 0xFF55FF55 : outcome.startsWith("FAILED") ? 0xFFFF5555 : 0xFFFFDD55;
-                context.drawTextWithShadow(textRenderer, Text.literal("Результат: " + outcome + "  •  " + entry.dimension()), left + 40, y + 47, outcomeColor);
-                context.drawTextWithShadow(textRenderer, Text.literal("Точка спасения: " + entry.targetPosition()), left + 40, y + 61, 0xFFAAAAAA);
-                y += 82;
+
+                int textY = y + 6;
+                for (int lineGroup = 0; lineGroup < wrapped.size(); lineGroup++) {
+                    List<OrderedText> lines = wrapped.get(lineGroup);
+                    for (OrderedText line : lines) {
+                        context.drawTextWithShadow(textRenderer, line, textX, textY, colors.get(lineGroup));
+                        textY += 11;
+                    }
+                    textY += 2;
+                }
+                y += cardHeight + 6;
+                renderedEnd = i + 1;
             }
+
             if (filtered.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,
                     Text.literal(entries.isEmpty() ? "История пока пуста." : "По запросу ничего не найдено."),
                     width / 2, 120, 0xFFAAAAAA);
-            context.drawCenteredTextWithShadow(textRenderer,
-                    Text.literal(filtered.isEmpty() ? "0 записей" : (scroll + 1) + "–" + end + " / " + filtered.size()),
-                    width / 2, height - 52, 0xFFAAAAAA);
+            String range = filtered.isEmpty() ? "0 записей"
+                    : (scroll + 1) + "–" + Math.max(scroll + 1, renderedEnd) + " / " + filtered.size();
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal(range), width / 2, height - 52, 0xFFAAAAAA);
         }
 
         @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-            int maxCards = Math.max(1, (height - 170) / 82);
             int count = filteredEntries().size();
-            scroll = Math.max(0, Math.min(Math.max(0, count - maxCards), scroll + (verticalAmount < 0 ? 1 : -1)));
+            scroll = Math.max(0, Math.min(Math.max(0, count - 1), scroll + (verticalAmount < 0 ? 1 : -1)));
             return true;
         }
 
