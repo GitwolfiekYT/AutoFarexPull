@@ -1193,6 +1193,14 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void broadcastHostAlert(String message) {
+        broadcastHostAlert(message, true);
+    }
+
+    private static void broadcastHostAlertFromRelay(String message) {
+        broadcastHostAlert(message, false);
+    }
+
+    private static void broadcastHostAlert(String message, boolean publishRelay) {
         if (!HOST_RUNNING.get()) return;
         playAfpSound("PANIC");
         String raw = message == null ? "ТАКТИЧЕСКАЯ ТРЕВОГА" : message.replace('|', '/').replace('\n', ' ');
@@ -1201,6 +1209,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             try { peer.connection.writeLine("NOTICE|[AFP PANIC] " + safe); } catch (Exception ignored) { }
         }
         feedback("[PANIC] " + safe, "red");
+        if (publishRelay) {
+            RelayHostTransport relay = relayHostTransport;
+            String scope = relayServerScopeHash();
+            if (relay != null && scope != null && hostRelayRoom != null) {
+                String source = currentPlayerName().replaceAll("[^A-Za-z0-9_.-]", "_");
+                String payload = "AFP_PANIC_V1|" + System.currentTimeMillis() + "|" + scope + "|" + source + "|" + safe;
+                String eventId = UUID.randomUUID().toString().replace("-", "");
+                relay.publishGlobalEvent(eventId, payload);
+            }
+        }
     }
 
     public static void onServerBlockBreakingProgress(int entityId, BlockPos pos, int progress) {
@@ -1404,6 +1422,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tick(MinecraftClient mc) {
+        tickRelayGlobalEvents(mc);
         tickMinecraftReconnect(mc);
         maybeRestoreSession(mc);
         if (clientSessionAuthenticated && tacticalHudLastOfflineCheckAt + 500L <= System.currentTimeMillis()) {
@@ -2444,10 +2463,42 @@ public final class AutoFarexPull implements ClientModInitializer {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception ignored) { return null; }
     }
-    private static void handleRelayGlobalEvent(String originRoom, String eventId, String encodedPayload) {
-        if (originRoom == null || eventId == null || encodedPayload == null) return;
+    private static void handleRelayGlobalEvent(String originRoom, String eventId, String authenticatedPayload) {
+        if (originRoom == null || !originRoom.matches("[A-Z0-9]{4,16}") || eventId == null
+                || !eventId.matches("[A-Za-z0-9_-]{8,64}") || authenticatedPayload == null
+                || authenticatedPayload.length() > 3000) return;
         while (RELAY_GLOBAL_EVENTS.size() >= 128) RELAY_GLOBAL_EVENTS.poll();
-        RELAY_GLOBAL_EVENTS.offer(originRoom + "|" + eventId + "|" + encodedPayload);
+        RELAY_GLOBAL_EVENTS.offer(originRoom + "|" + eventId + "|" + authenticatedPayload);
+    }
+
+    private static void tickRelayGlobalEvents(MinecraftClient mc) {
+        if (mc == null || !HOST_RUNNING.get() || mc.player == null || mc.world == null) {
+            RELAY_GLOBAL_EVENTS.clear();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        RELAY_GLOBAL_EVENT_SEEN.entrySet().removeIf(entry -> now - entry.getValue() > 60_000L);
+        String queued;
+        while ((queued = RELAY_GLOBAL_EVENTS.poll()) != null) {
+            String[] outer = queued.split("\\|", 3);
+            if (outer.length != 3 || outer[0].equals(hostRelayRoom)) continue;
+            String[] event = outer[2].split("\\|", 5);
+            if (event.length != 5 || !"AFP_PANIC_V1".equals(event[0])) continue;
+            String dedupe = outer[0] + ":" + outer[1];
+            if (RELAY_GLOBAL_EVENT_SEEN.containsKey(dedupe)) continue;
+            long timestamp;
+            try { timestamp = Long.parseLong(event[1]); } catch (NumberFormatException ignored) { continue; }
+            if (Math.abs(now - timestamp) > 30_000L) continue;
+            String expectedScope = relayServerScopeHash();
+            if (expectedScope == null || !expectedScope.equals(event[2])) continue;
+            String sourceName = event[3].replaceAll("[^A-Za-z0-9_.-]", "_");
+            if (sourceName.isBlank()) sourceName = "Host";
+            String message = event[4].replace('|', '/').replaceAll("[\\r\\n]", " ").trim();
+            if (message.isBlank()) continue;
+            RELAY_GLOBAL_EVENT_SEEN.put(dedupe, now);
+            if (RELAY_GLOBAL_EVENT_SEEN.size() > 256) RELAY_GLOBAL_EVENT_SEEN.clear();
+            broadcastHostAlertFromRelay("Тревога от Host " + sourceName + " (комната " + outer[0] + "): " + message);
+        }
     }
     private static String ensureRelayIdentity() throws IOException {
         if (relayRoomCode == null || relayOwnerToken == null) {
