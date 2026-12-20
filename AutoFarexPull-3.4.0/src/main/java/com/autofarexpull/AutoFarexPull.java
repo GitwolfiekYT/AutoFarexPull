@@ -2590,14 +2590,24 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static final class RelayHostTransport implements WebSocket.Listener, AutoCloseable {
         private volatile WebSocket ws; private volatile String failure; private final CountDownLatch ready = new CountDownLatch(1); private final CountDownLatch closed = new CountDownLatch(1);
-        private final Map<String, RelayVirtualConnection> clients = new ConcurrentHashMap<>(); private final StringBuilder fragments = new StringBuilder();
+        private final Map<String, RelayVirtualConnection> clients = new ConcurrentHashMap<>();
+        private final Map<String, PublicKey> busPeerKeys = new ConcurrentHashMap<>();
+        private final StringBuilder fragments = new StringBuilder();
+        private KeyPair busKeyPair;
+        private String busScope;
         void connect(URI uri) throws Exception {
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(75)).build().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(75)).buildAsync(uri, this).get(85, TimeUnit.SECONDS);
             if (!ready.await(20, TimeUnit.SECONDS)) throw new IOException("Relay не подтвердил создание комнаты");
             if (failure != null) throw new IOException(failure);
-            String scope = relayServerScopeHash();
-            WebSocket socket = ws;
-            if (scope != null && socket != null && !socket.isOutputClosed()) socket.sendText("SCOPE|" + scope, true).get(5, TimeUnit.SECONDS);
+            busScope = relayServerScopeHash();
+            if (busScope != null) {
+                KeyPairGenerator generator = KeyPairGenerator.getInstance("X25519");
+                busKeyPair = generator.generateKeyPair();
+                String publicKey = Base64.getEncoder().encodeToString(busKeyPair.getPublic().getEncoded());
+                WebSocket socket = ws;
+                if (socket != null && !socket.isOutputClosed())
+                    socket.sendText("SCOPE|" + busScope + "|" + publicKey, true).get(5, TimeUnit.SECONDS);
+            }
         }
         public void onOpen(WebSocket webSocket) { ws = webSocket; webSocket.request(1); }
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
@@ -2608,9 +2618,29 @@ public final class AutoFarexPull implements ClientModInitializer {
         private void handle(String msg) {
             if (msg.startsWith("READY|")) { ready.countDown(); return; }
             if (msg.equals("PING")) { WebSocket socket = ws; if (socket != null) socket.sendText("PONG", true); return; }
+            if (msg.startsWith("KEY_IN|")) {
+                String[] parts = msg.split("\\|", 3);
+                if (parts.length == 3 && parts[1].matches("[A-Z0-9]{4,16}")) {
+                    try {
+                        byte[] encoded = Base64.getDecoder().decode(parts[2]);
+                        if (encoded.length >= 32 && encoded.length <= 128)
+                            busPeerKeys.put(parts[1], KeyFactory.getInstance("X25519")
+                                    .generatePublic(new X509EncodedKeySpec(encoded)));
+                    } catch (Exception ignored) { }
+                }
+                return;
+            }
+            if (msg.startsWith("KEY_OUT|")) {
+                String room = msg.substring("KEY_OUT|".length());
+                if (room.matches("[A-Z0-9]{4,16}")) busPeerKeys.remove(room);
+                return;
+            }
             if (msg.startsWith("BUS_IN|")) {
                 String[] parts = msg.split("\\|", 4);
-                if (parts.length == 4) handleRelayGlobalEvent(parts[1], parts[2], parts[3]);
+                if (parts.length == 4) {
+                    String plaintext = decryptGlobalEvent(parts[1], parts[2], parts[3]);
+                    if (plaintext != null) handleRelayGlobalEvent(parts[1], parts[2], plaintext);
+                }
                 return;
             }
             if (msg.startsWith("DISCOVER|")) {
@@ -2644,11 +2674,70 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
         }
-        void publishGlobalEvent(String eventId, byte[] authenticatedPayload) {
+        void publishGlobalEvent(String eventId, String plaintext) {
             WebSocket socket = ws;
-            if (socket == null || socket.isOutputClosed() || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}") || authenticatedPayload == null || authenticatedPayload.length == 0 || authenticatedPayload.length > 3000) return;
-            String encoded = Base64.getEncoder().encodeToString(authenticatedPayload);
-            socket.sendText("BUS|" + eventId + "|" + encoded, true);
+            if (socket == null || socket.isOutputClosed() || busKeyPair == null || busScope == null
+                    || hostRelayRoom == null || eventId == null || !eventId.matches("[A-Za-z0-9_-]{8,64}")
+                    || plaintext == null || plaintext.isBlank() || plaintext.length() > 2000) return;
+            for (Map.Entry<String, PublicKey> entry : busPeerKeys.entrySet()) {
+                String targetRoom = entry.getKey();
+                try {
+                    byte[] encrypted = encryptForRoom(eventId, targetRoom, entry.getValue(), plaintext);
+                    String encoded = Base64.getEncoder().encodeToString(encrypted);
+                    socket.sendText("BUS|" + eventId + "|" + targetRoom + "|" + encoded, true);
+                } catch (Exception ignored) { }
+            }
+        }
+
+        private byte[] encryptForRoom(String eventId, String targetRoom, PublicKey recipientKey, String plaintext) throws Exception {
+            KeyAgreement agreement = KeyAgreement.getInstance("X25519");
+            agreement.init(busKeyPair.getPrivate());
+            agreement.doPhase(recipientKey, true);
+            byte[] shared = agreement.generateSecret();
+            SecretKeySpec key = busAesKey(shared, hostRelayRoom, targetRoom);
+            byte[] nonce = new byte[12]; RANDOM.nextBytes(nonce);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+            cipher.updateAAD(busAad(eventId, hostRelayRoom, targetRoom));
+            byte[] encrypted = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] packed = new byte[nonce.length + encrypted.length];
+            System.arraycopy(nonce, 0, packed, 0, nonce.length);
+            System.arraycopy(encrypted, 0, packed, nonce.length, encrypted.length);
+            return packed;
+        }
+
+        private String decryptGlobalEvent(String originRoom, String eventId, String encoded) {
+            try {
+                PublicKey senderKey = busPeerKeys.get(originRoom);
+                if (senderKey == null || busKeyPair == null || busScope == null || hostRelayRoom == null) return null;
+                byte[] packed = Base64.getDecoder().decode(encoded);
+                if (packed.length < 28 || packed.length > 3000) return null;
+                KeyAgreement agreement = KeyAgreement.getInstance("X25519");
+                agreement.init(busKeyPair.getPrivate());
+                agreement.doPhase(senderKey, true);
+                byte[] shared = agreement.generateSecret();
+                SecretKeySpec key = busAesKey(shared, originRoom, hostRelayRoom);
+                byte[] nonce = Arrays.copyOfRange(packed, 0, 12);
+                byte[] ciphertext = Arrays.copyOfRange(packed, 12, packed.length);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+                cipher.updateAAD(busAad(eventId, originRoom, hostRelayRoom));
+                return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+            } catch (Exception ignored) { return null; }
+        }
+
+        private SecretKeySpec busAesKey(byte[] shared, String roomA, String roomB) throws Exception {
+            String first = roomA.compareTo(roomB) <= 0 ? roomA : roomB;
+            String second = roomA.compareTo(roomB) <= 0 ? roomB : roomA;
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(shared);
+            digest.update(("AFP-RELAY-BUS-V1|" + busScope + "|" + first + "|" + second)
+                    .getBytes(StandardCharsets.UTF_8));
+            return new SecretKeySpec(digest.digest(), "AES");
+        }
+
+        private String busAad(String eventId, String originRoom, String targetRoom) {
+            return "AFP-BUS-V1|" + busScope + "|" + originRoom + "|" + targetRoom + "|" + eventId;
         }
         void publishPosition(String coordinates) {
             WebSocket socket = ws;
@@ -2661,8 +2750,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         void remove(String id) { RelayVirtualConnection c = clients.remove(id); if (c != null) c.offer(EOF); }
         void awaitClosed() throws InterruptedException { closed.await(); }
-        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Relay отклонил Host: " + reason; closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); return null; }
-        public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); ready.countDown(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
+        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) { if (ready.getCount() > 0) failure = "Relay отклонил Host: " + reason; busPeerKeys.clear(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); return null; }
+        public void onError(WebSocket webSocket, Throwable error) { failure = "Ошибка WebSocket: " + error.getMessage(); busPeerKeys.clear(); ready.countDown(); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
         public void close() { WebSocket socket = ws; if (socket != null) socket.sendClose(WebSocket.NORMAL_CLOSURE, "host stopped"); closed.countDown(); clients.values().forEach(c -> c.offer(EOF)); }
     }
     private static final class RelayDiscoveryTransport implements WebSocket.Listener, AutoCloseable {
