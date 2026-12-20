@@ -184,8 +184,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static int locationWatchdogFailures;
     private static long lastLocationWatchdogFailureAt;
     private static long locationWatchdogNextRecoveryAt;
-    private static double anchorLastDistance = -1.0;
-    private static long anchorNoProgressSince;
     private static float lastHostHealth = -1.0f;
     private static long lastPanicAlertAt;
     private static long lastPanicBlockAlertAt;
@@ -1984,7 +1982,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostAnchorDimension = mc.world.getRegistryKey();
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
-            anchorLastDistance = -1.0; anchorNoProgressSince = 0L;
             savePersistentSettings();
             homeRecoveryActive = false;
             homeRecoveryCommandIssued = false;
@@ -5267,12 +5264,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (finalApproach) {
             BlockPos center = BlockPos.ofFloored(target);
             if (canStandAt(mc.world, center)) goals.add(center.toImmutable());
-            for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
-                BlockPos candidate = center.offset(direction);
-                if (canStandAt(mc.world, candidate)
-                        && Vec3d.ofCenter(candidate).squaredDistanceTo(target) <= 1.0
-                        && !goals.contains(candidate)) goals.add(candidate.toImmutable());
-            }
         } else {
             BlockPos center = BlockPos.ofFloored(waypoint);
             for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
@@ -5421,8 +5412,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             watchdogBlockedDoors.clear();
             watchdogReplans = 0;
             watchdogNextPlanAt = 0L;
-            anchorLastDistance = -1.0;
-            anchorNoProgressSince = 0L;
             locationWatchdogFailures = 0;
             locationWatchdogNextRecoveryAt = 0L;
             return;
