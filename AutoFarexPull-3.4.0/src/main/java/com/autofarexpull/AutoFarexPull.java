@@ -6128,7 +6128,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastDoctorResult = null;
                     doctorLastRescuedOwner = nav.request.owner;
                     doctorLastRescuedPos = nav.request.pos.toImmutable();
-                    doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
+                    doctorDuplicateBlockUntil = Long.MAX_VALUE;
                     RESCUE_QUEUE.removeIf(queued -> queued.owner.equalsIgnoreCase(nav.request.owner)
                             && Objects.equals(queued.pos, nav.request.pos));
                     String healingTarget = "HOST".equalsIgnoreCase(nav.request.owner)
@@ -6536,12 +6536,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) {
             lastDoctorResult = "Doctor не запущен: отсутствует Host или имя спасённого игрока.";
             doctorAutoRescueSuppressed = true;
+            doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
             return;
         }
         if (healingTask != null) finishPostRescueHealing(mc, "Предыдущее лечение завершено перед новым спасением.");
         if (!reserveEmptyHealingHand(mc, false)) {
             lastDoctorResult = "Doctor не запущен: не удалось безопасно освободить ведущую руку.";
             doctorAutoRescueSuppressed = true;
+            doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
             feedback("Лечение пропущено: не удалось безопасно освободить ведущую руку.", "red");
             return;
         }
@@ -7127,6 +7129,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (task != null) {
             lastDoctorResult = message == null ? "Doctor завершил работу без итогового сообщения." : message;
             doctorAutoRescueSuppressed = true;
+            doctorDuplicateBlockUntil = System.currentTimeMillis() + 15_000L;
         }
         if (task != null && mc != null) {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
