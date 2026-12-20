@@ -6964,11 +6964,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean connectedDoctorClient = false;
         for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)) {
             connectedDoctorClient = true;
+            if (task.healthQueryStartedAt == 0L) task.healthQueryStartedAt = now;
             if (peer.lastDoctorHealthAt > 0L && now - peer.lastDoctorHealthAt <= 5000L)
                 reportedMax = peer.doctorMaxHealth;
             if (now - peer.lastHealthQueryAt >= 2000L) {
                 peer.lastHealthQueryAt = now;
-                if (task.healthQueryStartedAt == 0L) task.healthQueryStartedAt = now;
                 try { peer.connection.writeLine("HEALTH?"); } catch (Exception ignored) { }
             }
             break;
