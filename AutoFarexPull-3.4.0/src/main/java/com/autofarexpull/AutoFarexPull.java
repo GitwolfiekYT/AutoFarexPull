@@ -1823,7 +1823,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (homeRecoveryDeathPending && player.isAlive()) {
             homeRecoveryDeathPending = false;
-            startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+            // A death/respawn changes the player's current position, not the Host's
+            // trusted base anchor. Recover to the last verified anchor, not the
+            // position from the tick immediately before death.
+            Vec3d target = hostAnchor != null && hostAnchorDimension != null ? hostAnchor : lastObservedPosition;
+            RegistryKey<World> targetDimension = hostAnchor != null && hostAnchorDimension != null
+                    ? hostAnchorDimension : lastObservedDimension;
+            startHomeRecovery(mc, target, targetDimension);
         }
         Vec3d current = player.getEntityPos();
         RegistryKey<World> dimension = mc.world.getRegistryKey();
@@ -1842,7 +1848,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                     releaseReturnKeys(mc);
                     rescueBreakingBlock = null;
                 }
-                startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
+                // Unexpected displacement must recover to the persistent trusted anchor.
+                // lastObservedPosition is only a per-tick teleport detector and is not the base.
+                Vec3d target = hostAnchor != null && hostAnchorDimension != null ? hostAnchor : lastObservedPosition;
+                RegistryKey<World> targetDimension = hostAnchor != null && hostAnchorDimension != null
+                        ? hostAnchorDimension : lastObservedDimension;
+                startHomeRecovery(mc, target, targetDimension);
             }
         }
         if (player.isAlive() && !homeRecoveryActive) {
@@ -2089,19 +2100,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         Vec3d actual = mc.player.getEntityPos();
         boolean sameDimension = mc.world != null && homeRecoveryDimension.equals(mc.world.getRegistryKey());
-        // Once a home was verified against the original position, trust that saved name on
-        // later recoveries. The home plugin may move its spawn point or apply random offsets.
-        // We only require evidence that /home actually moved Farex away from the /spawn point.
-        boolean knownHomeMoved = homeRecoveryIndex == 0
-                && preferredRecoveryHome != null
-                && preferredRecoveryHome.equals(homeRecoveryNames.get(homeRecoveryIndex))
-                && homeRecoveryCommandStartPosition != null
-                && ((homeRecoveryCommandStartDimension != null && mc.world != null
-                    && !homeRecoveryCommandStartDimension.equals(mc.world.getRegistryKey()))
-                    || actual.squaredDistanceTo(homeRecoveryCommandStartPosition) >= 1.0);
-        // First-time discovery still compares against the position Farex had before /spawn.
+        // A successful command is not proof of a successful recovery. The actual
+        // destination must match the trusted XYZ and dimension within the bounded
+        // tolerance; merely moving one block (or changing dimension) is insufficient.
         boolean exactPosition = actual.squaredDistanceTo(homeRecoveryTarget) <= 64.0;
-        if ((sameDimension && exactPosition) || knownHomeMoved) {
+        if (sameDimension && exactPosition) {
             rememberPendingLobbyRoute();
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
