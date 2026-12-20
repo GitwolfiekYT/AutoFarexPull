@@ -1771,6 +1771,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         homeRecoveryIndex = 0;
         homeRecoveryNextActionAt = 0L;
         clearPendingLobbyRoute();
+        RESCUE_QUEUE.removeIf(request -> "HOST".equalsIgnoreCase(request.owner));
 
         RescueNavigation nav = rescueNavigation;
         if (nav == null || !nav.waitingForHealing) {
