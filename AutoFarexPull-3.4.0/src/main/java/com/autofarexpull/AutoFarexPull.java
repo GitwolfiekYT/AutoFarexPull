@@ -703,6 +703,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.health = -1.0f; peer.maxHealth = -1.0f; peer.totems = 0; peer.armorStatus = "UNKNOWN"; peer.lastTelemetryAt = 0L;
                         peer.pearlStatus = "UNKNOWN"; peer.pearlPos = null; peer.lastPearlAt = 0L;
                         peer.remotePearlStatus = "UNKNOWN"; peer.lastRemotePearlAt = 0L;
+                        peer.pearlTrajectoryExpected = false; peer.pearlTrajectoryStatus = "UNKNOWN";
+                        peer.pearlTrajectoryPos = null; peer.lastPearlTrajectoryAt = 0L;
                         SQUAD_LAST_KNOWN.put(peer.name, new SquadStatusEntry(peer.name, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis()));
                         saveSquadCache();
                     }
@@ -743,12 +745,76 @@ public final class AutoFarexPull implements ClientModInitializer {
                         if (verificationContextChanged) {
                             peer.remotePearlStatus = "UNKNOWN";
                             peer.lastRemotePearlAt = 0L;
+                            if (peer.pearlTrajectoryExpected) {
+                                peer.pearlTrajectoryStatus = "UNKNOWN";
+                                peer.pearlTrajectoryPos = null;
+                                peer.lastPearlTrajectoryAt = 0L;
+                            }
                         }
                         peer.pearlStatus = nextStatus;
                         peer.pearlDimension = pearl[5];
                         peer.pearlServerHash = pearl[6];
                         peer.pearlPos = nextPos;
                         peer.lastPearlAt = System.currentTimeMillis();
+                    }
+                } else if (line.startsWith("PEARL_TRAJECTORY|") && peer.shareTelemetry) {
+                    String[] trajectory = line.split("\\|", 12);
+                    if (trajectory.length == 12) {
+                        String nextStatus = switch (trajectory[1]) {
+                            case "READY", "TRACKING", "EMPTY", "UNKNOWN" -> trajectory[1];
+                            default -> "UNKNOWN";
+                        };
+                        Vec3d nextPos = null;
+                        int flags = 0, bounceCount = 0;
+                        long stableMillis = 0L;
+                        double velocityY = 0.0;
+                        boolean valid = true;
+                        try {
+                            if ("READY".equals(nextStatus) || "TRACKING".equals(nextStatus)) {
+                                double x = Double.parseDouble(trajectory[2]);
+                                double y = Double.parseDouble(trajectory[3]);
+                                double z = Double.parseDouble(trajectory[4]);
+                                if (Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
+                                        && Math.abs(x) <= 30_000_000 && Math.abs(y) <= 4096 && Math.abs(z) <= 30_000_000)
+                                    nextPos = new Vec3d(x, y, z);
+                                else valid = false;
+                            }
+                            flags = Integer.parseInt(trajectory[7]);
+                            velocityY = Double.parseDouble(trajectory[8]);
+                            stableMillis = Long.parseLong(trajectory[9]);
+                            bounceCount = Integer.parseInt(trajectory[10]);
+                            if (flags < 0 || flags > 3 || !Double.isFinite(velocityY) || Math.abs(velocityY) > 10.0
+                                    || stableMillis < 0L || stableMillis > 60_000L || bounceCount < 0 || bounceCount > 100)
+                                valid = false;
+                            if ("READY".equals(nextStatus)
+                                    && ((flags & 3) != 3 || bounceCount < 2 || stableMillis < 1500L || nextPos == null))
+                                valid = false;
+                            if ("TRACKING".equals(nextStatus) && nextPos == null) valid = false;
+                        } catch (NumberFormatException ignored) { valid = false; }
+                        String candidateId = trajectory[11];
+                        if (nextPos == null ? !"-".equals(candidateId) : !candidateId.matches("[0-9a-fA-F-]{36}"))
+                            valid = false;
+                        boolean contextMatches = Objects.equals(trajectory[5], peer.pearlDimension)
+                                && Objects.equals(trajectory[6], peer.pearlServerHash);
+                        boolean statusMatches = switch (nextStatus) {
+                            case "READY" -> "READY".equals(peer.pearlStatus) && peer.pearlPos != null
+                                    && nextPos != null && peer.pearlPos.squaredDistanceTo(nextPos) <= 0.25;
+                            case "EMPTY" -> "EMPTY".equals(peer.pearlStatus);
+                            case "TRACKING", "UNKNOWN" -> "UNKNOWN".equals(peer.pearlStatus);
+                            default -> false;
+                        };
+                        if (!contextMatches || !statusMatches) valid = false;
+                        peer.pearlTrajectoryExpected = true;
+                        peer.pearlTrajectoryStatus = valid ? nextStatus : "UNKNOWN";
+                        peer.pearlTrajectoryPos = valid ? nextPos : null;
+                        peer.pearlTrajectoryDimension = trajectory[5];
+                        peer.pearlTrajectoryServerHash = trajectory[6];
+                        peer.pearlTrajectoryFlags = flags;
+                        peer.pearlTrajectoryVelocityY = velocityY;
+                        peer.pearlTrajectoryStableMillis = stableMillis;
+                        peer.pearlTrajectoryBounceCount = bounceCount;
+                        peer.pearlTrajectoryCandidateId = valid ? candidateId : "-";
+                        peer.lastPearlTrajectoryAt = System.currentTimeMillis();
                     }
                 } else if (line.equals("PLAYERSINFO")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
@@ -1142,11 +1208,23 @@ public final class AutoFarexPull implements ClientModInitializer {
         String status = localPearlStatus;
         String dimension = mc == null || mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
         String serverHash = pearlServerFingerprint(mc);
-        if (!"READY".equals(status) || localPearlCandidatePos == null) {
-            sendClient("PEARL|" + status + "|0|0|0|" + dimension + "|" + serverHash); return;
-        }
         Vec3d pos = localPearlCandidatePos;
-        sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s|%s", pos.x, pos.y, pos.z, dimension, serverHash));
+        if (!"READY".equals(status) || pos == null) {
+            sendClient("PEARL|" + status + "|0|0|0|" + dimension + "|" + serverHash);
+        } else {
+            sendClient(String.format(Locale.ROOT, "PEARL|READY|%.3f|%.3f|%.3f|%s|%s", pos.x, pos.y, pos.z, dimension, serverHash));
+        }
+        String trajectoryStatus = pos == null ? status : ("READY".equals(status) ? "READY" : "TRACKING");
+        int flags = (localPearlSawDescent ? 1 : 0) | (localPearlSawBubble ? 2 : 0);
+        long stableMillis = localPearlStableSince <= 0L ? 0L
+                : Math.max(0L, Math.min(60_000L, System.currentTimeMillis() - localPearlStableSince));
+        double velocityY = pos == null ? 0.0 : localPearlPreviousVelocityY;
+        int bounceCount = pos == null ? 0 : Math.max(0, Math.min(100, localPearlBounceCount));
+        String candidateId = pos == null || localPearlCandidateId == null ? "-" : localPearlCandidateId.toString();
+        sendClient(String.format(Locale.ROOT,
+                "PEARL_TRAJECTORY|%s|%.3f|%.3f|%.3f|%s|%s|%d|%.4f|%d|%d|%s",
+                trajectoryStatus, pos == null ? 0.0 : pos.x, pos == null ? 0.0 : pos.y,
+                pos == null ? 0.0 : pos.z, dimension, serverHash, flags, velocityY, stableMillis, bounceCount, candidateId));
     }
 
     private static String remotePearlVerification(ClientPeer peer) {
@@ -1189,7 +1267,19 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static String verifyPeerPearl(MinecraftClient mc, ClientPeer peer) {
         if (mc == null || mc.world == null || peer == null || peer.pearlStatus == null) return "UNKNOWN";
-        if (System.currentTimeMillis() - peer.lastPearlAt > 5000L) return "UNKNOWN";
+        long now = System.currentTimeMillis();
+        if (now - peer.lastPearlAt > 5000L) return "UNKNOWN";
+        if (peer.pearlTrajectoryExpected) {
+            if (peer.lastPearlTrajectoryAt == 0L || now - peer.lastPearlTrajectoryAt > 5000L) return "UNKNOWN";
+            if (!Objects.equals(peer.pearlTrajectoryDimension, peer.pearlDimension)
+                    || !Objects.equals(peer.pearlTrajectoryServerHash, peer.pearlServerHash)) return "UNKNOWN";
+            if ("READY".equals(peer.pearlStatus)
+                    && (!"READY".equals(peer.pearlTrajectoryStatus) || peer.pearlTrajectoryPos == null
+                    || peer.pearlPos == null || peer.pearlTrajectoryPos.squaredDistanceTo(peer.pearlPos) > 0.25
+                    || (peer.pearlTrajectoryFlags & 3) != 3 || peer.pearlTrajectoryBounceCount < 2
+                    || peer.pearlTrajectoryStableMillis < 1500L)) return "UNKNOWN";
+            if ("EMPTY".equals(peer.pearlStatus) && !"EMPTY".equals(peer.pearlTrajectoryStatus)) return "UNKNOWN";
+        }
         if (!mc.world.getRegistryKey().getValue().toString().equals(peer.pearlDimension)) return "UNKNOWN";
         if (!pearlServerFingerprint(mc).equals(peer.pearlServerHash)) return "UNKNOWN";
         if (peer.stasis == null) return "UNKNOWN";
@@ -6884,6 +6974,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile long lastRemotePearlAt;
         volatile Vec3d pearlPos;
         volatile long lastPearlAt;
+        volatile boolean pearlTrajectoryExpected;
+        volatile String pearlTrajectoryStatus = "UNKNOWN", pearlTrajectoryDimension = "unknown", pearlTrajectoryServerHash = "";
+        volatile Vec3d pearlTrajectoryPos;
+        volatile int pearlTrajectoryFlags, pearlTrajectoryBounceCount;
+        volatile long pearlTrajectoryStableMillis, lastPearlTrajectoryAt;
+        volatile double pearlTrajectoryVelocityY;
+        volatile String pearlTrajectoryCandidateId = "-";
         volatile long pingMillis = -1L, lastPingAt;
         volatile long lastHealthQueryAt;
         volatile boolean shareTelemetry = true;
