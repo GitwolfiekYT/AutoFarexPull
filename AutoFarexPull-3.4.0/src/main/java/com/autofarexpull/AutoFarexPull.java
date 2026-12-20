@@ -1612,6 +1612,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void disconnect() {
         reconnectGeneration++;
         LineConnection connection = clientConnection; clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+        remoteRescueHold = false;
         if (connection != null) connection.close();
     }
     private static void stopHost() {
