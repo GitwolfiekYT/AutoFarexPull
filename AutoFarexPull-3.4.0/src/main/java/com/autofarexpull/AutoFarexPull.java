@@ -4230,11 +4230,35 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (lobbySelectorTried.contains(key)) continue;
             lobbySelectorProbeSlot = slot;
             lobbySelectorProbeOriginalSlot = mc.player.getInventory().getSelectedSlot();
+            lobbySelectorProbeHotbarSlot = -1;
+            lobbySelectorProbeSwapped = false;
             lobbySelectorProbeItemId = itemId;
             lobbySelectorProbeItemName = itemName;
             lobbySelectorProbeDimension = mc.world.getRegistryKey().getValue().toString();
             lobbySelectorProbePosition = mc.player.getEntityPos();
-            mc.player.getInventory().setSelectedSlot(slot);
+            int interactionHotbarSlot = slot;
+            if (slot >= 9) {
+                int hotbarSlot = mc.player.getInventory().getSelectedSlot();
+                if (!mc.player.getInventory().getStack(hotbarSlot).isEmpty()) {
+                    hotbarSlot = -1;
+                    for (int h = 0; h < 9; h++) {
+                        if (mc.player.getInventory().getStack(h).isEmpty()) {
+                            hotbarSlot = h;
+                            break;
+                        }
+                    }
+                }
+                if (hotbarSlot < 0) {
+                    lobbySelectorTried.add(key);
+                    continue;
+                }
+                mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
+                        inventoryIndexToHandlerSlot(slot), hotbarSlot, SlotActionType.SWAP, mc.player);
+                lobbySelectorProbeHotbarSlot = hotbarSlot;
+                lobbySelectorProbeSwapped = true;
+                interactionHotbarSlot = hotbarSlot;
+            }
+            mc.player.getInventory().setSelectedSlot(interactionHotbarSlot);
             var result = mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             if (result.isAccepted()) {
                 lobbySelectorProbeStartedAt = now;
