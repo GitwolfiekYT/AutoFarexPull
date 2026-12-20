@@ -140,6 +140,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String connectedName;
     private static volatile LineConnection clientConnection;
     private static volatile boolean clientSessionAuthenticated;
+    // Set by the Host from accepted rescue request until that rescue/healing sequence ends.
+    // Prevents a low-health Client from queuing another ESCAPE while the first is in progress.
+    private static volatile boolean remoteRescueHold;
     private static volatile String relayBaseUrl = "https://autofarexpull.onrender.com";
     private static volatile String relayRoomCode;
     private static volatile String relayOwnerToken;
@@ -830,7 +833,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (peer.stasis == null) {
                         connection.writeLine("NOTICE|У вас не задана точка спасения. Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.");
                     } else {
-                        RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
+                        // A Client may continue sending ESCAPE while its HP is still low.
+                        // Hold its auto-rescue until the accepted rescue/healing sequence ends.
+                        connection.writeLine("RESCUE_HOLD|1");
+                        boolean alreadyQueued = RESCUE_QUEUE.stream()
+                                .anyMatch(request -> request.owner.equalsIgnoreCase(displayName));
+                        boolean alreadyActive = rescueNavigation != null
+                                && rescueNavigation.request.owner.equalsIgnoreCase(displayName);
+                        if (!alreadyQueued && !alreadyActive)
+                            RESCUE_QUEUE.add(new RescueRequest(displayName, peer.stasis));
                     }
                 }
             }
@@ -1040,6 +1051,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("HEALTH?")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> publishSquadTelemetry(mc));
+                } else if (line.startsWith("RESCUE_HOLD|")) {
+                    remoteRescueHold = line.endsWith("|1");
                 } else if (line.startsWith("COOLDOWN|")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     String cooldownFrame = line;
@@ -1061,7 +1074,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
-            if (clientConnection == connection) { clientConnection = null; connectedName = null; clientSessionAuthenticated = false; tacticalHostState = "OFFLINE"; tacticalHostPing = -1L; tacticalLastStatusAt = 0L; }
+            if (clientConnection == connection) {
+                clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+                remoteRescueHold = false; tacticalHostState = "OFFLINE"; tacticalHostPing = -1L; tacticalLastStatusAt = 0L;
+            }
             connection.close();
         }
     }
@@ -1775,7 +1791,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
         }
         else checkArmorBreakRescue(player);
-        if (autoEnabled && player != null && player.isAlive() && !player.isCreative() && !player.isSpectator()) {
+        if (autoEnabled && !remoteRescueHold && player != null && player.isAlive()
+                && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
             int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
             // A Totem in either hand suppresses automatic rescue. Otherwise use the configurable thresholds.
@@ -1891,6 +1908,11 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
         if (homeRecoveryActive) return;
+        if (target == null || dimension == null) {
+            registerLocationWatchdogFailure("нет сохранённой доверенной XYZ-точки или измерения");
+            feedback("Home Recovery остановлен: доверенная исходная точка неизвестна. Не буду угадывать координаты.", "red");
+            return;
+        }
         if (mc.getNetworkHandler() == null) {
             clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
@@ -6113,6 +6135,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void finishRescueNavigation(MinecraftClient mc, RescueNavigation nav, String message) {
         rescueInteractionActive = false;
+        setRemoteRescueHold(nav.request.owner, false);
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
         rescueBreakingBlock = null;
@@ -6124,6 +6147,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void abortRescueNavigation(MinecraftClient mc, String message) {
         RescueNavigation nav = rescueNavigation;
+        if (nav != null) setRemoteRescueHold(nav.request.owner, false);
         rescueInteractionActive = false;
         releaseReturnKeys(mc);
         if (mc.interactionManager != null) mc.interactionManager.cancelBlockBreaking();
@@ -6150,6 +6174,16 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static String creativeRestoreCommand(HealingTask task) {
         return creativeModeCommand(task, task == null ? "survival" : task.originalGameModeCommand);
+    }
+
+    private static void setRemoteRescueHold(String playerName, boolean hold) {
+        if (playerName == null || playerName.isBlank() || "HOST".equalsIgnoreCase(playerName)) return;
+        String frame = "RESCUE_HOLD|" + (hold ? "1" : "0");
+        for (ClientPeer peer : PEERS.values()) {
+            if (peer.name.equalsIgnoreCase(playerName)) {
+                try { peer.connection.writeLine(frame); } catch (Exception ignored) { }
+            }
+        }
     }
 
     private static void startPostRescueHealing(String targetName) {
