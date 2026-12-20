@@ -1357,8 +1357,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             localPearlPreviousVelocityY = velocityY;
             localPearlCandidatePos = pos;
         }
-        boolean ready = localPearlThrowDirectionValid && localPearlSawDescent && localPearlSawBubble
-                && localPearlBounceCount >= 2 && now - localPearlStableSince >= 1500L;
+        boolean trajectoryObserved = localPearlSawDescent || localPearlSawBubble || localPearlBounceCount > 0;
+        boolean trajectoryConfirmed = localPearlThrowDirectionValid && localPearlSawDescent
+                && localPearlSawBubble && localPearlBounceCount >= 2;
+        boolean stableInsideChamber = now - localPearlStableSince >= 1500L
+                && pos.squaredDistanceTo(Vec3d.ofCenter(localStasis)) <= 4.0
+                && pearl.getVelocity().lengthSquared() <= 0.09;
+        boolean ready = stableInsideChamber && (!trajectoryObserved || trajectoryConfirmed);
         if (ready && (lastPearlStasisPosition == null
                 || !Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())
                 || !Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
