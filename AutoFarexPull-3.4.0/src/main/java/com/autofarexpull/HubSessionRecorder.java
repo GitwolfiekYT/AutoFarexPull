@@ -76,7 +76,7 @@ public final class HubSessionRecorder {
             if (featureEnabled) {
                 featureEnabled = false;
                 recording = false;
-                if (playback) stopPlayback(mc, false, "Hub Action Replay отключён в настройках.");
+                if (playback) stopPlayback(mc, true, "Hub Action Replay отключён в настройках; переключаюсь на Home Recovery.");
                 releaseKeys(mc);
             }
         } else if (!featureEnabled) {
