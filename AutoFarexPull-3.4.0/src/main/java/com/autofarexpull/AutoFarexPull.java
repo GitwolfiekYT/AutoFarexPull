@@ -3595,14 +3595,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                 Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
                 RegistryKey<World> targetDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
                 if (homeRecoveryActive) return;
-                if (!homeRecoveryActive) {
-                    trustedRejoinCheckPending = true;
-                    setMinecraftReconnectState("LOCATION_MISMATCH",
-                            "Целевой пункт выбран, но исходная позиция не восстановлена. Запускаю проверенный Home Recovery.");
-                    startHomeRecovery(mc, target, targetDimension);
-                    feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
-                    return;
-                }
+                trustedRejoinCheckPending = true;
+                setMinecraftReconnectState("LOCATION_MISMATCH",
+                        "Целевой пункт выбран, но исходная позиция не восстановлена. Запускаю проверенный Home Recovery.");
+                startHomeRecovery(mc, target, targetDimension);
+                feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
+                return;
             }
         }
 
