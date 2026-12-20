@@ -6251,7 +6251,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static boolean canSeePlayerFrom(World world, ClientPlayerEntity player, BlockPos stand, PlayerEntity target) {
         if (world == null || player == null || target == null) return false;
-        Vec3d from = new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
+        Vec3d from = stand.equals(player.getBlockPos()) ? player.getEyePos()
+                : new Vec3d(stand.getX() + 0.5, stand.getY() + 1.62, stand.getZ() + 0.5);
         HitResult hit = world.raycast(new RaycastContext(from, target.getEyePos(),
                 RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, player));
         return !(hit instanceof BlockHitResult);
