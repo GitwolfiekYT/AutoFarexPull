@@ -6438,6 +6438,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (tryRescueInteractionAtAccess(mc, nav)) return;
         }
         BlockPos waypoint = nav.path.get(nav.pathIndex);
+        // Revalidate every next node against the live collision world. A stasis
+        // chamber may close a block after teleport and invalidate a previously safe route.
+        if (!canStandAt(mc.world, waypoint)) {
+            nav.path = List.of();
+            nav.pathIndex = 0;
+            nav.activeAccessGoal = null;
+            if (retryRescuePath(mc, nav)) return;
+            abortRescueNavigation(mc, "Следующая точка маршрута стала небезопасной; повторные проверки не нашли обход.");
+            return;
+        }
         if (openDoorOnPath(mc, nav, waypoint)) return;
 
         // Baritone-style progress watchdog: detect a route that exists on paper but
