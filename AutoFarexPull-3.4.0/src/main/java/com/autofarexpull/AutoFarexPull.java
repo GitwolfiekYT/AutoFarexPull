@@ -4518,10 +4518,20 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final Screen parent;
         private TextFieldWidget search;
         private int scroll;
+        private long lastRefreshAt;
 
         SquadStatusScreen(Screen parent) {
             super(Text.literal("AFP — Состав команды"));
             this.parent = parent;
+        }
+
+        @Override public void tick() {
+            super.tick();
+            long now = System.currentTimeMillis();
+            if (now - lastRefreshAt < 1000L) return;
+            lastRefreshAt = now;
+            if (HOST_RUNNING.get()) refreshLocalSquadView();
+            else if (clientSessionAuthenticated && clientConnection != null) sendClient("PLAYERSINFO");
         }
 
         @Override protected void init() {
