@@ -3436,7 +3436,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     reconnectHubCompletionId = -1;
                 }
             }
-            lobbySelectorTried.clear();
+            if (!reconnectHubRetryUsed) lobbySelectorTried.clear();
             lobbySelectorMenuDetected = false;
             // Do not discard an in-flight route verification when the normal trusted-
             // location monitor independently reports LOCATION_MISMATCH on the next tick.
@@ -3626,6 +3626,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
 
+        if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
+            lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
+        }
+        lobbySelectorMenuDetected = false;
         clearPendingLobbyRoute();
         setMinecraftReconnectState("LOCATION_MISMATCH",
                 "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
@@ -3723,7 +3727,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             lobbyRouteVerificationHandled = false;
             lobbySelectorMenuDetected = false;
             inspectedLobbyMenuSignature = "";
-            lobbySelectorTried.clear();
             lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
             setMinecraftReconnectState("LOBBY", "Возврат в лобби подтверждён. Разрешаю одну повторную попытку выбора сохранённого сервера.");
             feedback("[Minecraft Reconnect] Подтверждён переход в хаб. Повторно открываю сохранённый селектор — только одна попытка.", "yellow");
@@ -3789,7 +3792,12 @@ public final class AutoFarexPull implements ClientModInitializer {
             // Release the menu lock so the next explicitly named selector item can be tested.
             lobbySelectorMenuDetected = false;
             inspectedLobbyMenuSignature = "";
-            if (lobbyRouteVerificationStartedAt == 0L) lobbySelectorRouteClickIssued = false;
+            if (lobbyRouteVerificationStartedAt == 0L) {
+                if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
+                    lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
+                }
+                lobbySelectorRouteClickIssued = false;
+            }
             lobbySelectorNextProbeAt = now + 1200L;
         }
         if (now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
