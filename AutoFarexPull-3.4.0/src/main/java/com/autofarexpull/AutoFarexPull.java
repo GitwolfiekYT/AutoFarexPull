@@ -7067,15 +7067,18 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.approachNavigation = nav;
             if (nav == null) {
                 releaseReturnKeys(mc);
-                if (++task.approachReplans >= 3) {
-                    finishPostRescueHealing(mc, "Не найден безопасный маршрут к игроку " + task.targetName + "; блоки не разрушались.");
+                if (task.approachStartedAt == 0L) task.approachStartedAt = now;
+                if (now - task.approachStartedAt >= 45_000L) {
+                    finishPostRescueHealing(mc, "Не удалось найти безопасный маршрут к игроку " + task.targetName
+                            + " за 45 секунд. Лечение не подтверждено; блоки не разрушались.");
                     return true;
                 }
+                task.nextApproachRetryAt = now + 1000L;
                 if (!task.approachAnnounced) {
                     feedback("Игрок далеко. Ищу безопасный маршрут для подхода перед лечением...", "yellow");
                     task.approachAnnounced = true;
                 }
-                task.nextActionAt = now + 750L;
+                task.nextActionAt = Math.max(task.nextActionAt, now + 1000L);
                 return true;
             }
             if (!task.approachAnnounced) {
@@ -7103,10 +7106,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.approachBlockedDoors.addAll(nav.blockedDoors);
             task.approachNavigation = null;
             releaseReturnKeys(mc);
-            if (++task.approachReplans >= 3) {
-                finishPostRescueHealing(mc, "Не удалось безопасно подойти к игроку " + task.targetName + " после перестроения маршрута.");
+            if (task.approachStartedAt == 0L) task.approachStartedAt = now;
+            if (now - task.approachStartedAt >= 45_000L) {
+                finishPostRescueHealing(mc, "Не удалось безопасно подойти к игроку " + task.targetName
+                        + " после повторных перестроений за 45 секунд.");
                 return true;
             }
+            task.nextApproachRetryAt = now + 1000L;
+            task.nextActionAt = now + 1000L;
             return true;
         }
         Vec3d waypointCenter = new Vec3d(waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5);
@@ -7172,35 +7179,55 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (target != null) task.targetUuid = target.getUuid();
         }
         if (target == null) {
-            // The pull transition can temporarily remove/re-add the rescued player entity.
-            // Keep the healing task alive long enough for that exact UUID to reappear.
-            if (now - task.startedAt > 15_000L)
-                finishPostRescueHealing(mc, "Не удалось найти именно спасённого игрока для лечения: " + task.targetName + ".");
-            else if (now - task.startedAt > 5000L && now - task.startedAt < 5200L)
-                feedback("Ожидаю появления спасённого игрока " + task.targetName + " после телепортации...", "yellow");
-            return healingTask == null;
+            // Stasis/pull transitions can unload the player entity for several seconds.
+            // Keep checking the exact UUID/name instead of treating a short absence as failure.
+            if (task.targetUnavailableSince == 0L) task.targetUnavailableSince = now;
+            if (now - task.lastTargetLookupAt >= 1000L) {
+                task.lastTargetLookupAt = now;
+                if (now - task.targetUnavailableSince >= 45_000L) {
+                    finishPostRescueHealing(mc, "Спасённый игрок " + task.targetName
+                            + " не появился в мире за 45 секунд. Лечение не подтверждено.");
+                    return healingTask == null;
+                }
+                if (!task.approachAnnounced) {
+                    feedback("Игрок временно недоступен после телепортации. Повторно проверяю его появление каждую секунду...", "yellow");
+                    task.approachAnnounced = true;
+                }
+                for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)
+                        && now - peer.lastHealthQueryAt >= 1000L) {
+                    peer.lastHealthQueryAt = now;
+                    try { peer.connection.writeLine("HEALTH?"); } catch (Exception ignored) { }
+                    break;
+                }
+            }
+            return false;
         }
+        task.targetUnavailableSince = 0L;
+        task.lastTargetLookupAt = now;
+        float reportedHealth = -1.0f;
         float reportedMax = -1.0f;
         boolean connectedDoctorClient = false;
         for (ClientPeer peer : PEERS.values()) if (peer.name.equalsIgnoreCase(task.targetName)) {
             connectedDoctorClient = true;
             if (task.healthQueryStartedAt == 0L) task.healthQueryStartedAt = now;
-            if (peer.lastDoctorHealthAt > 0L && now - peer.lastDoctorHealthAt <= 5000L)
+            if (peer.lastDoctorHealthAt > 0L && now - peer.lastDoctorHealthAt <= 3000L) {
+                reportedHealth = peer.doctorHealth;
                 reportedMax = peer.doctorMaxHealth;
-            if (now - peer.lastHealthQueryAt >= 2000L) {
+            }
+            if (now - peer.lastHealthQueryAt >= 1000L) {
                 peer.lastHealthQueryAt = now;
                 try { peer.connection.writeLine("HEALTH?"); } catch (Exception ignored) { }
             }
             break;
         }
-        // Wait briefly for the rescued Client's own max-HP report before falling
-        // back to the entity attribute visible to the Host.
-        if (connectedDoctorClient && reportedMax <= 0.0f
-                && task.healthQueryStartedAt > 0L && now - task.healthQueryStartedAt < 3500L)
+        // Prefer the rescued Client's live health report: the Host's remote entity
+        // snapshot can lag during dimension/stasis transitions and after splash hits.
+        if (connectedDoctorClient && reportedHealth < 0.0f
+                && task.healthQueryStartedAt > 0L && now - task.healthQueryStartedAt < 5000L)
             return false;
         float maxHealth = reportedMax > 0.0f ? reportedMax : target.getMaxHealth();
         task.lastKnownMaxHealth = maxHealth;
-        float currentTargetHealth = target.getHealth();
+        float currentTargetHealth = reportedHealth >= 0.0f ? reportedHealth : target.getHealth();
         if (task.lastObservedTargetHealth < 0.0f) {
             task.lastObservedTargetHealth = currentTargetHealth;
         } else if (currentTargetHealth > task.lastObservedTargetHealth + 0.1f) {
@@ -7377,7 +7404,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             task.aimSyncTargetUuid = target.getUuid();
             task.aimSyncTicks = 0;
         }
-        if (++task.aimSyncTicks < 2) return false;
+        // Keep the exact target centered for several client ticks so the updated
+        // rotation reaches the server before the splash-potion interaction packet.
+        if (++task.aimSyncTicks < 4) return false;
         // Hold the potion in the main hand for the mode transition, but do not
         // throw until the server has actually confirmed Survival.
         if (!"survival".equals(currentGameModeCommand(host))) {
@@ -7394,7 +7423,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (result.isAccepted()) {
             task.throwsUsed++;
             task.threwPotion = true;
+            task.lastThrowFeedbackAt = now;
             task.nextActionAt = now + 2200L;
+            feedback("Doctor: бросок зелья Регенерации II отправлен в сторону " + task.targetName
+                    + " (" + task.throwsUsed + "/" + postPullHealingMaxThrows + "). Проверяю фактическое изменение HP.", "aqua");
         } else {
             task.nextActionAt = now + 900L;
             if (task.throwsUsed == 0 && now - task.startedAt > 7000L)
@@ -8127,6 +8159,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         int approachReplans;
         final Set<BlockPos> approachBlockedDoors = new HashSet<>();
         boolean approachAnnounced;
+        long approachStartedAt, nextApproachRetryAt, targetUnavailableSince, lastTargetLookupAt;
+        long lastThrowFeedbackAt;
         int creativeCompletionId = -1, creativeSuggestionStage, creativeCandidateIndex;
         long creativeSuggestionsStartedAt;
         final List<String> creativeCommandCandidates = new ArrayList<>();
