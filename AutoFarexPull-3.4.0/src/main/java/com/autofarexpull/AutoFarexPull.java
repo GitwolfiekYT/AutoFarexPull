@@ -284,7 +284,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long reconnectHubSuggestionsStartedAt;
     private static long reconnectHubVerificationDeadline;
     private static String reconnectHubCommandInFlight;
-    private static Vec3d reconnectHubCommandStartPosition;
     private static String reconnectHubCommandStartDimension;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
@@ -2694,7 +2693,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             reconnectHubSuggestionsStartedAt = 0L;
             reconnectHubVerificationDeadline = 0L;
             reconnectHubCommandInFlight = null;
-            reconnectHubCommandStartPosition = null;
             reconnectHubCommandStartDimension = null;
             reconnectHubCompletionId = -1;
             lobbyRouteVerificationStartedAt = 0L;
@@ -2896,7 +2894,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             reconnectHubCommandInFlight = selected;
-            reconnectHubCommandStartPosition = mc.player.getEntityPos();
             reconnectHubCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey().getValue().toString();
             reconnectHubSawLobbyConfirmation = false;
             reconnectHubVerificationDeadline = System.currentTimeMillis() + 12_000L;
@@ -2931,7 +2928,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (hubTransitionConfirmed && !reconnectHubRetryUsed && mc.player.isAlive()
                 && ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) {
             reconnectHubRetryUsed = true;
-            reconnectHubCommandStartPosition = null;
             reconnectHubCommandStartDimension = null;
             reconnectHubSawLobbyConfirmation = false;
             lobbySelectorRouteClickIssued = false;
@@ -2946,7 +2942,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("[Minecraft Reconnect] Подтверждён переход в хаб. Повторно открываю сохранённый селектор — только одна попытка.", "yellow");
             return;
         }
-        reconnectHubCommandStartPosition = null;
         reconnectHubCommandStartDimension = null;
         boolean sameServer = false;
         ServerInfo current = mc.getCurrentServerEntry();
