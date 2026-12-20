@@ -1191,7 +1191,21 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<EnderPearlEntity> nearbyFlight = mc.world.getEntitiesByClass(EnderPearlEntity.class, flightArea, pearl -> true);
             for (EnderPearlEntity inFlight : nearbyFlight) {
                 net.minecraft.entity.Entity owner = inFlight.getOwner();
-                if (owner == null || owner.getUuid().equals(player.getUuid())) return "UNKNOWN";
+                if (owner == null) return "UNKNOWN";
+                if (owner.getUuid().equals(player.getUuid())) {
+                    // Keep the latest observed projectile position while it is outside
+                    // the chamber. If it later disappears, this becomes the saved impact
+                    // estimate shown in the reminder.
+                    localPearlCandidateId = inFlight.getUuid();
+                    localPearlCandidatePos = inFlight.getEntityPos();
+                    return "UNKNOWN";
+                }
+            }
+            if (localPearlCandidatePos != null && localPearlCandidateId != null) {
+                lastPearlStasisPosition = localPearlCandidatePos;
+                lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
+                lastPearlStasisAt = System.currentTimeMillis();
+                savePersistentSettings();
             }
             localPearlCandidateId = null; localPearlCandidatePos = null; localPearlStableSince = 0L;
             localPearlSawDescent = false; localPearlSawBubble = false;
@@ -1783,7 +1797,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (lastPearlStasisPosition != null) {
                         String coords = String.format(Locale.ROOT, "%.2f, %.2f, %.2f",
                                 lastPearlStasisPosition.x, lastPearlStasisPosition.y, lastPearlStasisPosition.z);
-                        feedback("Жемчуг отсутствует в стазис-камере. Последнее подтверждённое положение: "
+                        feedback("Жемчуг отсутствует в стазис-камере. Последнее известное положение: "
                                 + coords + " (" + (lastPearlStasisDimension == null ? "измерение неизвестно" : lastPearlStasisDimension)
                                 + "). Проверь это место и верни жемчуг в камеру.", "red");
                     } else {
