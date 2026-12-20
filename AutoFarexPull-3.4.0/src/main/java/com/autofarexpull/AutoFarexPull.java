@@ -4305,6 +4305,20 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickLobbyHubFallback(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null) return;
+        if (reconnectHubCommandInFlight != null && mc.currentScreen instanceof HandledScreen<?> openedMenu) {
+            reconnectHubCommandInFlight = null;
+            reconnectHubVerificationDeadline = 0L;
+            reconnectHubCommandStartDimension = null;
+            reconnectHubSawLobbyConfirmation = false;
+            lobbySelectorRouteClickIssued = false;
+            lobbyRouteVerificationStartedAt = 0L;
+            lobbyRouteVerificationHandled = false;
+            if (!lobbySelectorDirectMenu) lobbyMenuReopenAttempts = 0;
+            lobbySelectorDirectMenu = true;
+            lobbySelectorMenuDetected = true;
+            inspectLobbySelectorMenu(mc, openedMenu);
+            return;
+        }
         if (reconnectHubSuggestionsPending && System.currentTimeMillis() - reconnectHubSuggestionsStartedAt > 5000L) {
             reconnectHubSuggestionsPending = false;
             reconnectHubCompletionId = -1;
