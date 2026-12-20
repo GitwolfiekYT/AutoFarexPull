@@ -1945,8 +1945,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             // server transfers are handled by Minecraft Reconnect and must retain the
             // small-drift walking path instead of forcing an unnecessary /home.
             if (lastObservedAlive && lastObservedPosition != null && lastObservedDimension != null
-                    && mc.currentScreen instanceof DeathScreen)
+                    && mc.currentScreen instanceof DeathScreen) {
                 homeRecoveryDeathPending = true;
+            } else if (mc.currentScreen instanceof DisconnectedScreen && homeRecoveryActive) {
+                // A network loss interrupts the current /home attempt but is not a failed
+                // recovery cycle. Let Minecraft Reconnect restore the session first.
+                homeRecoveryActive = false;
+                homeRecoveryCommandIssued = false;
+                homeRecoveryCooldownPending = false;
+                homeRecoverySuggestionsPending = false;
+                homeRecoveryCompletionId = -1;
+                homeRecoveryNextActionAt = 0L;
+                locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
+            }
             lastObservedAlive = false;
             return;
         }
