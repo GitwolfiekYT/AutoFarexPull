@@ -5685,6 +5685,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         return player.getAbilities().allowModifyWorld ? "survival" : "adventure";
     }
 
+    private static String creativeRestoreCommand(HealingTask task) {
+        String root = task != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)
+                ? task.creativeCommandUsed : "gamemode";
+        return root + " " + (task == null ? "survival" : task.originalGameModeCommand);
+    }
+
     private static void startPostRescueHealing(String targetName) {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc == null || mc.player == null || targetName == null || targetName.isBlank()) return;
@@ -5906,7 +5912,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (task.creativePhase == 2) {
                 if (countRegenerationTwoSplashPotions(host) > task.potionCountBeforeGive) {
                     if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
-                        mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                        mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                         task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
                         feedback("Зелья получены. Возвращаю исходный режим перед бросками.", "aqua");
                     } else { task.creativePhase = 0; task.creativeProbeAttempted = true; }
@@ -5914,7 +5920,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 if (now - task.creativePhaseStartedAt > 3500L) {
                     if (!task.originalCreativeMode && !currentGameModeCommand(host).equals(task.originalGameModeCommand)) {
-                        mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                        mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                         task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
                     } else {
                         task.creativePhase = 0; task.creativeProbeAttempted = true;
@@ -5929,7 +5935,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     feedback("Исходный игровой режим восстановлен.", "green");
                 } else if (now - task.creativePhaseStartedAt > 1200L && task.creativeRestoreAttempts < 3) {
                     task.creativeRestoreAttempts++; task.creativePhaseStartedAt = now;
-                    mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                    mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                 } else if (now - task.creativePhaseStartedAt > 4500L) {
                     finishPostRescueHealing(mc, "Не удалось подтвердить возврат в исходный игровой режим. Проверьте режим вручную.");
                     return true;
@@ -6100,7 +6106,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (amount <= 0) {
             feedback("Creative разрешён, но в инвентаре нет свободных слотов для зелий. Ничего не выбрасываю.", "yellow");
             if (!task.originalCreativeMode && !currentGameModeCommand(player).equals(task.originalGameModeCommand)) {
-                mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
                 task.creativePhase = 3; task.creativePhaseStartedAt = now; task.creativeRestoreAttempts = 0;
             } else task.creativePhase = 0;
             return;
@@ -6142,7 +6148,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (task.approachNavigation != null) releaseReturnKeys(mc);
             if (task.creativeCommandAttempted && mc.getNetworkHandler() != null
                     && !currentGameModeCommand(mc.player).equals(task.originalGameModeCommand))
-                mc.getNetworkHandler().sendChatCommand("gamemode " + task.originalGameModeCommand);
+                mc.getNetworkHandler().sendChatCommand(creativeRestoreCommand(task));
             if (mc.currentScreen == null && mc.interactionManager != null
                     && mc.player.currentScreenHandler == mc.player.playerScreenHandler
                     && task.swappedHotbarSlot >= 0 && task.lastSwappedInventorySlot >= 9) {
