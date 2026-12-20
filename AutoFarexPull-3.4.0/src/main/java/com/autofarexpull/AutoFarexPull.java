@@ -1517,7 +1517,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             || mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition) >= 256.0;
                     if (!displaced && !homeRecoveryActive) trustedRejoinCheckPending = false;
                     else if (displaced && reconnectStateDetectionEnabled) setMinecraftReconnectState("LOCATION_MISMATCH",
-                            "После переподключения обнаружена другая локация или измерение. Проверяю восстановление; автоматическое взаимодействие с селекторами пока не выполняется.");
+                            "После переподключения обнаружена другая локация или измерение. Проверяю селекторы и безопасный Home Recovery; случайные пункты меню не выбираются.");
                 }
                 tickLobbyRouteVerification(mc);
                 tickLobbyHubFallback(mc);
@@ -3779,7 +3779,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (mc.currentScreen instanceof HandledScreen<?>) {
                 restoreLobbyProbeSlot(mc);
                 rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
-                        "Предмет открыл контейнер-меню; автоматический выбор пункта пока не выполняется.");
+                        "Предмет открыл меню. Проверяю названия серверов и выбираю только единственное совпадение с сохранённым сервером.");
                 lobbySelectorMenuDetected = true;
                 lobbySelectorProbeStartedAt = 0L;
                 return;
