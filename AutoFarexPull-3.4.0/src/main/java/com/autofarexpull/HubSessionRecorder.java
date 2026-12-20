@@ -386,8 +386,9 @@ public final class HubSessionRecorder {
             return;
         }
         if (playbackIndex >= events.size()) {
+            BlockPos hostBlock = new BlockPos(floor(hostX), floor(hostY), floor(hostZ));
             boolean reached = hostDimension != null && hostDimension.equals(dimension(mc))
-                    && mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hostX, hostY, hostZ)) <= 2.25;
+                    && mc.player.getBlockPos().equals(hostBlock);
             if (reached) {
                 stopPlayback(mc, false, "Hub Recovery: Host Anchor достигнут. Воспроизведение завершено.");
             } else if (++playbackEndWaitTicks > 200) {
