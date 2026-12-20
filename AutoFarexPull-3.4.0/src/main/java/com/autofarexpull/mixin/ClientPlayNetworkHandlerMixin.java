@@ -16,6 +16,7 @@ public abstract class ClientPlayNetworkHandlerMixin {
     private void autofarexpull$receiveServerSuggestions(CommandSuggestionsS2CPacket packet, CallbackInfo ci) {
         AutoFarexPull.onServerHomeRecoverySuggestions(packet.id(), packet.getSuggestions());
         AutoFarexPull.onServerReconnectHubSuggestions(packet.id(), packet.getSuggestions());
+        AutoFarexPull.onServerCreativeSuggestions(packet.id(), packet.getSuggestions());
     }
 
     @Inject(method = "onBlockBreakingProgress", at = @At("HEAD"))
