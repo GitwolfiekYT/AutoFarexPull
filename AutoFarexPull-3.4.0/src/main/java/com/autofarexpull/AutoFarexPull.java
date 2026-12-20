@@ -191,6 +191,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static float lastAfkYaw, lastAfkPitch;
     private static boolean afkActivityBaselineReady;
     private static HealingTask healingTask;
+    private static DoctorPreparation doctorPreparation;
     private static volatile String lastDoctorResult, doctorLastRescuedOwner;
     private static volatile BlockPos doctorLastRescuedPos;
     private static volatile long doctorDuplicateBlockUntil;
@@ -691,6 +692,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             hostAnchorDimension = mc.world.getRegistryKey();
                         }
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
+                        startDoctorPreparation(mc);
                     }
                 });
                 startDiscoveryResponder();
@@ -1918,6 +1920,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             abortReturn(mc);
         tickRescueNavigation(mc);
         tickPendingHealingModeRestore(mc);
+        tickDoctorPreparation(mc);
         if (healingTask == null && !hubReplayActive && !hubRecording && !hubRecoveryTriggered) {
             tickHomeRecovery(mc);
             trackHomeRecoveryTrigger(mc);
@@ -2039,7 +2042,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else sendClient("ESCAPE");
             }
         }
-        if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null
+        if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null && doctorPreparation == null
                 && !hubReplayActive && !hubRecoveryTriggered && !forcedAnchorReturnPending
                 && !returningToAnchor && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
@@ -6247,6 +6250,37 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static void refreshRescueAccessGoals(MinecraftClient mc, RescueNavigation nav) {
+        if (mc == null || mc.world == null || nav == null) return;
+        List<BlockPos> refreshed = new ArrayList<>();
+        BlockPos target = nav.request.pos;
+        for (Direction direction : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+            for (int dy : new int[]{0, 1, -1}) {
+                BlockPos candidate = target.offset(direction).add(0, dy, 0);
+                if (canStandAt(mc.world, candidate) && !refreshed.contains(candidate)) refreshed.add(candidate.toImmutable());
+            }
+        }
+        nav.goals = refreshed;
+    }
+
+    /** Retry against the live world for several seconds; stasis chambers can change collision after teleport. */
+    private static boolean retryRescuePath(MinecraftClient mc, RescueNavigation nav) {
+        if (mc == null || mc.player == null || mc.world == null || nav == null) return false;
+        long now = System.currentTimeMillis();
+        if (now < nav.nextPathRetryAt) return true;
+        if (nav.pathRetryAttempts >= 12) return false;
+        nav.pathRetryAttempts++;
+        nav.nextPathRetryAt = now + 350L;
+        refreshRescueAccessGoals(mc, nav);
+        nav.rejectedAccessGoals.clear();
+        if (planNextRescueAccess(mc, nav)) {
+            nav.pathRetryAttempts = 0;
+            nav.nextPathRetryAt = 0L;
+            feedback("Мир вокруг точки спасения изменился. Повторная проверка нашла безопасный маршрут.", "green");
+        }
+        return true;
+    }
+
     private static boolean planNextRescueAccess(MinecraftClient mc, RescueNavigation nav) {
         ClientPlayerEntity player = mc.player;
         if (player == null || mc.world == null) return false;
@@ -6380,16 +6414,22 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         BlockState targetState = mc.world.getBlockState(nav.request.pos);
         if (!isValidStasisBlock(targetState)) {
-            abortRescueNavigation(mc, "Точка спасения больше не является люком, кнопкой или рычагом.");
+            if (nav.invalidTargetSince == 0L) nav.invalidTargetSince = System.currentTimeMillis();
+            if (System.currentTimeMillis() - nav.invalidTargetSince < 2500L) {
+                if (retryRescuePath(mc, nav)) return;
+            }
+            abortRescueNavigation(mc, "Точка спасения не восстановилась после повторной проверки: блок больше не является люком, кнопкой или рычагом.");
             return;
         }
+        nav.invalidTargetSince = 0L;
         // Interact only after physically reaching the selected access position.
         // Never repeat a rejected click from the same side on consecutive ticks.
         if (tryRescueInteractionAtAccess(mc, nav)) return;
         if (nav.path.isEmpty() || nav.pathIndex >= nav.path.size()) {
             if (tryBreakRescueObstruction(mc, nav.request.pos, 4.5f)) return;
             if (!planNextRescueAccess(mc, nav)) {
-                abortRescueNavigation(mc, "Не удалось найти другой безопасный подход к точке спасения.");
+                if (retryRescuePath(mc, nav)) return;
+                abortRescueNavigation(mc, "После повторных проверок не удалось найти безопасный подход к точке спасения.");
                 return;
             }
             if (tryRescueInteractionAtAccess(mc, nav)) return;
@@ -6417,7 +6457,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 replanned = findRescuePath(mc.world, player, player.getBlockPos(), alternateGoals, nav.blockedDoors);
             }
             if (replanned.isEmpty()) {
-                abortRescueNavigation(mc, "Farex застрял: после повторного поиска безопасный маршрут не найден.");
+                if (retryRescuePath(mc, nav)) return;
+                abortRescueNavigation(mc, "Farex застрял: после повторных проверок безопасный маршрут не найден.");
                 return;
             }
             nav.path = replanned;
@@ -6450,8 +6491,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .filter(goal -> !nav.rejectedAccessGoals.contains(goal)).toList();
                 nav.path = findRescuePath(mc.world, player, player.getBlockPos(), availableGoals, nav.blockedDoors);
                 nav.pathIndex = nav.path.size() > 1 ? 1 : 0;
-                if (nav.path.isEmpty()) abortRescueNavigation(mc, "Путь заблокирован, а безопасный обход не найден.");
-                else {
+                if (nav.path.isEmpty()) {
+                    if (!retryRescuePath(mc, nav))
+                        abortRescueNavigation(mc, "Путь заблокирован, а после повторных проверок безопасный обход не найден.");
+                } else {
+                    nav.pathRetryAttempts = 0;
+                    nav.nextPathRetryAt = 0L;
                     nav.activeAccessGoal = nav.path.get(nav.path.size() - 1).toImmutable();
                     nav.waitingForAimSync = false;
                     nav.aimSyncTicks = 0;
@@ -6749,6 +6794,160 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.interactionManager.clickSlot(syncId, inventoryIndexToHandlerSlot(destination), 0, SlotActionType.PICKUP, player);
         lastSmartInventoryAction = System.currentTimeMillis();
         return player.getInventory().getStack(selected).isEmpty();
+    }
+
+    private static void startDoctorPreparation(MinecraftClient mc) {
+        if (!HOST_RUNNING.get() || mc == null || mc.player == null || mc.world == null
+                || mc.getNetworkHandler() == null) return;
+        String serverHash = pearlServerFingerprint(mc);
+        if (doctorPreparation != null && Objects.equals(doctorPreparation.serverHash, serverHash)) return;
+        DoctorPreparation prep = new DoctorPreparation(serverHash);
+        String currentMode = currentGameModeCommand(mc.player);
+        if ("creative".equals(currentMode)) {
+            prep.targets.add("survival");
+            prep.targets.add("creative");
+        } else {
+            prep.targets.add("creative");
+            prep.targets.add("survival");
+            prep.targets.add("creative");
+        }
+        doctorPreparation = prep;
+        feedback("Doctor: заранее проверяю команды GM1 и GM0 для этого сервера. После проверки останусь в Creative и пополню Regeneration II.", "aqua");
+    }
+
+    private static List<String> doctorModeCandidates(String mode, String serverHash) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        if ("creative".equals(mode)) {
+            if (creativeModeCommandHint != null && Objects.equals(creativeModeCommandHintServerHash, serverHash))
+                candidates.add(creativeModeCommandHint);
+            if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
+                    && Objects.equals(creativeCommandHintServerHash, serverHash)) {
+                candidates.add(creativeCommandHint + " creative");
+                candidates.add(creativeCommandHint + " 1");
+            }
+            candidates.add("gamemode creative");
+            candidates.add("gamemode 1");
+            candidates.add("gm creative");
+            candidates.add("gm 1");
+        } else {
+            if (survivalCommandHint != null && Objects.equals(survivalCommandHintServerHash, serverHash))
+                candidates.add(survivalCommandHint);
+            if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
+                    && Objects.equals(creativeCommandHintServerHash, serverHash)) {
+                candidates.add(creativeCommandHint + " 0");
+                candidates.add(creativeCommandHint + " survival");
+            }
+            candidates.add("gamemode 0");
+            candidates.add("gamemode survival");
+            candidates.add("gm 0");
+            candidates.add("gm survival");
+        }
+        return new ArrayList<>(candidates);
+    }
+
+    private static void tickDoctorPreparation(MinecraftClient mc) {
+        DoctorPreparation prep = doctorPreparation;
+        if (prep == null) return;
+        if (!HOST_RUNNING.get() || mc == null || mc.player == null || mc.world == null
+                || mc.getNetworkHandler() == null) return;
+        if (!Objects.equals(prep.serverHash, pearlServerFingerprint(mc))) {
+            doctorPreparation = null;
+            feedback("Doctor: предварительная проверка отменена — сервер изменился.", "yellow");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        ClientPlayerEntity player = mc.player;
+
+        if (prep.refillStarted) {
+            if (countStrongRegenerationSplashPotions(player) > prep.potionsBeforeGive) {
+                doctorPreparation = null;
+                feedback("Doctor готов: Farex остаётся в Creative, запас взрывной Регенерации II пополнен.", "green");
+            } else if (now - prep.refillStartedAt > 4000L) {
+                doctorPreparation = null;
+                feedback("Doctor: Creative подтверждён, но сервер не подтвердил выдачу Regeneration II. Лечение не будет притворяться успешным.", "red");
+            }
+            return;
+        }
+
+        if (prep.targetMode == null) {
+            if (prep.targetIndex >= prep.targets.size()) {
+                if (!player.isCreative()) {
+                    prep.targetMode = "creative";
+                    prep.candidates = doctorModeCandidates("creative", prep.serverHash);
+                    prep.candidateIndex = 0;
+                    prep.lastCommand = null;
+                } else {
+                    int emptySlots = 0;
+                    for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++)
+                        if (player.getInventory().getStack(slot).isEmpty()) emptySlots++;
+                    int amount = Math.min(postPullCreativeRefillCount, Math.max(0, emptySlots - 1));
+                    if (amount <= 0) {
+                        doctorPreparation = null;
+                        feedback("Doctor: Creative подтверждён, но нет свободных слотов для запаса Regeneration II.", "yellow");
+                        return;
+                    }
+                    prep.potionsBeforeGive = countStrongRegenerationSplashPotions(player);
+                    prep.refillStartedAt = now;
+                    prep.refillStarted = true;
+                    mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:96000}]}] " + amount);
+                    feedback("Doctor: заполняю запас взрывной Регенерации II с увеличенной длительностью (" + amount + " шт.).", "aqua");
+                    return;
+                }
+            } else {
+                prep.targetMode = prep.targets.get(prep.targetIndex);
+                prep.candidates = doctorModeCandidates(prep.targetMode, prep.serverHash);
+                prep.candidateIndex = 0;
+                prep.lastCommand = null;
+                prep.nextAttemptAt = 0L;
+            }
+        }
+
+        if (prep.targetMode == null) return;
+        if (prep.lastCommand != null && prep.targetMode.equals(currentGameModeCommand(player))) {
+            String root = prep.lastCommand.contains(" ")
+                    ? prep.lastCommand.substring(0, prep.lastCommand.indexOf(' ')) : prep.lastCommand;
+            if ("creative".equals(prep.targetMode)) {
+                creativeCommandHint = root;
+                creativeCommandHintServerHash = prep.serverHash;
+                creativeModeCommandHint = prep.lastCommand;
+                creativeModeCommandHintServerHash = prep.serverHash;
+                creativeModePreviouslyObserved = true;
+                creativeModeKnownServerHash = prep.serverHash;
+                feedback("Doctor: команда GM1 подтверждена: /" + prep.lastCommand, "green");
+            } else {
+                survivalCommandHint = prep.lastCommand;
+                survivalCommandHintServerHash = prep.serverHash;
+                creativeCommandHint = root;
+                creativeCommandHintServerHash = prep.serverHash;
+                feedback("Doctor: команда GM0 подтверждена: /" + prep.lastCommand, "green");
+            }
+            savePersistentSettings();
+            publishCreativeCommandHint(root);
+            prep.targetIndex++;
+            prep.targetMode = null;
+            prep.lastCommand = null;
+            prep.candidates = List.of();
+            prep.candidateIndex = 0;
+            prep.nextAttemptAt = now + 500L;
+            return;
+        }
+        if (now < prep.nextAttemptAt) return;
+        if (prep.candidateIndex >= prep.candidates.size()) {
+            String failedMode = prep.targetMode;
+            feedback("Doctor: не удалось подтвердить команду режима " + failedMode + ". Перехожу к следующей проверке.", "yellow");
+            prep.targetIndex++;
+            prep.targetMode = null;
+            prep.lastCommand = null;
+            prep.candidates = List.of();
+            prep.candidateIndex = 0;
+            prep.nextAttemptAt = now + 500L;
+            return;
+        }
+        String command = prep.candidates.get(prep.candidateIndex++);
+        prep.lastCommand = command;
+        prep.nextAttemptAt = now + 1400L;
+        mc.getNetworkHandler().sendChatCommand(command);
+        feedback("Doctor проверяет /" + command + "...", "aqua");
     }
 
     private static void startPostRescueHealing(String targetName) {
@@ -7345,13 +7544,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         task.potionCountBeforeGive = countRegenerationThrowPotions(player);
-        int instantHealthAmount = Math.max(1, amount / 2);
-        int regenerationAmount = Math.max(0, amount - instantHealthAmount);
-        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_healing\"}] " + instantHealthAmount);
-        if (regenerationAmount > 0)
-            mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={potion:\"minecraft:strong_regeneration\"}] " + regenerationAmount);
+        mc.getNetworkHandler().sendChatCommand("give @s minecraft:splash_potion[minecraft:potion_contents={custom_effects:[{id:\"minecraft:regeneration\",amplifier:1,duration:96000}]}] " + amount);
         task.creativePhase = 2; task.creativePhaseStartedAt = now;
-        feedback("Запрашиваю взрывные зелья Лечения II и Регенерации II...", "aqua");
+        feedback("Запрашиваю взрывные зелья Регенерации II с увеличенной длительностью...", "aqua");
+    }
+
+    private static int countStrongRegenerationSplashPotions(ClientPlayerEntity player) {
+        if (player == null) return 0;
+        int total = 0;
+        for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
+            ItemStack stack = player.getInventory().getStack(slot);
+            if (isDoctorThrowPotion(stack)) total += stack.getCount();
+        }
+        return total;
     }
 
     private static boolean isDoctorThrowPotion(ItemStack stack) {
@@ -7359,10 +7564,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
         if (contents == null) return false;
         for (StatusEffectInstance effect : contents.getEffects()) {
-            boolean strongHealing = effect.getAmplifier() >= 1
-                    && (effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
-                    || effect.getEffectType().equals(StatusEffects.REGENERATION));
-            if (strongHealing) return true;
+            if (effect.getEffectType().equals(StatusEffects.REGENERATION) && effect.getAmplifier() >= 1)
+                return true;
         }
         return false;
     }
@@ -7377,27 +7580,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static int findRegenerationThrowPotion(ClientPlayerEntity player) {
-        // Instant Health II is preferred for immediate recovery; Regeneration II
-        // remains a supported fallback. Only splash variants are thrown.
-        int regenerationFallback = -1;
+        // Doctor uses only splash Regeneration II; Instant Health and weaker variants
+        // are deliberately excluded so every throw follows the configured treatment.
         for (int slot = 0; slot < Math.min(36, player.getInventory().size()); slot++) {
-            ItemStack stack = player.getInventory().getStack(slot);
-            if (!isDoctorThrowPotion(stack)) continue;
-            PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
-            boolean hasStrongHealing = false;
-            if (contents != null) {
-                for (StatusEffectInstance effect : contents.getEffects()) {
-                    if (effect.getEffectType().equals(StatusEffects.INSTANT_HEALTH)
-                            && effect.getAmplifier() >= 1) {
-                        hasStrongHealing = true;
-                        break;
-                    }
-                }
-            }
-            if (hasStrongHealing) return slot;
-            if (regenerationFallback < 0) regenerationFallback = slot;
+            if (isDoctorThrowPotion(player.getInventory().getStack(slot))) return slot;
         }
-        return regenerationFallback;
+        return -1;
     }
 
     private static void finishPostRescueHealing(MinecraftClient mc, String message) {
@@ -7789,7 +7977,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final BlockPos originBlock;
         final RegistryKey<World> dimension;
         final float savedYaw, savedPitch;
-        final List<BlockPos> goals;
+        List<BlockPos> goals;
         boolean stayAtAccess;
         final long startedAt = System.currentTimeMillis();
         List<BlockPos> path;
@@ -7811,11 +7999,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         Vec3d lastProgressPosition;
         int stuckTicks;
         int stuckReplans;
+        int pathRetryAttempts;
+        long nextPathRetryAt;
+        long invalidTargetSince;
         RescueNavigation(RescueRequest request, Vec3d origin, BlockPos originBlock, RegistryKey<World> dimension,
                          float savedYaw, float savedPitch, List<BlockPos> goals, List<BlockPos> path, boolean stayAtAccess) {
             this.request = request; this.origin = origin; this.originBlock = originBlock; this.dimension = dimension;
             this.savedYaw = savedYaw; this.savedPitch = savedPitch; this.goals = List.copyOf(goals);
             this.path = path; this.pathIndex = path.size() > 1 ? 1 : 0; this.stayAtAccess = stayAtAccess;
+            this.goals = new ArrayList<>(goals);
             this.lastProgressPosition = origin;
         }
     }
@@ -7878,6 +8070,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean sameInput(HubAction o){return o!=null&&menuSlot==-1&&o.menuSlot==-1&&Float.compare(yaw,o.yaw)==0&&Float.compare(pitch,o.pitch)==0
                 &&selectedSlot==o.selectedSlot&&Objects.equals(heldItemId,o.heldItemId)&&forward==o.forward&&back==o.back&&left==o.left
                 &&right==o.right&&jump==o.jump&&sneak==o.sneak&&sprint==o.sprint&&use==o.use&&attack==o.attack;}
+    }
+
+    private static final class DoctorPreparation {
+        final String serverHash;
+        final List<String> targets = new ArrayList<>();
+        int targetIndex, candidateIndex, potionsBeforeGive;
+        String targetMode, lastCommand;
+        List<String> candidates = List.of();
+        long nextAttemptAt, refillStartedAt;
+        boolean refillStarted;
+        DoctorPreparation(String serverHash) { this.serverHash = serverHash; }
     }
 
     private static final class HealingTask {
