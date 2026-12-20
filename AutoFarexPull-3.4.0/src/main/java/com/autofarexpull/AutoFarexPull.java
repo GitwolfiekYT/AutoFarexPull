@@ -5789,6 +5789,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
                     .dimensions(width / 2 + (HOST_RUNNING.get() ? 54 : -50), height - 28, 100, 20).build());
             requestSharedRescueHistory();
+            lastRefreshAt = System.currentTimeMillis();
         }
 
         @Override public void tick() {
