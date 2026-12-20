@@ -1834,6 +1834,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                         startHubHomeFallback(mc);
                         return;
                     }
+                    if (recoveryDecision == 0 && HubSessionRecorder.hasHostAnchor()) {
+                        HubSessionRecorder.suppressLegacyRecoveryForConnection();
+                        return;
+                    }
                 }
                 if (HOST_RUNNING.get() && HubSessionRecorder.legacyRecoverySuppressed()) return;
                 boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
