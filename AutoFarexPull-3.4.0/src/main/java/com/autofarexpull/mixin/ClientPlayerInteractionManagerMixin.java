@@ -19,6 +19,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ClientPlayerInteractionManager.class)
 public abstract class ClientPlayerInteractionManagerMixin {
+    @Inject(method = "clickButton", at = @At("HEAD"))
+    private void autofarexpull$recordButtonClick(int syncId, int buttonId, CallbackInfo ci) {
+        HubSessionRecorder.recordButtonClick(syncId, buttonId);
+    }
+
     @Inject(method = "clickSlot", at = @At("HEAD"))
     private void autofarexpull$recordSlotClick(int syncId, int slotId, int button,
                                                SlotActionType actionType, PlayerEntity player,
