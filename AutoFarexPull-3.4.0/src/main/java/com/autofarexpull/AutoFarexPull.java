@@ -2160,7 +2160,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             Arrays.fill(previousArmorStacks, ItemStack.EMPTY);
         }
         else checkArmorBreakRescue(player);
-        if (autoEnabled && !remoteRescueHold && player != null && player.isAlive()
+        if (autoEnabled && !remoteRescueHold && healingTask == null && rescueNavigation == null
+                && RESCUE_QUEUE.isEmpty() && player != null && player.isAlive()
                 && !player.isCreative() && !player.isSpectator()) {
             boolean handTotem = player.getMainHandStack().isOf(Items.TOTEM_OF_UNDYING) || player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING);
             int total = 0; for (int i = 0; i < player.getInventory().size(); i++) { ItemStack s = player.getInventory().getStack(i); if (s.isOf(Items.TOTEM_OF_UNDYING)) total += s.getCount(); }
@@ -7468,10 +7469,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishPostRescueHealing(mc, task.stopAfterScreenCloseMessage);
             return healingTask == null;
         }
+        boolean treatmentTimedOut = task.treatmentStartedAt > 0L
+                && now - task.treatmentStartedAt > postPullHealingTimeoutMillis;
+        boolean approachTimedOut = task.approachStartedAt > 0L
+                && now - task.approachStartedAt > 90_000L;
         if (!task.postHealingRefillInProgress
-                && (now - task.startedAt > postPullHealingTimeoutMillis || task.throwsUsed >= postPullHealingMaxThrows)) {
+                && (treatmentTimedOut || approachTimedOut || task.throwsUsed >= postPullHealingMaxThrows)) {
             task.allowPostHealingRefill = task.threwPotion && !task.postHealingRefillInProgress;
-            String stopMessage = "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
+            String stopMessage = approachTimedOut
+                    ? "Doctor остановлен: за 90 секунд не удалось безопасно подойти к " + task.targetName + "."
+                    : "Лечение " + task.targetName + " остановлено по лимиту времени/зелий.";
             if (mc.currentScreen != null || host.currentScreenHandler != host.playerScreenHandler) {
                 task.stopAfterScreenCloseMessage = stopMessage;
                 if ((task.creativeCommandAttempted || task.survivalModeSwitchAttempted) && mc.getNetworkHandler() != null
@@ -7547,6 +7554,14 @@ public final class AutoFarexPull implements ClientModInitializer {
         boolean selfHealing = target.getUuid().equals(host.getUuid());
         double distance = selfHealing ? 0.0 : host.getEntityPos().distanceTo(target.getEntityPos());
         boolean clearShot = selfHealing || canSeePlayerFrom(mc.world, host, host.getBlockPos(), target);
+        if (selfHealing || (distance <= 6.5 && clearShot)) {
+            if (task.treatmentStartedAt == 0L) {
+                task.treatmentStartedAt = now;
+                feedback("Doctor: цель в зоне лечения. Проверяю эффект регенерации и запас зелий.", "aqua");
+            }
+        } else if (task.approachStartedAt == 0L) {
+            task.approachStartedAt = now;
+        }
         if (!selfHealing && (distance > 6.5 || !clearShot)) {
             if (tickHealingApproach(mc, task, target, now)) return healingTask == null;
         } else {
@@ -7623,6 +7638,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else task.creativePhase = 0;
                 return healingTask == null;
             }
+        }
+        StatusEffectInstance activeRegeneration = target.getStatusEffect(StatusEffects.REGENERATION);
+        if (activeRegeneration != null && activeRegeneration.getAmplifier() >= 1
+                && activeRegeneration.getDuration() > 0) {
+            // Let the current Regeneration II potion finish. Re-throwing too early
+            // refreshes the effect and can prevent its healing ticks from completing.
+            task.nextActionAt = now + 500L;
+            return false;
         }
         int potionSlot = findRegenerationTwoSplashPotion(host);
         if (potionSlot < 0 && postPullCreativeRefillEnabled && !task.creativeProbeAttempted) {
@@ -7891,6 +7914,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
+        if (task != null) lastAutoPull = System.nanoTime();
         healingTask = null;
         if (task != null && mc != null) {
             if (mc.player != null && task.approachNavigation != null) releaseReturnKeys(mc);
@@ -8371,6 +8395,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         int throwsUsed;
         boolean threwPotion;
+        long treatmentStartedAt, approachStartedAt;
         HealingTask(String targetName, UUID targetUuid, ClientPlayerEntity player) {
             this.targetName = targetName;
             this.targetUuid = targetUuid;
