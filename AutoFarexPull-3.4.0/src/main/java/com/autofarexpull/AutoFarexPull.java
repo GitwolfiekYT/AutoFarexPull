@@ -1874,7 +1874,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static boolean hasTrustedRecoveryHome() {
-        return hasTrustedRecoveryHome()
+        return preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()
                 && !preferredRecoveryHome.matches("\\d+");
     }
 
