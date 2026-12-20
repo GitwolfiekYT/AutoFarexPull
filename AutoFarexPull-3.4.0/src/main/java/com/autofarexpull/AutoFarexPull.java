@@ -6230,7 +6230,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         final String queryId, peerName, scopeHash, serverHash, dimension, sourceStatus;
         final BlockPos stasis;
         final Vec3d candidate;
-        final long sourcePearlAt, startedAt;
+        final long startedAt;
         final Set<String> expectedRooms;
         volatile String chosenRoom;
         PearlObserverQuery(String queryId, String peerName, String scopeHash, String serverHash, String dimension,
