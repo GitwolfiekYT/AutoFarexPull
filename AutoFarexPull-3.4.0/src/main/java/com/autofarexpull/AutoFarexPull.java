@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.DoorBlock;
@@ -259,32 +260,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autoResumeClient = true;
     private static volatile boolean autoReconnectMinecraftEnabled = true;
     private static volatile boolean reconnectStateDetectionEnabled = true;
-    private static volatile boolean lobbySelectorDiscoveryEnabled = true;
-    private static String lastLobbySelectorSignature = "";
-    private static long lastLobbySelectorScanAt;
-    private static volatile String rememberedLobbySelectorItemId, rememberedLobbySelectorName;
-    private static volatile int rememberedLobbySelectorSlot = -1;
-    private static final Set<String> lobbySelectorTried = ConcurrentHashMap.newKeySet();
-    private static long lobbySelectorProbeStartedAt, lobbySelectorNextProbeAt;
-    private static int lobbySelectorProbeSlot = -1, lobbySelectorProbeOriginalSlot = -1;
-    private static int lobbySelectorProbeHotbarSlot = -1;
-    private static boolean lobbySelectorProbeSwapped;
-    private static String lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeDimension;
-    private static Vec3d lobbySelectorProbePosition;
-    private static boolean lobbySelectorMenuDetected;
-    private static String inspectedLobbyMenuSignature = "";
-    private static String lobbyMenuEntryCurrentKey;
-    private static boolean lobbyMenuEntryCurrentExact;
-    private static boolean lobbySelectorRetryPending, lobbySelectorDirectMenu;
-    private static int lobbyMenuReopenAttempts;
-    private static boolean lobbySelectorRouteClickIssued;
-    private static long lobbySelectorRouteClickAt;
-    private static long lobbyRouteVerificationStartedAt;
-    private static boolean lobbyRouteVerificationHandled;
-    private static String rememberedLobbyRouteLabel, rememberedLobbyRouteMenuTitle, rememberedLobbyRouteServerAddress;
-    private static int rememberedLobbyRouteSlot = -1;
-    private static String pendingLobbyRouteLabel, pendingLobbyRouteMenuTitle;
-    private static int pendingLobbyRouteSlot = -1;
     private static volatile String minecraftReconnectState = "CONNECTED";
     private static long lastReconnectStateNoticeAt;
     private static volatile String lastMinecraftServerAddress, lastMinecraftServerName;
@@ -300,6 +275,12 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String savedClientRoom, savedClientLogin, savedClientPassword, savedClientRelay;
     private static volatile String savedClientMode = "RELAY", savedClientAddress;
     private static volatile long reconnectGeneration;
+    private static final List<HubAction> hubRoute = new ArrayList<>();
+    private static volatile String hubRouteServerAddress, hubSpawnDimension, hubTargetDimension;
+    private static volatile double hubSpawnX, hubSpawnY, hubSpawnZ, hubTargetX, hubTargetY, hubTargetZ;
+    private static volatile boolean hubRecording, hubRouteFinalized, hubReplayActive, hubRecoveryTriggered;
+    private static int hubReplayIndex, hubReplayTicksLeft;
+    private static long hubReplayWaitStartedAt;
     private static long sessionRestoreStartedAt;
     private static long hostWorldMissingSince;
     private static boolean hostWorldMissingNoticeSent;
@@ -342,16 +323,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long homeRecoveryGeneration;
     private static int commandCompletionSequence;
     private static int homeRecoveryCompletionId = -1;
-    private static int reconnectHubCompletionId = -1;
-    private static boolean reconnectHubSuggestionsPending;
-    private static boolean reconnectHubFallbackAttempted;
-    private static int reconnectHubCommandAttempts;
-    private static boolean reconnectHubRetryUsed;
-    private static boolean reconnectHubSawLobbyConfirmation;
-    private static long reconnectHubSuggestionsStartedAt;
-    private static long reconnectHubVerificationDeadline;
-    private static String reconnectHubCommandInFlight;
-    private static String reconnectHubCommandStartDimension;
     private static boolean homeRecoveryCommandIssued;
     private static boolean homeRecoveryTabFallbackRequested;
     private static Vec3d homeRecoveryTarget;
@@ -373,10 +344,15 @@ public final class AutoFarexPull implements ClientModInitializer {
     @Override public void onInitializeClient() {
         loadRelayConfig();
         loadPersistentSettings();
+        loadHubRoute();
         loadSquadCache();
         loadHomeCooldownCache();
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            ScreenMouseEvents.afterMouseClick(screen).register((clickedScreen, context, consumed) -> {
+                if (!consumed) recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button());
+                return false;
+            });
             if (screen instanceof AccessibilityOptionsScreen) {
                 Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Настройки"),
                         button -> client.setScreen(new RelaySettingsScreen(screen)))
@@ -653,7 +629,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         disconnect();
         localLogin = currentPlayerName(); localPassword = password;
         savedRole = "HOST"; savedHostLogin = localLogin; savedHostPassword = password;
-        if (captureProfile) saveHostWorldProfile(MinecraftClient.getInstance());
+        if (captureProfile) {
+            saveHostWorldProfile(MinecraftClient.getInstance());
+            finalizeHubRoute(MinecraftClient.getInstance());
+        }
         savePersistentSettings();
         Thread t = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
@@ -1744,89 +1723,40 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
-    private static void tickMinecraftReconnect(MinecraftClient mc) {
+        private static void tickMinecraftReconnect(MinecraftClient mc) {
         if (mc == null) return;
         if (mc.player != null && mc.world != null && !mc.isInSingleplayer()) {
             ServerInfo current = mc.getCurrentServerEntry();
-            if (current != null && current.address != null && !current.address.isBlank() && ServerAddress.isValid(current.address)) {
-                if (!current.address.equals(lastMinecraftServerAddress) || !Objects.equals(current.name, lastMinecraftServerName)) {
-                    lastMinecraftServerAddress = current.address;
-                    lastMinecraftServerName = current.name == null || current.name.isBlank() ? current.address : current.name;
+            if (current != null && current.address != null && !current.address.isBlank()
+                    && ServerAddress.isValid(current.address)) {
+                String address = current.address.trim().toLowerCase(Locale.ROOT);
+                if (!address.equalsIgnoreCase(lastMinecraftServerAddress)
+                        || !Objects.equals(current.name, lastMinecraftServerName)) {
+                    lastMinecraftServerAddress = address;
+                    lastMinecraftServerName = current.name == null || current.name.isBlank() ? address : current.name;
                     savePersistentSettings();
                 }
-                String currentDimension = mc.world.getRegistryKey().getValue().toString();
-                boolean sameTrustedServer = lastTrustedServerAddress != null && current.address.equalsIgnoreCase(lastTrustedServerAddress);
-                if (!sameTrustedServer) trustedRejoinCheckPending = false;
-                // Lobby/server recovery is a Host responsibility. A Client session must
-                // never probe inventory items or drive server-selector GUIs on its own.
-                if (HOST_RUNNING.get() && sameTrustedServer && lastTrustedDimension != null && !lastObservedAlive) {
-                    Identifier trustedDimensionId = Identifier.tryParse(lastTrustedDimension);
-                    if (trustedDimensionId != null) {
-                        lastObservedPosition = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
-                        lastObservedDimension = RegistryKey.of(RegistryKeys.WORLD, trustedDimensionId);
-                        lastObservedAlive = true;
-                        trustedRejoinCheckPending = true;
-                    }
-                }
-                if (HOST_RUNNING.get() && trustedRejoinCheckPending && lastObservedPosition != null) {
-                    double distanceSquared = mc.player.getEntityPos().squaredDistanceTo(lastObservedPosition);
-                    boolean sameDimension = Objects.equals(lastTrustedDimension, currentDimension);
-                    boolean displaced = !sameDimension || distanceSquared > 1.0;
-                    if (!displaced && !homeRecoveryActive) {
-                        trustedRejoinCheckPending = false;
-                        if ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                            setMinecraftReconnectState("CONNECTED", "Farex вернулся на сохранённые координаты. Обычные системы инвентаря снова разрешены.");
-                    } else if (displaced && reconnectStateDetectionEnabled) {
-                        boolean lobbyWasDetected = "LOBBY".equals(minecraftReconnectState);
-                        if (!lobbyWasDetected) setMinecraftReconnectState("LOCATION_MISMATCH",
-                                "После переподключения обнаружено смещение от последней доверенной позиции. Проверяю безопасный возврат.");
-                        boolean walkableDrift = sameDimension
-                                && Math.abs(mc.player.getX() - lastObservedPosition.x) <= 24.0
-                                && Math.abs(mc.player.getZ() - lastObservedPosition.z) <= 24.0
-                                && Math.abs(mc.player.getY() - lastObservedPosition.y) <= 6.0;
-                        if (walkableDrift && mc.currentScreen == null && !homeRecoveryActive) {
-                            // Keep trustedRejoinCheckPending set so the displaced spawn
-                            // cannot overwrite the saved anchor before Farex walks back.
-                            hostAnchor = lastObservedPosition;
-                            hostAnchorDimension = lastObservedDimension;
-                            feedback("Небольшое смещение после переподключения. Возвращаюсь пешком к сохранённым XYZ.", "yellow");
-                        } else if (!walkableDrift && mc.currentScreen == null && !homeRecoveryActive && !lobbyWasDetected) {
-                            startHomeRecovery(mc, lastObservedPosition, lastObservedDimension);
-                        }
-                    }
-                }
-                if (HOST_RUNNING.get()) {
-                    tickLobbyRouteVerification(mc);
-                    tickLobbyHubFallback(mc);
-                    boolean lobbyState = "LOBBY".equals(minecraftReconnectState);
-                    boolean mismatchNeedsSelector = "LOCATION_MISMATCH".equals(minecraftReconnectState)
-                            && (!sameTrustedServer || !Objects.equals(lastTrustedDimension, currentDimension)
-                            || lobbySelectorRetryPending || lobbySelectorMenuDetected);
-                    if ((lobbyState || mismatchNeedsSelector)
-                            && lobbySelectorDiscoveryEnabled && lobbyRouteVerificationStartedAt == 0L
-                            && reconnectHubCommandInFlight == null && !reconnectHubSuggestionsPending)
-                        tickLobbySelectorDiscovery(mc);
-                }
+                if (!HOST_RUNNING.get()) tickHubRecorder(mc, current);
+                else tickHubRecovery(mc, current);
                 boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
                         || hostAnchorDimension.equals(mc.world.getRegistryKey())
                         && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
                 boolean stableTrustedPosition = (mc.player.isOnGround() || mc.player.isTouchingWater())
                         && !mc.player.hasVehicle() && canStandAt(mc.world, mc.player.getBlockPos())
-                        && atHostAnchor && !returningToAnchor && rescueNavigation == null && healingTask == null;
+                        && atHostAnchor && !returningToAnchor && rescueNavigation == null
+                        && healingTask == null && !hubReplayActive && !hubRecoveryTriggered;
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive() && stableTrustedPosition) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
-                    boolean locationChanged = !Objects.equals(lastTrustedServerAddress, current.address)
-                            || !Objects.equals(lastTrustedDimension, currentDimension)
-                            || trustedBlock.getX() != lastTrustedX || trustedBlock.getY() != lastTrustedY || trustedBlock.getZ() != lastTrustedZ;
-                    if (locationChanged) {
-                        lastTrustedServerAddress = current.address;
-                        lastTrustedDimension = currentDimension;
+                    boolean changed = !Objects.equals(lastTrustedServerAddress, address)
+                            || !Objects.equals(lastTrustedDimension, mc.world.getRegistryKey().getValue().toString())
+                            || trustedBlock.getX() != lastTrustedX || trustedBlock.getY() != lastTrustedY
+                            || trustedBlock.getZ() != lastTrustedZ;
+                    if (changed) {
+                        lastTrustedServerAddress = address;
+                        lastTrustedDimension = mc.world.getRegistryKey().getValue().toString();
                         lastTrustedX = trustedBlock.getX(); lastTrustedY = trustedBlock.getY(); lastTrustedZ = trustedBlock.getZ();
                         long now = System.currentTimeMillis();
-                        if (now - lastTrustedSaveAt >= 3000L) {
-                            lastTrustedSaveAt = now;
-                            savePersistentSettings();
-                        }
+                        if (now - lastTrustedSaveAt >= 3000L) { lastTrustedSaveAt = now; savePersistentSettings(); }
                     }
                 }
             }
@@ -1839,9 +1769,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (lastMinecraftReconnectAttemptAt != 0L && now - lastMinecraftReconnectAttemptAt < 10_000L) return;
         if (!ServerAddress.isValid(lastMinecraftServerAddress)) {
             feedback("Minecraft Reconnect: сохранённый адрес сервера некорректен; автоматический вход остановлен.", "red");
-            autoReconnectMinecraftEnabled = false;
-            savePersistentSettings();
-            return;
+            autoReconnectMinecraftEnabled = false; savePersistentSettings(); return;
         }
         lastMinecraftReconnectAttemptAt = now;
         String address = lastMinecraftServerAddress;
@@ -1900,12 +1828,28 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.options.sneakKey.setPressed(false);
             spySneakForced = false;
         }
-        if (locationWatchdogEnabled) tickReturnToAnchor(mc);
-        else if (returningToAnchor) abortReturn(mc);
+        if (healingTask != null) {
+            boolean doctorFinished = tickPostRescueHealing(mc);
+            if (doctorFinished && rescueNavigation != null && rescueNavigation.waitingForHealing) {
+                RescueNavigation nav = rescueNavigation;
+                nav.waitingForHealing = false;
+                beginRescueReturn(mc, nav);
+            }
+        } else if (rescueNavigation != null && rescueNavigation.waitingForHealing) {
+            RescueNavigation nav = rescueNavigation;
+            nav.waitingForHealing = false;
+            beginRescueReturn(mc, nav);
+        }
+        if (locationWatchdogEnabled && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
+            tickReturnToAnchor(mc);
+        else if (returningToAnchor && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
+            abortReturn(mc);
         tickRescueNavigation(mc);
         tickPendingHealingModeRestore(mc);
-        tickHomeRecovery(mc);
-        trackHomeRecoveryTrigger(mc);
+        if (healingTask == null && !hubReplayActive) {
+            tickHomeRecovery(mc);
+            trackHomeRecoveryTrigger(mc);
+        }
         ClientPlayerEntity player = mc.player;
         if (HOST_RUNNING.get() && player != null && player.isAlive()) {
             tickAntiAfkReminder(mc, player);
@@ -2017,8 +1961,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else sendClient("ESCAPE");
             }
         }
-        if (HOST_RUNNING.get() && rescueNavigation == null && pendingHealingRestoreMode == null
-                && !RESCUE_QUEUE.isEmpty()) {
+        if (HOST_RUNNING.get() && rescueNavigation == null && healingTask == null
+                && pendingHealingRestoreMode == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
             if (request != null) {
                 aimAndInteract(mc, request);
@@ -2032,6 +1976,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Detects death or a large server-side teleport and remembers the exact pre-event position. */
     private static void trackHomeRecoveryTrigger(MinecraftClient mc) {
+        if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
         ClientPlayerEntity player = mc.player;
         if (!HOST_RUNNING.get()) {
             lastObservedPosition = null;
@@ -2298,6 +2243,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickHomeRecovery(MinecraftClient mc) {
+        if (healingTask != null || hubReplayActive) return;
         if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; clearPendingLobbyRoute(); return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         if (!homeRecoveryTabFallbackRequested) {
@@ -2415,11 +2361,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (sameDimension && exactPosition) {
             homeRecoveryWalkPending = false;
             rememberPendingLobbyRoute();
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            lobbySelectorDirectMenu = false;
-            lobbyMenuReopenAttempts = 0;
-            lobbySelectorRetryPending = false;
+
+
+
+
+
             preferredRecoveryHome = homeRecoveryNames.get(homeRecoveryIndex);
             hostAnchor = actual;
             hostAnchorDimension = mc.world.getRegistryKey();
@@ -2474,11 +2420,11 @@ public final class AutoFarexPull implements ClientModInitializer {
             watchdogReplans = 0;
             locationWatchdogNextRecoveryAt = 0L;
             homeRecoveryWalkPending = true;
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            lobbySelectorDirectMenu = false;
-            lobbyMenuReopenAttempts = 0;
-            lobbySelectorRetryPending = false;
+
+
+
+
+
             markHomeRecoveryPositionHandled(mc);
             feedback(homeMovedPlayer
                     ? "Дом /home " + candidateHome + " вернул Farex рядом с исходной точкой. Возвращаюсь пешком к точным XYZ."
@@ -2502,9 +2448,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (homeRecoveryActive || homeRecoveryWalkPending || trustedRejoinCheckPending
                 || rescueNavigation != null || returningToAnchor || healingTask != null
-                || lobbySelectorMenuDetected || lobbySelectorRouteClickIssued
-                || reconnectHubCommandInFlight != null || reconnectHubSuggestionsPending
-                || "LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
+                || hubReplayActive || hubRecoveryTriggered)
             return false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (lastTrustedServerAddress != null && current != null && current.address != null) {
@@ -3940,92 +3884,215 @@ public final class AutoFarexPull implements ClientModInitializer {
         relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
     }
 
+        private static Path hubRouteFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-hub-route.properties");
+    }
+    private static String hubEncode(String value) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString((value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
+    }
+    private static String hubDecode(String value) {
+        if (value == null || value.isEmpty()) return "";
+        try { return new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8); }
+        catch (IllegalArgumentException ignored) { return ""; }
+    }
+    private static String encodeHubAction(HubAction a) {
+        return a.durationTicks+"|"+a.yaw+"|"+a.pitch+"|"+a.selectedSlot+"|"+hubEncode(a.heldItemId)
+                +"|"+(a.forward?1:0)+"|"+(a.back?1:0)+"|"+(a.left?1:0)+"|"+(a.right?1:0)
+                +"|"+(a.jump?1:0)+"|"+(a.sneak?1:0)+"|"+(a.sprint?1:0)+"|"+(a.use?1:0)+"|"+(a.attack?1:0)
+                +"|"+hubEncode(a.menuTitle)+"|"+a.menuSlot+"|"+hubEncode(a.menuItemId)+"|"+hubEncode(a.menuItemName)+"|"+a.menuButton;
+    }
+    private static HubAction decodeHubAction(String value) {
+        String[] p=value.split("\\|",-1); if(p.length!=19)return null;
+        try{return new HubAction(Math.max(0,Integer.parseInt(p[0])),Float.parseFloat(p[1]),Float.parseFloat(p[2]),
+                Integer.parseInt(p[3]),hubDecode(p[4]),"1".equals(p[5]),"1".equals(p[6]),"1".equals(p[7]),
+                "1".equals(p[8]),"1".equals(p[9]),"1".equals(p[10]),"1".equals(p[11]),"1".equals(p[12]),
+                "1".equals(p[13]),hubDecode(p[14]),Integer.parseInt(p[15]),hubDecode(p[16]),hubDecode(p[17]),Integer.parseInt(p[18]));}
+        catch(RuntimeException e){return null;}
+    }
+    private static void loadHubRoute() {
+        hubRoute.clear(); Path file=hubRouteFile(); if(!Files.isRegularFile(file))return;
+        Properties p=new Properties();
+        try(Reader reader=Files.newBufferedReader(file,StandardCharsets.UTF_8)){
+            p.load(reader); hubRouteServerAddress=p.getProperty("server"); hubSpawnDimension=p.getProperty("spawn.dimension");
+            hubSpawnX=Double.parseDouble(p.getProperty("spawn.x","0"));hubSpawnY=Double.parseDouble(p.getProperty("spawn.y","0"));hubSpawnZ=Double.parseDouble(p.getProperty("spawn.z","0"));
+            hubTargetDimension=p.getProperty("target.dimension");hubTargetX=Double.parseDouble(p.getProperty("target.x","0"));
+            hubTargetY=Double.parseDouble(p.getProperty("target.y","0"));hubTargetZ=Double.parseDouble(p.getProperty("target.z","0"));
+            hubRouteFinalized=Boolean.parseBoolean(p.getProperty("finalized","false"));
+            int count=Math.max(0,Math.min(60000,Integer.parseInt(p.getProperty("actions.count","0"))));
+            for(int i=0;i<count;i++){HubAction a=decodeHubAction(p.getProperty("action."+i,""));if(a!=null)hubRoute.add(a);}
+            if(hubRouteServerAddress!=null&&!ServerAddress.isValid(hubRouteServerAddress))hubRouteServerAddress=null;
+            if(hubTargetDimension!=null&&Identifier.tryParse(hubTargetDimension)==null)hubRouteFinalized=false;
+        }catch(Exception e){hubRoute.clear();hubRouteFinalized=false;System.out.println(TAG+"Could not load HUB route: "+e.getMessage());}
+    }
+    private static void saveHubRoute() {
+        Properties p=new Properties();
+        try{
+            if(hubRouteServerAddress!=null)p.setProperty("server",hubRouteServerAddress);
+            if(hubSpawnDimension!=null)p.setProperty("spawn.dimension",hubSpawnDimension);
+            p.setProperty("spawn.x",Double.toString(hubSpawnX));p.setProperty("spawn.y",Double.toString(hubSpawnY));p.setProperty("spawn.z",Double.toString(hubSpawnZ));
+            if(hubTargetDimension!=null)p.setProperty("target.dimension",hubTargetDimension);
+            p.setProperty("target.x",Double.toString(hubTargetX));p.setProperty("target.y",Double.toString(hubTargetY));p.setProperty("target.z",Double.toString(hubTargetZ));
+            p.setProperty("finalized",Boolean.toString(hubRouteFinalized));int count=Math.min(60000,hubRoute.size());p.setProperty("actions.count",Integer.toString(count));
+            for(int i=0;i<count;i++)p.setProperty("action."+i,encodeHubAction(hubRoute.get(i)));
+            Path file=hubRouteFile();Files.createDirectories(file.getParent());
+            try(Writer writer=Files.newBufferedWriter(file,StandardCharsets.UTF_8)){p.store(writer,"AutoFarexPull recorded HUB return route");}
+        }catch(Exception e){feedback("Не удалось сохранить маршрут HUB: "+e.getMessage(),"red");}
+    }
+    private static void beginHubRecording(MinecraftClient mc,ServerInfo server) {
+        if(mc==null||mc.player==null||mc.world==null||server==null||server.address==null)return;
+        hubRoute.clear();hubRouteServerAddress=server.address.trim().toLowerCase(Locale.ROOT);
+        hubSpawnDimension=mc.world.getRegistryKey().getValue().toString();hubSpawnX=mc.player.getX();hubSpawnY=mc.player.getY();hubSpawnZ=mc.player.getZ();
+        hubTargetDimension=null;hubRouteFinalized=false;hubRecording=true;hubRecoveryTriggered=false;hubReplayActive=false;
+        hubReplayIndex=0;hubReplayTicksLeft=0;
+    }
+    private static void tickHubRecorder(MinecraftClient mc,ServerInfo server) {
+        if(mc==null||mc.player==null||mc.world==null||server==null||server.address==null||HOST_RUNNING.get())return;
+        String address=server.address.trim().toLowerCase(Locale.ROOT);
+        if(hubRouteFinalized&&address.equalsIgnoreCase(hubRouteServerAddress))return;
+        if(!hubRecording||!address.equalsIgnoreCase(hubRouteServerAddress))beginHubRecording(mc,server);
+        if(hubRecording)recordHubFrame(mc);
+    }
+    private static void finalizeHubRoute(MinecraftClient mc) {
+        if(mc==null||mc.player==null||mc.world==null)return;
+        ServerInfo server=mc.getCurrentServerEntry();
+        if(server==null||server.address==null||server.address.isBlank()||!ServerAddress.isValid(server.address))return;
+        String address=server.address.trim().toLowerCase(Locale.ROOT);
+        if(!hubRecording||!address.equalsIgnoreCase(hubRouteServerAddress)){
+            if(hubRouteFinalized&&address.equalsIgnoreCase(hubRouteServerAddress)){
+                hubTargetDimension=mc.world.getRegistryKey().getValue().toString();hubTargetX=mc.player.getX();hubTargetY=mc.player.getY();hubTargetZ=mc.player.getZ();saveHubRoute();return;
+            }
+            beginHubRecording(mc,server);
+        }
+        recordHubFrame(mc);hubTargetDimension=mc.world.getRegistryKey().getValue().toString();
+        hubTargetX=mc.player.getX();hubTargetY=mc.player.getY();hubTargetZ=mc.player.getZ();
+        hubRouteFinalized=true;hubRecording=false;hubRecoveryTriggered=false;saveHubRoute();
+        feedback("Маршрут возвращения из HUB записан: "+hubRoute.size()+" действий до точки Host.","green");
+    }
+    private static void recordHubFrame(MinecraftClient mc) {
+        if(!hubRecording||mc==null||mc.player==null||mc.world==null||hubRoute.size()>=60000)return;
+        ClientPlayerEntity p=mc.player;ItemStack held=p.getMainHandStack();
+        String item=held.isEmpty()?"minecraft:air":Registries.ITEM.getId(held.getItem()).toString();
+        HubAction a=new HubAction(1,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),item,
+                mc.options.forwardKey.isPressed(),mc.options.backKey.isPressed(),mc.options.leftKey.isPressed(),mc.options.rightKey.isPressed(),
+                mc.options.jumpKey.isPressed(),mc.options.sneakKey.isPressed(),mc.options.sprintKey.isPressed(),mc.options.useKey.isPressed(),
+                mc.options.attackKey.isPressed(),"",-1,"","",0);
+        if(!hubRoute.isEmpty()){int i=hubRoute.size()-1;HubAction last=hubRoute.get(i);if(last.sameInput(a)&&last.durationTicks<12000){hubRoute.set(i,last.withDuration(last.durationTicks+1));return;}}
+        hubRoute.add(a);
+    }
+    private static void recordHubMenuClick(Screen screen,double mouseX,double mouseY,int button) {
+        if(!hubRecording||!(screen instanceof HandledScreen<?> menu)||hubRoute.size()>=60000)return;
+        try{
+            java.lang.reflect.Method method=HandledScreen.class.getDeclaredMethod("getSlotAt",double.class,double.class);method.setAccessible(true);
+            Object result=method.invoke(menu,mouseX,mouseY);
+            if(!(result instanceof net.minecraft.screen.slot.Slot slot)||slot.getStack().isEmpty())return;
+            ItemStack stack=slot.getStack();
+            hubRoute.add(new HubAction(0,0,0,-1,"",false,false,false,false,false,false,false,false,false,
+                    menu.getTitle().getString(),slot.id,Registries.ITEM.getId(stack.getItem()).toString(),stack.getName().getString(),button));
+        }catch(ReflectiveOperationException ignored){}
+    }
+    private static void setHubReplayKeys(MinecraftClient mc,HubAction a) {
+        mc.options.forwardKey.setPressed(a.forward);mc.options.backKey.setPressed(a.back);mc.options.leftKey.setPressed(a.left);
+        mc.options.rightKey.setPressed(a.right);mc.options.jumpKey.setPressed(a.jump);mc.options.sneakKey.setPressed(a.sneak);
+        mc.options.sprintKey.setPressed(a.sprint);mc.options.useKey.setPressed(a.use);mc.options.attackKey.setPressed(a.attack);
+    }
+    private static void releaseHubReplayKeys(MinecraftClient mc) {
+        if(mc==null||mc.options==null)return;
+        mc.options.forwardKey.setPressed(false);mc.options.backKey.setPressed(false);mc.options.leftKey.setPressed(false);
+        mc.options.rightKey.setPressed(false);mc.options.jumpKey.setPressed(false);mc.options.sneakKey.setPressed(false);
+        mc.options.sprintKey.setPressed(false);mc.options.useKey.setPressed(false);mc.options.attackKey.setPressed(false);
+    }
+    private static boolean hubAtTarget(MinecraftClient mc) {
+        return mc!=null&&mc.player!=null&&mc.world!=null&&hubTargetDimension!=null
+                &&hubTargetDimension.equals(mc.world.getRegistryKey().getValue().toString())
+                &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubTargetX,hubTargetY,hubTargetZ))<=1.0;
+    }
+    private static void finishHubRecovery(MinecraftClient mc) {
+        releaseHubReplayKeys(mc);hubReplayActive=false;hubRecoveryTriggered=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
+        if(mc!=null&&mc.player!=null&&mc.world!=null){
+            hostAnchor=new Vec3d(hubTargetX,hubTargetY,hubTargetZ);hostAnchorDimension=mc.world.getRegistryKey();
+            lastObservedPosition=mc.player.getEntityPos();lastObservedDimension=mc.world.getRegistryKey();lastObservedAlive=true;
+            trustedRejoinCheckPending=false;persistTrustedLocation(mc);
+        }
+        feedback("Farex вернулся на сохранённые координаты Host. Восстановление HUB завершено.","green");
+    }
+    private static void startHubHomeFallback(MinecraftClient mc,Vec3d target,RegistryKey<World> dimension) {
+        releaseHubReplayKeys(mc);hubReplayActive=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubRecoveryTriggered=true;
+        hostAnchor=target;hostAnchorDimension=dimension;
+        if(!homeRecoveryActive){feedback("Farex оказался не на точке появления HUB. Использую /home для возврата к Host.","yellow");startHomeRecovery(mc,target,dimension);}
+    }
+    private static void startHubReplay(MinecraftClient mc) {
+        if(hubRoute.isEmpty()){startHubHomeFallback(mc,new Vec3d(hubTargetX,hubTargetY,hubTargetZ),RegistryKey.of(RegistryKeys.WORLD,Identifier.of(hubTargetDimension)));return;}
+        releaseHubReplayKeys(mc);hubReplayActive=true;hubRecoveryTriggered=true;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
+        feedback("Обнаружен HUB. Воспроизвожу записанные действия до точки Host...","aqua");
+    }
+    private static void tickHubReplay(MinecraftClient mc) {
+        if(!hubReplayActive||mc==null||mc.player==null||mc.world==null)return;
+        if(hubAtTarget(mc)){finishHubRecovery(mc);return;}
+        if(hubRoute.isEmpty()){startHubHomeFallback(mc,new Vec3d(hubTargetX,hubTargetY,hubTargetZ),RegistryKey.of(RegistryKeys.WORLD,Identifier.of(hubTargetDimension)));return;}
+        if(hubReplayIndex>=hubRoute.size()){releaseHubReplayKeys(mc);hubReplayIndex=0;hubReplayTicksLeft=0;return;}
+        HubAction a=hubRoute.get(hubReplayIndex);
+        if(a.menuSlot>=0){
+            releaseHubReplayKeys(mc);if(!(mc.currentScreen instanceof HandledScreen<?> menu))return;
+            if(!menu.getTitle().getString().equals(a.menuTitle))return;
+            net.minecraft.screen.slot.Slot target=null;
+            for(net.minecraft.screen.slot.Slot slot:menu.getScreenHandler().slots){ItemStack stack=slot.getStack();
+                if(!stack.isEmpty()&&Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
+                        &&stack.getName().getString().equals(a.menuItemName)){target=slot;break;}}
+            if(target==null)return;
+            mc.interactionManager.clickSlot(menu.getScreenHandler().syncId,target.id,Math.max(0,Math.min(1,a.menuButton)),SlotActionType.PICKUP,mc.player);
+            hubReplayIndex++;hubReplayWaitStartedAt=0L;return;
+        }
+        if(mc.currentScreen!=null){releaseHubReplayKeys(mc);return;}
+        if(hubReplayTicksLeft<=0){
+            int selected=Math.max(0,Math.min(8,a.selectedSlot));ItemStack stack=mc.player.getInventory().getStack(selected);
+            String currentId=stack.isEmpty()?"minecraft:air":Registries.ITEM.getId(stack.getItem()).toString();
+            if(!Objects.equals(currentId,a.heldItemId))for(int i=0;i<9;i++){ItemStack candidate=mc.player.getInventory().getStack(i);
+                String id=candidate.isEmpty()?"minecraft:air":Registries.ITEM.getId(candidate.getItem()).toString();
+                if(Objects.equals(id,a.heldItemId)){selected=i;break;}}
+            mc.player.getInventory().setSelectedSlot(selected);mc.player.setYaw(a.yaw);mc.player.setPitch(a.pitch);
+            setHubReplayKeys(mc,a);hubReplayTicksLeft=Math.max(1,a.durationTicks);
+        }
+        hubReplayTicksLeft--;if(hubReplayTicksLeft<=0)hubReplayIndex++;
+    }
+    private static void tickHubRecovery(MinecraftClient mc,ServerInfo current) {
+        if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null)return;
+        String address=current.address==null?"":current.address.trim().toLowerCase(Locale.ROOT);
+        if(savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)&&(hostAnchor==null||hostAnchorDimension==null)){
+            Identifier id=Identifier.tryParse(savedHostDimension);if(id!=null){hostAnchor=new Vec3d(savedHostX,savedHostY,savedHostZ);hostAnchorDimension=RegistryKey.of(RegistryKeys.WORLD,id);}
+        }
+        if(hubTargetDimension==null&&savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)){
+            hubTargetDimension=savedHostDimension;hubTargetX=savedHostX;hubTargetY=savedHostY;hubTargetZ=savedHostZ;
+        }
+        if(hostAnchor==null||hostAnchorDimension==null)return;
+        if(hubReplayActive){tickHubReplay(mc);return;}
+        if(homeRecoveryActive)return;
+        if(hubAtTarget(mc)){if(hubRecoveryTriggered)finishHubRecovery(mc);return;}
+        String dim=mc.world.getRegistryKey().getValue().toString();
+        if(hubTargetDimension==null||dim.equals(hubTargetDimension)||hubRecoveryTriggered)return;
+        hubRecoveryTriggered=true;
+        boolean spawn=hubSpawnDimension!=null&&dim.equals(hubSpawnDimension)
+                &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX,hubSpawnY,hubSpawnZ))<=2.25;
+        if(spawn&&hubRouteFinalized&&!hubRoute.isEmpty())startHubReplay(mc);
+        else startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);
+    }
+
     private static void setMinecraftReconnectState(String state, String notice) {
         if (!reconnectStateDetectionEnabled || state == null || state.isBlank()) return;
         long now = System.currentTimeMillis();
-        boolean changed = !state.equals(minecraftReconnectState);
-        if (!changed && now - lastReconnectStateNoticeAt < 30_000L) return;
-        if (changed && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state))) {
-            if ("LOBBY".equals(state)) {
-                if (!"LOCATION_MISMATCH".equals(minecraftReconnectState)) {
-                    lobbySelectorDirectMenu = false;
-                    lobbyMenuReopenAttempts = 0;
-                }
-                lobbyRouteVerificationStartedAt = 0L;
-                lobbyRouteVerificationHandled = false;
-                if (reconnectHubCommandInFlight == null) {
-                    reconnectHubSuggestionsPending = false;
-                    if (!reconnectHubFallbackAttempted) reconnectHubRetryUsed = false;
-                    if (!reconnectHubFallbackAttempted) reconnectHubSuggestionsStartedAt = 0L;
-                    reconnectHubVerificationDeadline = 0L;
-                    reconnectHubCompletionId = -1;
-                }
-            }
-            boolean lobbyTransitionFromOurHubCommand = "LOBBY".equals(state)
-                    && "LOCATION_MISMATCH".equals(minecraftReconnectState)
-                    && reconnectHubCommandInFlight != null;
-            boolean sameLobbyRecovery = ("LOBBY".equals(minecraftReconnectState)
-                    || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                    && ("LOBBY".equals(state) || "LOCATION_MISMATCH".equals(state));
-            if (!sameLobbyRecovery && !lobbyTransitionFromOurHubCommand) {
-                reconnectHubCommandAttempts = 0;
-                reconnectHubFallbackAttempted = false;
-                reconnectHubRetryUsed = false;
-            }
-            if (!reconnectHubRetryUsed && !lobbyTransitionFromOurHubCommand && !sameLobbyRecovery)
-                lobbySelectorTried.clear();
-            lobbySelectorMenuDetected = false;
-            // Do not discard an in-flight route verification when the normal trusted-
-            // location monitor independently reports LOCATION_MISMATCH on the next tick.
-            if (lobbyRouteVerificationStartedAt == 0L || lobbyRouteVerificationHandled)
-                lobbySelectorRouteClickIssued = false;
-            inspectedLobbyMenuSignature = "";
-            lobbySelectorNextProbeAt = 0L;
-            lastLobbySelectorSignature = "";
-        }
-        if (changed && "CONNECTED".equals(state)) {
-            reconnectHubSuggestionsPending = false;
-            reconnectHubFallbackAttempted = false;
-            reconnectHubRetryUsed = false;
-            lobbySelectorDirectMenu = false;
-            lobbyMenuReopenAttempts = 0;
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            reconnectHubSawLobbyConfirmation = false;
-            reconnectHubSuggestionsStartedAt = 0L;
-            reconnectHubVerificationDeadline = 0L;
-            reconnectHubCommandInFlight = null;
-            reconnectHubCommandStartDimension = null;
-            reconnectHubCommandAttempts = 0;
-            reconnectHubCompletionId = -1;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            lobbySelectorMenuDetected = false;
-            lobbySelectorRouteClickIssued = false;
-            inspectedLobbyMenuSignature = "";
-            lobbySelectorTried.clear();
-        }
-        minecraftReconnectState = state;
-        lastReconnectStateNoticeAt = now;
-        feedback("[Minecraft Reconnect] " + notice, "yellow");
+        if (state.equals(minecraftReconnectState) && now - lastReconnectStateNoticeAt < 30_000L) return;
+        minecraftReconnectState = state; lastReconnectStateNoticeAt = now;
+        if (notice != null && !notice.isBlank()) feedback("[Minecraft Reconnect] " + notice, "yellow");
     }
 
-    private static void rememberLobbySelector(String itemId, String itemName, int slot, String reason) {
-        rememberedLobbySelectorItemId = itemId;
-        rememberedLobbySelectorName = itemName;
-        rememberedLobbySelectorSlot = slot;
-        savePersistentSettings();
-        feedback("[Minecraft Reconnect] Селектор подтверждён: " + itemName + " [" + itemId + "], слот " + (slot + 1)
-                + ". " + reason, "green");
-    }
+    
 
-    private static boolean isTrustedReconnectLocation(MinecraftClient mc) {
+        private static boolean isTrustedReconnectLocation(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null || lastTrustedServerAddress == null || lastTrustedDimension == null) return false;
         ServerInfo current = mc.getCurrentServerEntry();
         if (current == null || current.address == null || !current.address.equalsIgnoreCase(lastTrustedServerAddress)) return false;
         if (!mc.world.getRegistryKey().getValue().toString().equals(lastTrustedDimension)) return false;
-        return mc.player.getEntityPos().squaredDistanceTo(new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5)) <= 1.0
-                && canStandAt(mc.world, mc.player.getBlockPos());
+        Vec3d trusted = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+        return mc.player.getEntityPos().squaredDistanceTo(trusted) <= 1.0 && canStandAt(mc.world, mc.player.getBlockPos());
     }
 
     private static String itemDisplayContext(ItemStack stack) {
@@ -4036,25 +4103,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         return context.toString();
     }
 
-    private static String lobbyEntryBlacklistKey(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return "MENU_ENTRY|EMPTY";
-        return "MENU_ENTRY|" + Registries.ITEM.getId(stack.getItem()) + "|"
-                + normalizeReconnectLabel(itemDisplayContext(stack));
-    }
+    
 
-    private static boolean isSafeLobbyEntry(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return false;
-        String label = itemDisplayContext(stack).toLowerCase(Locale.ROOT);
-        String itemId = Registries.ITEM.getId(stack.getItem()).toString().toLowerCase(Locale.ROOT);
-        if (itemId.contains("glass_pane") || itemId.endsWith(":barrier") || itemId.endsWith(":arrow")) return false;
-        for (String excluded : List.of("назад", "back", "close", "закрыть", "cancel", "отмена",
-                "exit", "выход", "донат", "donate", "shop", "магазин", "cosmetic", "косметик",
-                "settings", "настройк", "help", "помощ", "info", "инфо", "next", "следующ",
-                "previous", "предыдущ", "page", "страница")) {
-            if (label.contains(excluded)) return false;
-        }
-        return true;
-    }
+    
 
     private static boolean isExplicitSelectorName(ItemStack stack) {
         return stack != null && !stack.isEmpty() && isExplicitSelectorName(itemDisplayContext(stack));
@@ -4072,714 +4123,43 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || value.contains("portal") || value.contains("портал");
     }
 
-    private static void restoreLobbyProbeSlot(MinecraftClient mc) {
-        if (mc == null || mc.player == null) return;
-        if (lobbySelectorProbeOriginalSlot >= 0 && lobbySelectorProbeOriginalSlot < 9)
-            mc.player.getInventory().setSelectedSlot(lobbySelectorProbeOriginalSlot);
-        if (lobbySelectorProbeSwapped && mc.currentScreen == null && mc.interactionManager != null
-                && mc.player.currentScreenHandler == mc.player.playerScreenHandler
-                && lobbySelectorProbeSlot >= 9 && lobbySelectorProbeHotbarSlot >= 0) {
-            mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
-                    inventoryIndexToHandlerSlot(lobbySelectorProbeSlot), lobbySelectorProbeHotbarSlot,
-                    SlotActionType.SWAP, mc.player);
-            lobbySelectorProbeSwapped = false;
-            lobbySelectorProbeHotbarSlot = -1;
-        }
-        if (!lobbySelectorProbeSwapped) lobbySelectorProbeOriginalSlot = -1;
-    }
+    
 
-    private static String normalizeReconnectLabel(String value) {
-        return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}._:-]+", " ").trim();
-    }
+    
 
-    private static void clearPendingLobbyRoute() {
-        pendingLobbyRouteLabel = null;
-        pendingLobbyRouteMenuTitle = null;
-        pendingLobbyRouteSlot = -1;
-    }
+        private static void clearPendingLobbyRoute() { }
 
-    private static void rememberPendingLobbyRoute() {
-        if (pendingLobbyRouteLabel == null || pendingLobbyRouteLabel.isBlank()) return;
-        rememberedLobbyRouteLabel = pendingLobbyRouteLabel;
-        rememberedLobbyRouteMenuTitle = pendingLobbyRouteMenuTitle;
-        rememberedLobbyRouteSlot = pendingLobbyRouteSlot;
-        rememberedLobbyRouteServerAddress = lastTrustedServerAddress;
-        clearPendingLobbyRoute();
-        savePersistentSettings();
-    }
+        private static void rememberPendingLobbyRoute() { }
 
-    private static void inspectLobbySelectorMenu(MinecraftClient mc, HandledScreen<?> screen) {
-        if (screen == null || mc == null || mc.player == null) return;
-        String menuTitle = screen.getTitle().getString().replaceAll("\\s+", " ").trim();
-        StringBuilder snapshot = new StringBuilder();
-        snapshot.append("title=").append(menuTitle);
-        List<net.minecraft.screen.slot.Slot> serverEntries = new ArrayList<>();
-        int inspected = 0;
-        for (var slot : screen.getScreenHandler().slots) {
-            if (inspected >= 54) break;
-            ItemStack stack = slot.getStack();
-            if (stack.isEmpty()) continue;
-            String name = stack.getName().getString().replaceAll("\\s+", " ").trim();
-            String displayContext = itemDisplayContext(stack).replaceAll("\\s+", " ").trim();
-            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
-            snapshot.append("; slot ").append(slot.id).append(": ").append(displayContext)
-                    .append(" [").append(itemId).append("]");
-            inspected++;
-            if (slot.inventory != mc.player.getInventory()) serverEntries.add(slot);
-        }
-        String signature = snapshot.toString();
-        if (!signature.equals(inspectedLobbyMenuSignature)) {
-            inspectedLobbyMenuSignature = signature;
-            feedback("[Minecraft Reconnect] Проверяю содержимое открытого меню перед любым выбором: " + signature, "aqua");
-        }
+    
 
-        // Never interact with donation/shop menus or arbitrary server GUIs. A menu is
-        // eligible only when its title explicitly identifies a server/lobby selector,
-        // or its entries contain the exact saved server name/address.
-        String menuContext = (menuTitle + " " + snapshot).toString().toLowerCase(Locale.ROOT);
-        String lowerMenuTitle = menuTitle.toLowerCase(Locale.ROOT);
-        String savedNameProbe = normalizeReconnectLabel(lastMinecraftServerName);
-        String savedAddressProbe = normalizeReconnectLabel(lastMinecraftServerAddress);
-        boolean savedTargetListed = !savedNameProbe.isBlank() && menuContext.contains(savedNameProbe)
-                || !savedAddressProbe.isBlank() && menuContext.contains(savedAddressProbe);
-        boolean selectorTitle = lowerMenuTitle.matches(
-                "(?s).*(server|сервер|lobby|лобби|выбор игры|выбор режима|режим|играть|мини.?игр|select game|game selector|navigator|навигатор|навигац|compass|компас).*");
-        boolean donationTitle = lowerMenuTitle.contains("донат") || lowerMenuTitle.contains("donate")
-                || lowerMenuTitle.contains("магазин") || lowerMenuTitle.contains("store")
-                || lowerMenuTitle.contains("shop") || lowerMenuTitle.contains("косметик");
-        boolean donationMenu = donationTitle || (!selectorTitle && !savedTargetListed
-                && (menuContext.contains("донат") || menuContext.contains("donate")
-                || menuContext.contains("магазин") || menuContext.contains("store")
-                || menuContext.contains("shop") || menuContext.contains("косметик")));
-        if (donationMenu || (!selectorTitle && !savedTargetListed)) {
-            String itemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
-            if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(itemKey);
-            restoreLobbyProbeSlot(mc);
-            lobbySelectorMenuDetected = false;
-            lobbySelectorProbeStartedAt = 0L;
-            lobbySelectorRouteClickIssued = false;
-            lobbySelectorRetryPending = true;
-            inspectedLobbyMenuSignature = "";
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
-            mc.setScreen(null);
-            feedback(donationMenu
-                    ? "[Minecraft Reconnect] Обнаружено меню доната/магазина. Закрываю его без взаимодействия."
-                    : "[Minecraft Reconnect] Это меню не подтверждено как селектор сервера. Закрываю без взаимодействия.",
-                    "yellow");
-            return;
-        }
+    
 
-        // Prefer a unique explicit server name/address match. If a proxy hides both,
-        // fall back only to a previously verified route label in the same menu.
-        String savedName = normalizeReconnectLabel(lastMinecraftServerName);
-        String savedAddress = normalizeReconnectLabel(lastMinecraftServerAddress);
-        List<net.minecraft.screen.slot.Slot> matches = new ArrayList<>();
-        for (var slot : serverEntries) {
-            String label = normalizeReconnectLabel(itemDisplayContext(slot.getStack()));
-            boolean nameMatch = !savedName.isBlank() && label.contains(savedName);
-            boolean addressMatch = !savedAddress.isBlank() && label.contains(savedAddress);
-            if (nameMatch || addressMatch) matches.add(slot);
-        }
-        boolean rememberedRouteFallback = false;
-        if (matches.isEmpty() && rememberedLobbyRouteLabel != null && !rememberedLobbyRouteLabel.isBlank()
-                && rememberedLobbyRouteServerAddress != null && lastTrustedServerAddress != null
-                && rememberedLobbyRouteServerAddress.equalsIgnoreCase(lastTrustedServerAddress)
-                && normalizeReconnectLabel(menuTitle).equals(normalizeReconnectLabel(rememberedLobbyRouteMenuTitle))) {
-            String rememberedLabel = normalizeReconnectLabel(rememberedLobbyRouteLabel);
-            for (var slot : serverEntries) {
-                if (normalizeReconnectLabel(slot.getStack().getName().getString()).equals(rememberedLabel)
-                        || normalizeReconnectLabel(itemDisplayContext(slot.getStack())).equals(rememberedLabel))
-                    matches.add(slot);
-            }
-            rememberedRouteFallback = !matches.isEmpty();
-        }
-        if (lobbySelectorRouteClickIssued) return;
-        List<net.minecraft.screen.slot.Slot> candidates = new ArrayList<>();
-        if (!matches.isEmpty()) candidates.addAll(matches);
-        for (var entry : serverEntries) if (!candidates.contains(entry)) candidates.add(entry);
-        net.minecraft.screen.slot.Slot target = null;
-        String targetKey = null;
-        for (var candidate : candidates) {
-            if (!isSafeLobbyEntry(candidate.getStack())) continue;
-            String label = candidate.getStack().getName().getString();
-            String menuSlotKey = "MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id;
-            String key = "MENU|" + normalizeReconnectLabel(menuTitle) + "|" + candidate.id
-                    + "|" + normalizeReconnectLabel(itemDisplayContext(candidate.getStack()));
-            String entryBlacklistKey = lobbyEntryBlacklistKey(candidate.getStack());
-            if (lobbySelectorTried.contains(key) || lobbySelectorTried.contains(menuSlotKey)
-                    || lobbySelectorTried.contains(entryBlacklistKey)) continue;
-            target = candidate;
-            targetKey = key;
-            break;
-        }
-        if (target == null) {
-            String selectorItemKey = lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot;
-            if (lobbySelectorProbeItemId != null) lobbySelectorTried.add(selectorItemKey);
-            restoreLobbyProbeSlot(mc);
-            lobbySelectorMenuDetected = false;
-            lobbySelectorRouteClickIssued = false;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            lobbySelectorRetryPending = true;
-            inspectedLobbyMenuSignature = "";
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 500L;
-            mc.setScreen(null);
-            feedback("[Minecraft Reconnect] Все безопасные пункты этого селектора уже проверены. Перехожу к следующему найденному селектору.", "yellow");
-            return;
-        }
-        String targetLabel = target.getStack().getName().getString();
-        boolean selectedSavedMatch = matches.size() == 1 && matches.get(0).id == target.id;
-        lobbySelectorTried.add(targetKey);
-        lobbySelectorTried.add("MENU_SLOT|" + normalizeReconnectLabel(menuTitle) + "|" + target.id);
-        lobbySelectorTried.add(lobbyEntryBlacklistKey(target.getStack()));
-        lobbyMenuEntryCurrentKey = targetKey;
-        lobbyMenuEntryCurrentExact = selectedSavedMatch;
-        lobbySelectorRetryPending = false;
-        lobbySelectorRouteClickIssued = true;
-        lobbySelectorRouteClickAt = System.currentTimeMillis();
-        lobbyRouteVerificationStartedAt = lobbySelectorRouteClickAt;
-        lobbyRouteVerificationHandled = false;
-        pendingLobbyRouteLabel = targetLabel;
-        pendingLobbyRouteMenuTitle = menuTitle;
-        pendingLobbyRouteSlot = target.id;
-        mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, target.id, 0, SlotActionType.PICKUP, mc.player);
-        feedback(selectedSavedMatch
-                ? (rememberedRouteFallback
-                    ? "[Minecraft Reconnect] Проверяю ранее подтверждённый пункт меню: «" + targetLabel + "»."
-                    : "[Minecraft Reconnect] Найдено единственное совпадение с сохранённым сервером: «" + targetLabel + "». Проверяю результат.")
-                : "[Minecraft Reconnect] Проверяю пункт селектора «" + targetLabel + "» по очереди. Если сервер/позиция не совпадут, перейду к следующему.",
-                "yellow");
-    }
+    
 
-    private static void tickLobbyRouteVerification(MinecraftClient mc) {
-        if (mc == null || mc.player == null || mc.world == null || !lobbySelectorRouteClickIssued
-                || lobbyRouteVerificationStartedAt == 0L || lobbyRouteVerificationHandled) return;
+        public static void onServerReconnectHubSuggestions(int completionId, Suggestions suggestions) { }
 
-        if (isTrustedReconnectLocation(mc)) {
-            lobbyRouteVerificationHandled = true;
-            trustedRejoinCheckPending = false;
-            if (mc.currentScreen != null) mc.setScreen(null);
-            restoreLobbyProbeSlot(mc);
-            lobbySelectorMenuDetected = false;
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            lobbySelectorDirectMenu = false;
-            lobbyMenuReopenAttempts = 0;
-            lobbySelectorTried.removeIf(key -> key.startsWith("MENU|") || key.startsWith("MENU_SLOT|"));
-            lobbySelectorRetryPending = false;
-            rememberPendingLobbyRoute();
-            setMinecraftReconnectState("CONNECTED", "После выбора пункта меню подтверждены прежний сервер, измерение и исходная локация.");
-            feedback("[Minecraft Reconnect] Маршрут восстановлен и проверен по сохранённой позиции.", "green");
-            return;
-        }
+    
 
-        long elapsed = System.currentTimeMillis() - lobbyRouteVerificationStartedAt;
-        if (elapsed < 12_000L) return;
+    
 
-        lobbyRouteVerificationHandled = true;
-        boolean sameServer = false;
-        ServerInfo current = mc.getCurrentServerEntry();
-        if (current != null && current.address != null && lastTrustedServerAddress != null)
-            sameServer = current.address.equalsIgnoreCase(lastTrustedServerAddress);
-        if (!sameServer && current != null && current.address != null && lastTrustedServerAddress != null) {
-            rememberedLobbyRouteLabel = null;
-            rememberedLobbyRouteMenuTitle = null;
-            rememberedLobbyRouteSlot = -1;
-            rememberedLobbyRouteServerAddress = null;
-            savePersistentSettings();
-            feedback("[Minecraft Reconnect] Сохранённый маршрут селектора сброшен после подтверждённого несовпадения адреса сервера.", "yellow");
-        }
-
-        if (sameServer && lobbyMenuEntryCurrentKey != null) {
-            // The selected entry, even an exact remembered match, did not restore the expected location.
-            // If the server keeps its selector open, inspect it again immediately and
-            // choose the next untested safe entry. Otherwise reopen discovery via inventory.
-            String failedEntry = pendingLobbyRouteLabel == null ? "неизвестный пункт" : pendingLobbyRouteLabel;
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            lobbySelectorRouteClickIssued = false;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            inspectedLobbyMenuSignature = "";
-            if (mc.currentScreen instanceof HandledScreen<?> currentMenu) {
-                lobbySelectorMenuDetected = true;
-                lobbySelectorRetryPending = false;
-                inspectLobbySelectorMenu(mc, currentMenu);
-            } else {
-                if (mc.currentScreen != null) mc.setScreen(null);
-                restoreLobbyProbeSlot(mc);
-                lobbySelectorMenuDetected = false;
-                lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
-                if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 54) {
-                    lobbyMenuReopenAttempts++;
-                    reconnectHubFallbackAttempted = false;
-                    reconnectHubRetryUsed = false;
-                    reconnectHubSuggestionsPending = false;
-                    reconnectHubCompletionId = -1;
-                    reconnectHubCommandInFlight = null;
-                    reconnectHubVerificationDeadline = 0L;
-                    lobbySelectorRetryPending = false;
-                    beginLobbyHubFallback(mc);
-                    feedback("[Minecraft Reconnect] Меню закрылось после неудачного пункта. Повторно открываю его только через подтверждённую сервером команду /hub или /lobby.", "yellow");
-                } else if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts >= 54 && sameServer
-                        && lastTrustedDimension != null && !homeRecoveryActive) {
-                    Identifier savedDimension = Identifier.tryParse(lastTrustedDimension);
-                    if (savedDimension != null) {
-                        lobbySelectorDirectMenu = false;
-                        lobbyMenuReopenAttempts = 0;
-                        startHomeRecovery(mc, new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5),
-                                RegistryKey.of(RegistryKeys.WORLD, savedDimension));
-                    } else {
-                        lobbySelectorRetryPending = true;
-                    }
-                } else {
-                    lobbySelectorRetryPending = true;
-                }
-            }
-            feedback("[Minecraft Reconnect] Пункт «" + failedEntry
-                    + "» не восстановил сохранённую позицию. Проверяю следующий пункт селектора.", "yellow");
-            return;
-        }
-
-        if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null) {
-            if (mc.currentScreen != null) mc.setScreen(null);
-            restoreLobbyProbeSlot(mc);
-            lobbyMenuEntryCurrentKey = null;
-            lobbyMenuEntryCurrentExact = false;
-            lobbySelectorRetryPending = false;
-            Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
-            if (dimensionId != null) {
-                Vec3d target = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
-                RegistryKey<World> targetDimension = RegistryKey.of(RegistryKeys.WORLD, dimensionId);
-                if (homeRecoveryActive) return;
-                trustedRejoinCheckPending = true;
-                boolean sameDimension = mc.world.getRegistryKey().equals(targetDimension);
-                boolean walkableDrift = sameDimension
-                        && Math.abs(mc.player.getX() - target.x) <= 24.0
-                        && Math.abs(mc.player.getZ() - target.z) <= 24.0
-                        && Math.abs(mc.player.getY() - target.y) <= 6.0;
-                if (walkableDrift) {
-                    hostAnchor = target;
-                    hostAnchorDimension = targetDimension;
-                    setMinecraftReconnectState("LOCATION_MISMATCH",
-                            "Сервер выбран, но Farex немного смещён. Возвращаюсь пешком к сохранённой точке.");
-                    feedback("[Minecraft Reconnect] Точка доступна пешком — Home Recovery не нужен.", "yellow");
-                } else {
-                    setMinecraftReconnectState("LOCATION_MISMATCH",
-                            "Целевой сервер найден, но исходная позиция далеко или в другом измерении. Запускаю проверенный Home Recovery.");
-                    startHomeRecovery(mc, target, targetDimension);
-                    feedback("[Minecraft Reconnect] Выбор маршрута не вернул Farex на прежние координаты; передаю восстановление Home Recovery.", "yellow");
-                }
-                return;
-            }
-        }
-
-        if (mc.currentScreen != null) mc.setScreen(null);
-        restoreLobbyProbeSlot(mc);
-        lobbySelectorMenuDetected = false;
-        lobbyMenuEntryCurrentKey = null;
-        lobbyMenuEntryCurrentExact = false;
-        lobbySelectorRetryPending = true;
-        clearPendingLobbyRoute();
-        setMinecraftReconnectState("LOCATION_MISMATCH",
-                "После выбора маршрута исходный сервер и координаты не подтверждены. Проверяю, предлагает ли сервер безопасную команду возврата.");
-        if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
-            lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
-        }
-        if (lobbySelectorDirectMenu && lobbyMenuReopenAttempts < 54) {
-            lobbyMenuReopenAttempts++;
-            reconnectHubFallbackAttempted = false;
-            reconnectHubRetryUsed = false;
-            reconnectHubSuggestionsPending = false;
-            reconnectHubCompletionId = -1;
-            reconnectHubCommandInFlight = null;
-            reconnectHubVerificationDeadline = 0L;
-        }
-        beginLobbyHubFallback(mc);
-    }
-
-    private static void beginLobbyHubFallback(MinecraftClient mc) {
-        if (mc == null || mc.player == null || mc.getNetworkHandler() == null
-                || reconnectHubFallbackAttempted || reconnectHubSuggestionsPending
-                || reconnectHubCommandAttempts >= 2
-                || !("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) return;
-        reconnectHubFallbackAttempted = true;
-        reconnectHubCommandAttempts++;
-        reconnectHubSuggestionsPending = true;
-        reconnectHubSuggestionsStartedAt = System.currentTimeMillis();
-        int requestId = ++commandCompletionSequence;
-        if (requestId == 0) requestId = ++commandCompletionSequence;
-        reconnectHubCompletionId = requestId;
-        try {
-            mc.getNetworkHandler().sendPacket(new RequestCommandCompletionsC2SPacket(requestId, "/"));
-            feedback("[Minecraft Reconnect] Проверяю серверные TAB-команды. Буду использовать только явно предложенные /hub или /lobby.", "yellow");
-        } catch (Exception e) {
-            reconnectHubSuggestionsPending = false;
-            reconnectHubCompletionId = -1;
-            // Do not leave Location Watchdog paused forever if the packet itself
-            // cannot be sent. Count the bounded discovery attempt as exhausted.
-            reconnectHubCommandAttempts = 2;
-            feedback("[Minecraft Reconnect] Не удалось запросить список команд. Безопасный повтор недоступен; разрешаю запасной возврат.", "red");
-        }
-    }
-
-    public static void onServerReconnectHubSuggestions(int completionId, Suggestions suggestions) {
-        if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
-        MinecraftClient mc = MinecraftClient.getInstance();
-        mc.execute(() -> {
-            if (completionId != reconnectHubCompletionId || !reconnectHubSuggestionsPending) return;
-            if (!("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                    || homeRecoveryActive) {
-                reconnectHubSuggestionsPending = false;
-                reconnectHubCompletionId = -1;
-                return;
-            }
-            reconnectHubSuggestionsPending = false;
-            reconnectHubCompletionId = -1;
-            String selected = null;
-            if (suggestions != null) {
-                Set<String> roots = new HashSet<>();
-                for (var suggestion : suggestions.getList()) {
-                    String value = suggestion.getText().trim().toLowerCase(Locale.ROOT);
-                    if (value.startsWith("/")) value = value.substring(1);
-                    if (value.equals("hub") || value.equals("lobby")) roots.add(value);
-                }
-                if (roots.contains("hub")) selected = "hub";
-                else if (roots.contains("lobby")) selected = "lobby";
-            }
-            if (selected == null || mc.player == null || mc.getNetworkHandler() == null) {
-                lobbyRouteVerificationStartedAt = 0L;
-                lobbyRouteVerificationHandled = false;
-                lobbySelectorRouteClickIssued = false;
-                lobbySelectorMenuDetected = false;
-                lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
-                if (mc.player != null && mc.getNetworkHandler() != null && reconnectHubCommandAttempts < 2) {
-                    reconnectHubFallbackAttempted = false;
-                    feedback("[Minecraft Reconnect] TAB не предложил точный /hub или /lobby. Повторно проверяю список команд; случайные команды не отправляю.", "yellow");
-                    beginLobbyHubFallback(mc);
-                } else {
-                    feedback("[Minecraft Reconnect] Сервер не предложил точную команду /hub или /lobby. Перехожу к другим найденным селекторам; случайные команды не отправляю.", "yellow");
-                }
-                return;
-            }
-            reconnectHubCommandInFlight = selected;
-            reconnectHubCommandStartDimension = mc.world == null ? null : mc.world.getRegistryKey().getValue().toString();
-            reconnectHubSawLobbyConfirmation = false;
-            reconnectHubVerificationDeadline = System.currentTimeMillis() + 12_000L;
-            mc.getNetworkHandler().sendChatCommand(selected);
-            feedback("[Minecraft Reconnect] Сервер явно предложил /" + selected + ". Отправляю один раз и проверяю возвращение на сохранённую позицию.", "yellow");
-        });
-    }
-
-    private static void tickLobbyHubFallback(MinecraftClient mc) {
-        if (mc == null || mc.player == null || mc.world == null) return;
-        if (reconnectHubCommandInFlight != null && mc.currentScreen instanceof HandledScreen<?> openedMenu) {
-            reconnectHubCommandInFlight = null;
-            reconnectHubVerificationDeadline = 0L;
-            reconnectHubCommandStartDimension = null;
-            reconnectHubSawLobbyConfirmation = false;
-            lobbySelectorRouteClickIssued = false;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            if (!lobbySelectorDirectMenu) lobbyMenuReopenAttempts = 0;
-            lobbySelectorDirectMenu = true;
-            lobbySelectorMenuDetected = true;
-            inspectLobbySelectorMenu(mc, openedMenu);
-            return;
-        }
-        if (reconnectHubSuggestionsPending && System.currentTimeMillis() - reconnectHubSuggestionsStartedAt > 5000L) {
-            reconnectHubSuggestionsPending = false;
-            reconnectHubCompletionId = -1;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            lobbySelectorRouteClickIssued = false;
-            lobbySelectorMenuDetected = false;
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
-            if (reconnectHubCommandAttempts < 2) {
-                reconnectHubFallbackAttempted = false;
-                feedback("[Minecraft Reconnect] TAB не ответил. Повторяю безопасный запрос команд перед переходом к пешему возврату.", "yellow");
-                beginLobbyHubFallback(mc);
-            } else {
-                feedback("[Minecraft Reconnect] TAB не ответил и повторная проверка исчерпана. Проверяю другие найденные селекторы.", "yellow");
-            }
-        }
-        if (reconnectHubCommandInFlight == null || reconnectHubVerificationDeadline == 0L) return;
-        if (isTrustedReconnectLocation(mc)) {
-            reconnectHubCommandInFlight = null;
-            reconnectHubVerificationDeadline = 0L;
-            trustedRejoinCheckPending = false;
-            setMinecraftReconnectState("CONNECTED", "Команда возврата восстановила сохранённый сервер, измерение и позицию.");
-            feedback("[Minecraft Reconnect] Возврат через команду подтверждён.", "green");
-            return;
-        }
-        if (System.currentTimeMillis() < reconnectHubVerificationDeadline) return;
-        String attempted = reconnectHubCommandInFlight;
-        boolean dimensionChanged = reconnectHubCommandStartDimension != null
-                && !reconnectHubCommandStartDimension.equals(mc.world.getRegistryKey().getValue().toString());
-        boolean hubTransitionConfirmed = reconnectHubSawLobbyConfirmation || dimensionChanged;
-        reconnectHubCommandInFlight = null;
-        reconnectHubVerificationDeadline = 0L;
-        if (hubTransitionConfirmed && !reconnectHubRetryUsed && mc.player.isAlive()
-                && ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) {
-            reconnectHubRetryUsed = true;
-            reconnectHubCommandStartDimension = null;
-            reconnectHubSawLobbyConfirmation = false;
-            lobbySelectorRouteClickIssued = false;
-            lobbySelectorRouteClickAt = 0L;
-            lobbyRouteVerificationStartedAt = 0L;
-            lobbyRouteVerificationHandled = false;
-            lobbySelectorMenuDetected = false;
-            inspectedLobbyMenuSignature = "";
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 1000L;
-            setMinecraftReconnectState("LOBBY", "Возврат в лобби подтверждён. Разрешаю одну повторную попытку выбора сохранённого сервера.");
-            feedback("[Minecraft Reconnect] Подтверждён переход в хаб. Повторно открываю сохранённый селектор — только одна попытка.", "yellow");
-            return;
-        }
-        reconnectHubCommandStartDimension = null;
-        if (!hubTransitionConfirmed && reconnectHubCommandAttempts < 2 && mc.player.isAlive()
-                && ("LOBBY".equals(minecraftReconnectState) || "LOCATION_MISMATCH".equals(minecraftReconnectState))) {
-            reconnectHubFallbackAttempted = false;
-            reconnectHubSuggestionsPending = false;
-            reconnectHubCompletionId = -1;
-            reconnectHubSuggestionsStartedAt = 0L;
-            lobbySelectorRouteClickIssued = false;
-            lobbySelectorMenuDetected = false;
-            lobbySelectorNextProbeAt = System.currentTimeMillis() + 750L;
-            feedback("[Minecraft Reconnect] Первая попытка /" + attempted
-                    + " не восстановила сервер. Повторяю проверенную команду один раз до пешего возврата.", "yellow");
-            beginLobbyHubFallback(mc);
-            return;
-        }
-        boolean sameServer = false;
-        ServerInfo current = mc.getCurrentServerEntry();
-        if (current != null && current.address != null && lastTrustedServerAddress != null)
-            sameServer = current.address.equalsIgnoreCase(lastTrustedServerAddress);
-        if (sameServer && HOST_RUNNING.get() && lastTrustedDimension != null && !homeRecoveryActive) {
-            Identifier dimensionId = Identifier.tryParse(lastTrustedDimension);
-            if (dimensionId != null) {
-                trustedRejoinCheckPending = true;
-                startHomeRecovery(mc, new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5),
-                        RegistryKey.of(RegistryKeys.WORLD, dimensionId));
-                feedback("[Minecraft Reconnect] /" + attempted + " не вернула прежние координаты. Запускаю Home Recovery на том же сервере.", "yellow");
-                return;
-            }
-        }
-        setMinecraftReconnectState("LOCATION_MISMATCH",
-                "Команда /" + attempted + " отправлена один раз, но возврат не подтверждён. Повторять её автоматически не буду.");
-        lobbyRouteVerificationStartedAt = 0L;
-        lobbyRouteVerificationHandled = false;
-        lobbySelectorRouteClickIssued = false;
-        lobbySelectorMenuDetected = false;
-        lobbySelectorNextProbeAt = System.currentTimeMillis() + 1200L;
-        feedback("[Minecraft Reconnect] Fallback /" + attempted + " не подтвердил восстановление. Перехожу к другим найденным селекторам без повторной команды.", "yellow");
-    }
-
-    private static void tickLobbySelectorDiscovery(MinecraftClient mc) {
-        if (mc == null || mc.player == null || !mc.player.isAlive() || mc.world == null || mc.interactionManager == null) return;
-        if (lobbySelectorProbeSwapped && mc.currentScreen == null) restoreLobbyProbeSlot(mc);
-        long now = System.currentTimeMillis();
-
-        if (lobbySelectorProbeStartedAt != 0L) {
-            if (mc.currentScreen instanceof HandledScreen<?>) {
-                restoreLobbyProbeSlot(mc);
-                lobbySelectorRetryPending = false;
-                rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
-                        "Предмет открыл меню. Проверяю названия серверов и выбираю только единственное совпадение с сохранённым сервером.");
-                lobbySelectorMenuDetected = true;
-                lobbySelectorDirectMenu = false;
-                lobbySelectorRetryPending = false;
-                lobbySelectorProbeStartedAt = 0L;
-                return;
-            }
-            if (now - lobbySelectorProbeStartedAt < 2200L) return;
-            boolean returnedToTrustedLocation = isTrustedReconnectLocation(mc);
-            restoreLobbyProbeSlot(mc);
-            if (returnedToTrustedLocation) {
-                rememberLobbySelector(lobbySelectorProbeItemId, lobbySelectorProbeItemName, lobbySelectorProbeSlot,
-                        "После использования подтверждено возвращение на прежнюю игровую локацию.");
-                lobbySelectorMenuDetected = false;
-                lobbySelectorProbeStartedAt = 0L;
-                trustedRejoinCheckPending = false;
-                setMinecraftReconnectState("CONNECTED", "Возврат на прежнюю игровую локацию подтверждён.");
-                return;
-            }
-            if (lobbySelectorProbeItemId != null)
-                lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
-            lobbySelectorProbeStartedAt = 0L;
-            lobbySelectorNextProbeAt = now + 1200L;
-        }
-
-        // Some servers open the selector GUI directly after /hub without requiring
-        // an inventory item click. Inspect that already-open GUI as part of recovery.
-        if (!lobbySelectorMenuDetected && mc.currentScreen instanceof HandledScreen<?> openedMenu) {
-            // This GUI appeared without a probe item (for example, /hub opened it directly).
-            if (!lobbySelectorProbeSwapped && lobbySelectorProbeStartedAt == 0L) {
-                lobbySelectorProbeItemId = null;
-                lobbySelectorProbeItemName = null;
-                lobbySelectorProbeSlot = -1;
-            }
-            if (!lobbySelectorDirectMenu) lobbyMenuReopenAttempts = 0;
-            lobbySelectorDirectMenu = true;
-            lobbySelectorRetryPending = false;
-            lobbySelectorMenuDetected = true;
-            inspectLobbySelectorMenu(mc, openedMenu);
-            return;
-        }
-
-        if (lobbySelectorMenuDetected) {
-            if (mc.currentScreen instanceof HandledScreen<?> handledScreen) {
-                inspectLobbySelectorMenu(mc, handledScreen);
-                return;
-            }
-            // The player may close an unmatched/ambiguous selector menu manually.
-            // Release the menu lock so the next explicitly named selector item can be tested.
-            lobbySelectorMenuDetected = false;
-            lobbySelectorRetryPending = true;
-            inspectedLobbyMenuSignature = "";
-            if (lobbyRouteVerificationStartedAt == 0L) {
-                if (lobbySelectorProbeItemId != null && lobbySelectorProbeSlot >= 0) {
-                    lobbySelectorTried.add(lobbySelectorProbeItemId + "|" + lobbySelectorProbeItemName + "|" + lobbySelectorProbeSlot);
-                }
-                lobbySelectorRouteClickIssued = false;
-            }
-            lobbySelectorNextProbeAt = now + 1200L;
-        }
-        if (now < lobbySelectorNextProbeAt || mc.currentScreen != null) return;
-        List<Integer> candidateSlots = new ArrayList<>();
-        List<String> discovered = new ArrayList<>();
-        for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
-            ItemStack stack = mc.player.getInventory().getStack(slot);
-            if (stack.isEmpty()) continue;
-            String itemName = stack.getName().getString();
-            if (!isExplicitSelectorName(stack)) continue;
-            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
-            discovered.add("слот " + slot + ": " + itemName + " [" + itemId + "]");
-            candidateSlots.add(slot);
-        }
-        String signature = String.join("; ", discovered);
-        if (!signature.equals(lastLobbySelectorSignature)) {
-            lastLobbySelectorSignature = signature;
-            if (!signature.isBlank()) feedback("[Minecraft Reconnect] Найдены явно обозначенные селекторы: " + signature, "aqua");
-        }
-        if (candidateSlots.isEmpty()) {
-            lobbySelectorRetryPending = false;
-            lobbySelectorNextProbeAt = now + 2500L;
-            return;
-        }
-
-        candidateSlots.sort((a, b) -> {
-            ItemStack sa = mc.player.getInventory().getStack(a), sb = mc.player.getInventory().getStack(b);
-            boolean aRemembered = Registries.ITEM.getId(sa.getItem()).toString().equals(rememberedLobbySelectorItemId)
-                    && sa.getName().getString().equals(rememberedLobbySelectorName);
-            boolean bRemembered = Registries.ITEM.getId(sb.getItem()).toString().equals(rememberedLobbySelectorItemId)
-                    && sb.getName().getString().equals(rememberedLobbySelectorName);
-            return Boolean.compare(bRemembered, aRemembered);
-        });
-        for (int slot : candidateSlots) {
-            ItemStack stack = mc.player.getInventory().getStack(slot);
-            String itemId = Registries.ITEM.getId(stack.getItem()).toString();
-            String itemName = stack.getName().getString();
-            String key = itemId + "|" + itemName + "|" + slot;
-            if (lobbySelectorTried.contains(key)) continue;
-            lobbySelectorProbeSlot = slot;
-            lobbySelectorProbeOriginalSlot = mc.player.getInventory().getSelectedSlot();
-            lobbySelectorProbeHotbarSlot = -1;
-            lobbySelectorProbeSwapped = false;
-            lobbySelectorProbeItemId = itemId;
-            lobbySelectorProbeItemName = itemName;
-            lobbySelectorProbeDimension = mc.world.getRegistryKey().getValue().toString();
-            lobbySelectorProbePosition = mc.player.getEntityPos();
-            int interactionHotbarSlot = slot;
-            if (slot >= 9) {
-                int hotbarSlot = mc.player.getInventory().getSelectedSlot();
-                if (!mc.player.getInventory().getStack(hotbarSlot).isEmpty()) {
-                    hotbarSlot = -1;
-                    for (int h = 0; h < 9; h++) {
-                        if (mc.player.getInventory().getStack(h).isEmpty()) {
-                            hotbarSlot = h;
-                            break;
-                        }
-                    }
-                }
-                if (hotbarSlot < 0) {
-                    lobbySelectorTried.add(key);
-                    continue;
-                }
-                mc.interactionManager.clickSlot(mc.player.playerScreenHandler.syncId,
-                        inventoryIndexToHandlerSlot(slot), hotbarSlot, SlotActionType.SWAP, mc.player);
-                lobbySelectorProbeHotbarSlot = hotbarSlot;
-                lobbySelectorProbeSwapped = true;
-                interactionHotbarSlot = hotbarSlot;
-            }
-            mc.player.getInventory().setSelectedSlot(interactionHotbarSlot);
-            var result = mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
-            if (result.isAccepted()) {
-                lobbySelectorProbeStartedAt = now;
-                lobbySelectorRetryPending = false;
-                feedback("[Minecraft Reconnect] Проверяю явно обозначенный селектор «" + itemName + "» (слот " + (slot + 1) + ").", "yellow");
-                return;
-            }
-            restoreLobbyProbeSlot(mc);
-            lobbySelectorTried.add(key);
-        }
-        lobbySelectorRetryPending = false;
-        lobbySelectorNextProbeAt = now + 2500L;
-        boolean hasUntestedSelectorItem = false;
-        for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
-            ItemStack stack = mc.player.getInventory().getStack(slot);
-            if (stack.isEmpty() || !isExplicitSelectorName(stack)) continue;
-            String key = Registries.ITEM.getId(stack.getItem()) + "|" + stack.getName().getString() + "|" + slot;
-            if (!lobbySelectorTried.contains(key)) { hasUntestedSelectorItem = true; break; }
-        }
-        if (!hasUntestedSelectorItem && HOST_RUNNING.get() && !homeRecoveryActive
-                && mc.currentScreen == null
-                && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt) {
-            ServerInfo currentServer = mc.getCurrentServerEntry();
-            if (currentServer != null && currentServer.address != null && lastTrustedServerAddress != null
-                    && currentServer.address.equalsIgnoreCase(lastTrustedServerAddress)) {
-                Vec3d recoveryTarget = hostAnchor;
-                RegistryKey<World> recoveryDimension = hostAnchorDimension;
-                if (recoveryTarget == null || recoveryDimension == null) {
-                    Identifier savedDimension = lastTrustedDimension == null ? null : Identifier.tryParse(lastTrustedDimension);
-                    if (savedDimension != null) {
-                        recoveryTarget = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
-                        recoveryDimension = RegistryKey.of(RegistryKeys.WORLD, savedDimension);
-                    }
-                }
-                if (recoveryTarget != null && recoveryDimension != null) {
-                    lobbySelectorDirectMenu = false;
-                    lobbyMenuReopenAttempts = 0;
-                    feedback("[Minecraft Reconnect] Подтверждённых селекторов больше нет. Перехожу к проверенному Home Recovery.", "yellow");
-                    startHomeRecovery(mc, recoveryTarget, recoveryDimension);
-                }
-            }
-        }
-    }
-
-    private static void recordReconnectStateMessage(String rawMessage) {
+        private static void recordReconnectStateMessage(String rawMessage) {
         if (!reconnectStateDetectionEnabled || rawMessage == null || rawMessage.isBlank()) return;
         String lower = rawMessage.toLowerCase(Locale.ROOT);
-        boolean explicitHubConfirmation = lower.contains("already in the hub")
-                || lower.contains("teleported to hub") || lower.contains("sending you to hub")
-                || lower.contains("welcome to the lobby") || lower.contains("you are now in the lobby")
-                || lower.contains("уже в хабе") || lower.contains("перемещ") && (lower.contains("хаб") || lower.contains("лобби"))
-                || lower.contains("телепорт") && (lower.contains("хаб") || lower.contains("лобби"))
-                || lower.contains("добро пожаловать в лобби");
-        if (reconnectHubCommandInFlight != null && explicitHubConfirmation)
-            reconnectHubSawLobbyConfirmation = true;
-        if (lower.contains("captcha") || lower.contains("капч") || lower.contains("verify that you") || lower.contains("подтвердите, что вы")) {
+        if (lower.contains("captcha") || lower.contains("капч") || lower.contains("verify that you")
+                || lower.contains("подтвердите, что вы"))
             setMinecraftReconnectState("CAPTCHA", "Сервер требует капчу или проверку. Автоматические действия остановлены.");
-        } else if (lower.contains("queue") || lower.contains("очеред") || lower.contains("в очереди")) {
+        else if (lower.contains("queue") || lower.contains("очеред") || lower.contains("в очереди"))
             setMinecraftReconnectState("QUEUE", "Сервер поместил подключение в очередь. Ожидаю без повторных попыток входа.");
-        } else if (lower.contains("maintenance") || lower.contains("техработ") || lower.contains("технические работы") || lower.contains("server is restarting") || lower.contains("сервер перезапускается")) {
+        else if (lower.contains("maintenance") || lower.contains("техработ") || lower.contains("технические работы")
+                || lower.contains("server is restarting") || lower.contains("сервер перезапускается"))
             setMinecraftReconnectState("MAINTENANCE", "Сервер сообщил о технических работах или перезапуске.");
-        } else if (lower.contains("jail") || lower.contains("jailed") || lower.contains("prison") || lower.contains("тюрьм") || lower.contains("изолятор")) {
+        else if (lower.contains("jail") || lower.contains("jailed") || lower.contains("prison")
+                || lower.contains("тюрьм") || lower.contains("изолятор"))
             setMinecraftReconnectState("JAIL", "Обнаружено сообщение о тюрьме или ограничении. Автоматические действия остановлены.");
-        } else if (lower.contains("lobby") || lower.contains("hub") || lower.contains("лобби") || lower.contains("хаб")) {
-            setMinecraftReconnectState("LOBBY", "Похоже, сервер вернул игрока в лобби или хаб. Требуется выбор целевого режима.");
-        } else if (lower.contains("welcome") || lower.contains("добро пожаловать") || lower.contains("joined the game") || lower.contains("вы вошли на сервер")) {
+        else if (lower.contains("welcome") || lower.contains("добро пожаловать")
+                || lower.contains("joined the game") || lower.contains("вы вошли на сервер"))
             setMinecraftReconnectState("CONNECTED", "Сообщение о входе на сервер получено.");
-        }
     }
 
     private static void recordHomeCooldownMessage(String rawMessage) {
@@ -4983,16 +4363,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             savedClientAddress = p.getProperty("client.address");
             autoReconnectMinecraftEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.enabled", "true"));
             reconnectStateDetectionEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.stateDetection", "true"));
-            lobbySelectorDiscoveryEnabled = Boolean.parseBoolean(p.getProperty("minecraft.reconnect.selectorDiscovery", "true"));
-            rememberedLobbySelectorItemId = p.getProperty("minecraft.reconnect.selector.itemId");
-            rememberedLobbySelectorName = p.getProperty("minecraft.reconnect.selector.itemName");
-            rememberedLobbySelectorSlot = boundedIntSetting(p, "minecraft.reconnect.selector.slot", -1, -1, 8);
-            rememberedLobbyRouteLabel = p.getProperty("minecraft.reconnect.route.label");
-            rememberedLobbyRouteMenuTitle = p.getProperty("minecraft.reconnect.route.menuTitle");
-            rememberedLobbyRouteServerAddress = p.getProperty("minecraft.reconnect.route.serverAddress");
             if (rememberedLobbyRouteServerAddress != null && !ServerAddress.isValid(rememberedLobbyRouteServerAddress))
                 rememberedLobbyRouteServerAddress = null;
-            rememberedLobbyRouteSlot = boundedIntSetting(p, "minecraft.reconnect.route.slot", -1, -1, 255);
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -5083,16 +4455,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             put(p, "discover.last.relay", lastConnectedRelayUrl);
             p.setProperty("minecraft.reconnect.enabled", Boolean.toString(autoReconnectMinecraftEnabled));
             p.setProperty("minecraft.reconnect.stateDetection", Boolean.toString(reconnectStateDetectionEnabled));
-            p.setProperty("minecraft.reconnect.selectorDiscovery", Boolean.toString(lobbySelectorDiscoveryEnabled));
-            if (rememberedLobbySelectorItemId != null) p.setProperty("minecraft.reconnect.selector.itemId", rememberedLobbySelectorItemId);
-            else p.remove("minecraft.reconnect.selector.itemId");
-            if (rememberedLobbySelectorName != null) p.setProperty("minecraft.reconnect.selector.itemName", rememberedLobbySelectorName);
-            else p.remove("minecraft.reconnect.selector.itemName");
-            p.setProperty("minecraft.reconnect.selector.slot", Integer.toString(rememberedLobbySelectorSlot));
-            put(p, "minecraft.reconnect.route.label", rememberedLobbyRouteLabel);
-            put(p, "minecraft.reconnect.route.menuTitle", rememberedLobbyRouteMenuTitle);
-            put(p, "minecraft.reconnect.route.serverAddress", rememberedLobbyRouteServerAddress);
-            p.setProperty("minecraft.reconnect.route.slot", Integer.toString(rememberedLobbyRouteSlot));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
             put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
@@ -5325,8 +4687,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }
                 case "recovery" -> {
                     reconnectStateDetectionEnabled = true;
-                    lobbySelectorDiscoveryEnabled = true;
-                    lastLobbySelectorSignature = "";
+
                 }
                 case "sounds" -> {
                     afpSoundsEnabled = true;
@@ -5395,16 +4756,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal("Определение состояния сервера: " + (reconnectStateDetectionEnabled ? "ВКЛ" : "ВЫКЛ")));
                 savePersistentSettings();
             }).dimensions(center - 145, 66, 290, 20).build());
-            addScrollable(ButtonWidget.builder(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")), button -> {
-                lobbySelectorDiscoveryEnabled = !lobbySelectorDiscoveryEnabled;
-                lastLobbySelectorSignature = "";
-                if (!lobbySelectorDiscoveryEnabled) {
-                    restoreLobbyProbeSlot(MinecraftClient.getInstance());
-                    lobbySelectorProbeStartedAt = 0L;
-                }
-                button.setMessage(Text.literal("Поиск предметов-селекторов: " + (lobbySelectorDiscoveryEnabled ? "ВКЛ" : "ВЫКЛ")));
-                savePersistentSettings();
-            }).dimensions(center - 145, 92, 290, 20).build());
         }
 
         private void initSounds(int center) {
@@ -5478,17 +4829,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 lastMinecraftReconnectAttemptAt = 0L;
                 if (autoReconnectMinecraftEnabled) {
                     minecraftReconnectState = "DISCONNECTED";
-                    reconnectHubFallbackAttempted = false;
-                    reconnectHubRetryUsed = false;
-                    reconnectHubSuggestionsPending = false;
-                    reconnectHubCompletionId = -1;
-                    reconnectHubCommandInFlight = null;
-                    reconnectHubVerificationDeadline = 0L;
-                    lobbyRouteVerificationStartedAt = 0L;
-                    lobbyRouteVerificationHandled = false;
-                    lobbySelectorRouteClickIssued = false;
-                    lobbySelectorMenuDetected = false;
-                    lobbySelectorRetryPending = false;
+
+
+
+
                     feedback("Minecraft Reconnect возобновлён вручную.", "aqua");
                 }
                 button.setMessage(Text.literal("Minecraft Reconnect: " + (autoReconnectMinecraftEnabled ? "ВКЛ" : "ВЫКЛ")));
@@ -6448,6 +5792,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity player = mc.player;
+        if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
         if (!locationWatchdogEnabled) {
             if (returningToAnchor) abortReturn(mc);
             return;
@@ -6456,13 +5801,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        boolean reconnectRoutePending = ("LOBBY".equals(minecraftReconnectState)
-                || "LOCATION_MISMATCH".equals(minecraftReconnectState))
-                && (reconnectHubSuggestionsPending || reconnectHubCommandInFlight != null
-                || lobbySelectorRetryPending || lobbySelectorMenuDetected || lobbySelectorRouteClickIssued
-                || reconnectHubCommandAttempts < 2);
-        if (!HOST_RUNNING.get() || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive
-                || reconnectRoutePending || player == null || mc.world == null) {
+        if (!HOST_RUNNING.get() || rescueNavigation != null || healingTask != null
+                || hubReplayActive || hubRecoveryTriggered || !RESCUE_QUEUE.isEmpty()
+                || homeRecoveryActive || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
@@ -6730,13 +6071,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         RescueNavigation nav = rescueNavigation;
         ClientPlayerEntity player = mc.player;
         if (nav == null) return;
-        if (nav.waitingForHealing) {
-            if (tickPostRescueHealing(mc)) {
-                nav.waitingForHealing = false;
-                beginRescueReturn(mc, nav);
-            }
-            return;
-        }
+        if (nav.waitingForHealing) return;
         if (discardRetreatTicks > 0) {
             // A rescue request takes priority over the short inventory discard retreat.
             discardRetreatTicks = 0;
@@ -8142,6 +7477,16 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.queryId = queryId; this.scopeHash = scopeHash; this.serverHash = serverHash;
             this.startedAt = startedAt; this.expectedRooms = Set.copyOf(expectedRooms);
         }
+    }
+
+    private record HubAction(int durationTicks,float yaw,float pitch,int selectedSlot,String heldItemId,
+                             boolean forward,boolean back,boolean left,boolean right,boolean jump,boolean sneak,
+                             boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
+                             String menuItemName,int menuButton) {
+        HubAction withDuration(int d){return new HubAction(d,yaw,pitch,selectedSlot,heldItemId,forward,back,left,right,jump,sneak,sprint,use,attack,menuTitle,menuSlot,menuItemId,menuItemName,menuButton);}
+        boolean sameInput(HubAction o){return o!=null&&menuSlot<0&&o.menuSlot<0&&Float.compare(yaw,o.yaw)==0&&Float.compare(pitch,o.pitch)==0
+                &&selectedSlot==o.selectedSlot&&Objects.equals(heldItemId,o.heldItemId)&&forward==o.forward&&back==o.back&&left==o.left
+                &&right==o.right&&jump==o.jump&&sneak==o.sneak&&sprint==o.sprint&&use==o.use&&attack==o.attack;}
     }
 
     private static final class HealingTask {
