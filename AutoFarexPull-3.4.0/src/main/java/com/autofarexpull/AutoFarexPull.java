@@ -1814,7 +1814,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (HOST_RUNNING.get() && rescueNavigation == null && !RESCUE_QUEUE.isEmpty()) {
             RescueRequest request = RESCUE_QUEUE.poll();
-            if (request != null) aimAndInteract(mc, request);
+            if (request != null) {
+                aimAndInteract(mc, request);
+                // If validation/path planning rejected the request before a navigation
+                // task was created, do not leave the requesting Client's auto-rescue held.
+                if (rescueNavigation == null) setRemoteRescueHold(request.owner, false);
+            }
         }
     }
 
