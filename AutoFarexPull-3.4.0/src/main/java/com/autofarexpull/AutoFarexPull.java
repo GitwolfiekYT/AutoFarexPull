@@ -1289,6 +1289,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 && localPearlBounceCount >= 2 && now - localPearlStableSince >= 1500L;
         if (ready && (lastPearlStasisPosition == null
                 || !Objects.equals(lastPearlStasisDimension, mc.world.getRegistryKey().getValue().toString())
+                || !Objects.equals(lastPearlStasisServerHash, pearlServerFingerprint(mc))
                 || lastPearlStasisPosition.squaredDistanceTo(pos) > 0.25)) {
             lastPearlStasisPosition = pos;
             lastPearlStasisDimension = mc.world.getRegistryKey().getValue().toString();
