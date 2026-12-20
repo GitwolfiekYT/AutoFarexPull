@@ -1889,6 +1889,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoveryActive = false;
             clearPendingLobbyRoute();
             markHomeRecoveryPositionHandled(mc);
+            registerLocationWatchdogFailure(reason + "; сохранённого дома нет");
             feedback(reason + " Сохранённого дома нет — название угадывать не буду.", "red");
         }
     }
