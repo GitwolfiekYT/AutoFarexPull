@@ -286,6 +286,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile double hubSpawnX, hubSpawnY, hubSpawnZ, hubTargetX, hubTargetY, hubTargetZ;
     private static volatile boolean hubRecording, hubRouteFinalized, hubReplayActive, hubRecoveryTriggered;
     private static int hubReplayIndex, hubReplayTicksLeft;
+    private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
     private static long sessionRestoreStartedAt;
     private static long hostWorldMissingSince;
@@ -375,6 +376,27 @@ public final class AutoFarexPull implements ClientModInitializer {
                                             feedback("Host запускается на порту " + PORT + ". Пароль комнаты установлен.", "gold");
                                             return 1;
                                         })))
+                        .then(ClientCommandManager.literal("record")
+                                .then(ClientCommandManager.literal("hub")
+                                        .executes(ctx -> {
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            ServerInfo server = mc.getCurrentServerEntry();
+                                            if (mc.player == null || mc.world == null || server == null || server.address == null) {
+                                                feedback("Для записи HUB нужно находиться на сервере.", "red"); return 0;
+                                            }
+                                            beginHubRecording(mc, server);
+                                            feedback("Запись HUB начата. Пройди маршрут до точки Host и выполни /afp record hub stop.", "aqua");
+                                            return 1;
+                                        })
+                                        .then(ClientCommandManager.literal("stop").executes(ctx -> {
+                                            MinecraftClient mc = MinecraftClient.getInstance();
+                                            if (!hubRecording || hubRoute.isEmpty()) {
+                                                feedback("Активная запись HUB отсутствует.", "yellow"); return 0;
+                                            }
+                                            finalizeHubRoute(mc);
+                                            return hubRouteFinalized ? 1 : 0;
+                                        })))
+                        )
                         .then(ClientCommandManager.literal("settings").executes(ctx -> {
                             MinecraftClient mc = MinecraftClient.getInstance();
                             mc.execute(() -> mc.setScreen(new RelaySettingsScreen(mc.currentScreen)));
@@ -1764,15 +1786,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastMinecraftServerName = current.name == null || current.name.isBlank() ? address : current.name;
                     savePersistentSettings();
                 }
-                if (!HOST_RUNNING.get()) tickHubRecorder(mc, current);
-                else tickHubRecovery(mc, current);
+                tickHubRecorder(mc, current);
+                tickHubRecovery(mc, current);
                 boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
                         || hostAnchorDimension.equals(mc.world.getRegistryKey())
                         && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
                 boolean stableTrustedPosition = (mc.player.isOnGround() || mc.player.isTouchingWater())
                         && !mc.player.hasVehicle() && canStandAt(mc.world, mc.player.getBlockPos())
                         && atHostAnchor && !returningToAnchor && rescueNavigation == null
-                        && healingTask == null && !hubReplayActive && !hubRecoveryTriggered;
+                        && healingTask == null && !hubReplayActive && !hubRecoveryTriggered && !hubRecording;
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive() && stableTrustedPosition) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
                     boolean changed = lastTrustedServerAddress == null || !lastTrustedServerAddress.equalsIgnoreCase(address)
@@ -1869,13 +1891,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             beginRescueReturn(mc, nav);
         }
         if ((locationWatchdogEnabled || forcedAnchorReturnPending) && healingTask == null
-                && !hubReplayActive && !hubRecoveryTriggered)
+                && !hubReplayActive && !hubRecoveryTriggered && !hubRecording)
             tickReturnToAnchor(mc);
-        else if (returningToAnchor && healingTask == null && !hubReplayActive && !hubRecoveryTriggered)
+        else if (returningToAnchor && healingTask == null && !hubReplayActive && !hubRecoveryTriggered && !hubRecording)
             abortReturn(mc);
         tickRescueNavigation(mc);
         tickPendingHealingModeRestore(mc);
-        if (healingTask == null && !hubReplayActive) {
+        if (healingTask == null && !hubReplayActive && !hubRecording && !hubRecoveryTriggered) {
             tickHomeRecovery(mc);
             trackHomeRecoveryTrigger(mc);
         }
@@ -2288,7 +2310,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickHomeRecovery(MinecraftClient mc) {
-        if (healingTask != null || hubReplayActive) return;
+        if (healingTask != null || hubReplayActive || hubRecording || hubRecoveryTriggered) return;
         if (!HOST_RUNNING.get()) { homeRecoveryActive = false; homeRecoveryCommandIssued = false; return; }
         if (!homeRecoveryActive || mc.player == null || !mc.player.isAlive() || mc.getNetworkHandler() == null) return;
         if (!homeRecoveryTabFallbackRequested) {
@@ -3948,6 +3970,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                 "1".equals(p[13]),hubDecode(p[14]),Integer.parseInt(p[15]),hubDecode(p[16]),hubDecode(p[17]),Integer.parseInt(p[18]));}
         catch(RuntimeException e){return null;}
     }
+    private static String itemId(ItemStack stack) {
+        return stack == null || stack.isEmpty() ? "minecraft:air" : Registries.ITEM.getId(stack.getItem()).toString();
+    }
+
+    private static boolean savedHostPasswordMissing() {
+        return savedHostPassword == null || savedHostPassword.isBlank();
+    }
+
+    private static boolean isAtSavedHostPoint(MinecraftClient mc, String address) {
+        return mc != null && mc.player != null && mc.world != null && address != null
+                && savedHostServer != null && savedHostServer.equalsIgnoreCase(address.trim())
+                && savedHostDimension != null
+                && savedHostDimension.equals(mc.world.getRegistryKey().getValue().toString())
+                && Math.abs(mc.player.getX() - savedHostX) <= 2.0
+                && Math.abs(mc.player.getY() - savedHostY) <= 2.0
+                && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
+    }
+
     private static void loadHubRoute() {
         hubRoute.clear(); Path file=hubRouteFile(); if(!Files.isRegularFile(file))return;
         Properties p=new Properties();
@@ -3984,51 +4024,100 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubTargetDimension=null;hubRouteFinalized=false;hubRecording=true;hubRecoveryTriggered=false;hubReplayActive=false;
         hubReplayIndex=0;hubReplayTicksLeft=0;
     }
-    private static void tickHubRecorder(MinecraftClient mc,ServerInfo server) {
-        if(mc==null||mc.player==null||mc.world==null||server==null||server.address==null||HOST_RUNNING.get())return;
-        String address=server.address.trim().toLowerCase(Locale.ROOT);
-        if(hubRouteFinalized&&address.equalsIgnoreCase(hubRouteServerAddress))return;
-        if(!hubRecording||!address.equalsIgnoreCase(hubRouteServerAddress))beginHubRecording(mc,server);
-        if(hubRecording)recordHubFrame(mc);
+    private static void tickHubRecorder(MinecraftClient mc, ServerInfo server) {
+        if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) return;
+        String address = server.address.trim().toLowerCase(Locale.ROOT);
+        if (hubRecording && !address.equalsIgnoreCase(hubRouteServerAddress)) {
+            hubRecording = false;
+            hubLastScreenTitle = null;
+            releaseHubReplayKeys(mc);
+            feedback("Запись HUB остановлена: подключение к другому серверу.", "yellow");
+            return;
+        }
+        if (hubRecording) {
+            if (isAtSavedHostPoint(mc, address)) {
+                finalizeHubRoute(mc);
+                return;
+            }
+            recordHubFrame(mc);
+            return;
+        }
+        if (hubRouteFinalized || savedHostServer == null || !savedHostServer.equalsIgnoreCase(address)
+                || savedHostDimension == null || savedHostPasswordMissing()) return;
+        if (isAtSavedHostPoint(mc, address)) return;
+        if (hubRouteServerAddress != null && !hubRouteServerAddress.equalsIgnoreCase(address)) return;
+        beginHubRecording(mc, server);
+        recordHubFrame(mc);
+        feedback("Обнаружен HUB на привязанном сервере. Автоматически записываю маршрут до Host.", "aqua");
     }
     private static void finalizeHubRoute(MinecraftClient mc) {
-        if(mc==null||mc.player==null||mc.world==null)return;
-        ServerInfo server=mc.getCurrentServerEntry();
-        if(server==null||server.address==null||server.address.isBlank()||!ServerAddress.isValid(server.address))return;
-        String address=server.address.trim().toLowerCase(Locale.ROOT);
-        if(!hubRecording||!address.equalsIgnoreCase(hubRouteServerAddress)){
-            if(hubRouteFinalized&&address.equalsIgnoreCase(hubRouteServerAddress)){
-                hubTargetDimension=mc.world.getRegistryKey().getValue().toString();hubTargetX=mc.player.getX();hubTargetY=mc.player.getY();hubTargetZ=mc.player.getZ();saveHubRoute();return;
-            }
-            beginHubRecording(mc,server);
+        if (mc == null || mc.player == null || mc.world == null) return;
+        ServerInfo server = mc.getCurrentServerEntry();
+        if (server == null || server.address == null || server.address.isBlank()
+                || !ServerAddress.isValid(server.address)) return;
+        String address = server.address.trim().toLowerCase(Locale.ROOT);
+        if (!hubRecording || !address.equalsIgnoreCase(hubRouteServerAddress)) {
+            feedback("Нельзя сохранить HUB-маршрут: активная запись для этого сервера не найдена.", "red");
+            return;
         }
-        recordHubFrame(mc);hubTargetDimension=mc.world.getRegistryKey().getValue().toString();
-        hubTargetX=mc.player.getX();hubTargetY=mc.player.getY();hubTargetZ=mc.player.getZ();
-        hubRouteFinalized=true;hubRecording=false;hubRecoveryTriggered=false;saveHubRoute();
-        feedback("Маршрут возвращения из HUB записан: "+hubRoute.size()+" действий до точки Host.","green");
+        recordHubFrame(mc);
+        hubTargetDimension = mc.world.getRegistryKey().getValue().toString();
+        hubTargetX = mc.player.getX();
+        hubTargetY = mc.player.getY();
+        hubTargetZ = mc.player.getZ();
+        hubRouteFinalized = !hubRoute.isEmpty();
+        hubRecording = false;
+        hubRecoveryTriggered = false;
+        hubReplayActive = false;
+        hubLastScreenTitle = null;
+        saveHubRoute();
+        feedback("Маршрут HUB сохранён: " + hubRoute.size() + " действий. Сервер: " + hubRouteServerAddress, "green");
     }
     private static void recordHubFrame(MinecraftClient mc) {
-        if(!hubRecording||mc==null||mc.player==null||mc.world==null||hubRoute.size()>=60000)return;
-        ClientPlayerEntity p=mc.player;ItemStack held=p.getMainHandStack();
-        String item=held.isEmpty()?"minecraft:air":Registries.ITEM.getId(held.getItem()).toString();
-        HubAction a=new HubAction(1,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),item,
-                mc.options.forwardKey.isPressed(),mc.options.backKey.isPressed(),mc.options.leftKey.isPressed(),mc.options.rightKey.isPressed(),
-                mc.options.jumpKey.isPressed(),mc.options.sneakKey.isPressed(),mc.options.sprintKey.isPressed(),mc.options.useKey.isPressed(),
-                mc.options.attackKey.isPressed(),"",-1,"","",0);
-        if(!hubRoute.isEmpty()){int i=hubRoute.size()-1;HubAction last=hubRoute.get(i);if(last.sameInput(a)&&last.durationTicks<12000){hubRoute.set(i,last.withDuration(last.durationTicks+1));return;}}
+        if (!hubRecording || mc == null || mc.player == null || mc.world == null || hubRoute.size() >= 60000) return;
+        ClientPlayerEntity p = mc.player;
+        if (mc.currentScreen instanceof HandledScreen<?> menu) {
+            String title = menu.getTitle().getString();
+            if (!Objects.equals(title, hubLastScreenTitle)) {
+                hubRoute.add(new HubAction(0, p.getYaw(), p.getPitch(), p.getInventory().getSelectedSlot(),
+                        itemId(p.getMainHandStack()), false, false, false, false, false, false, false, false, false,
+                        title, -2, "", "", 0));
+                hubLastScreenTitle = title;
+            }
+            return;
+        }
+        if (hubLastScreenTitle != null) {
+            hubRoute.add(new HubAction(0, p.getYaw(), p.getPitch(), p.getInventory().getSelectedSlot(),
+                    itemId(p.getMainHandStack()), false, false, false, false, false, false, false, false, false,
+                    hubLastScreenTitle, -3, "", "", 0));
+            hubLastScreenTitle = null;
+        }
+        HubAction a = new HubAction(1, p.getYaw(), p.getPitch(), p.getInventory().getSelectedSlot(), itemId(p.getMainHandStack()),
+                mc.options.forwardKey.isPressed(), mc.options.backKey.isPressed(), mc.options.leftKey.isPressed(),
+                mc.options.rightKey.isPressed(), mc.options.jumpKey.isPressed(), mc.options.sneakKey.isPressed(),
+                mc.options.sprintKey.isPressed(), mc.options.useKey.isPressed(), mc.options.attackKey.isPressed(),
+                "", -1, "", "", 0);
+        if (!hubRoute.isEmpty()) {
+            int i = hubRoute.size() - 1;
+            HubAction last = hubRoute.get(i);
+            if (last.sameInput(a) && last.durationTicks < 12000) {
+                hubRoute.set(i, last.withDuration(last.durationTicks + 1));
+                return;
+            }
+        }
         hubRoute.add(a);
     }
-    private static void recordHubMenuClick(Screen screen,double mouseX,double mouseY,int button) {
-        if(!hubRecording||!(screen instanceof HandledScreen<?> menu)||hubRoute.size()>=60000)return;
+    private static void recordHubMenuClick(Screen screen, double mouseX, double mouseY, int button) {
+        if (!hubRecording || !(screen instanceof HandledScreen<?> menu) || hubRoute.size() >= 60000) return;
         try {
             net.minecraft.screen.slot.Slot slot = ((HandledScreenAccessor) menu)
                     .autofarexpull$invokeGetSlotAt(mouseX, mouseY);
-            if (slot == null || slot.getStack().isEmpty()) return;
+            if (slot == null) return;
             ItemStack stack = slot.getStack();
             hubRoute.add(new HubAction(0, 0, 0, -1, "", false, false, false, false, false, false,
                     false, false, false, menu.getTitle().getString(), slot.id,
-                    Registries.ITEM.getId(stack.getItem()).toString(), stack.getName().getString(), button));
-        } catch (RuntimeException ignored) {}
+                    itemId(stack), stack.isEmpty() ? "" : stack.getName().getString(), Math.max(0, Math.min(1, button))));
+        } catch (RuntimeException ignored) { }
     }
     private static void setHubReplayKeys(MinecraftClient mc,HubAction a) {
         mc.options.forwardKey.setPressed(a.forward);mc.options.backKey.setPressed(a.back);mc.options.leftKey.setPressed(a.left);
@@ -4047,85 +4136,125 @@ public final class AutoFarexPull implements ClientModInitializer {
                 &&mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubTargetX,hubTargetY,hubTargetZ))<=1.0;
     }
     private static void finishHubRecovery(MinecraftClient mc) {
-        releaseHubReplayKeys(mc);hubReplayActive=false;hubRecoveryTriggered=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
-        if(mc!=null&&mc.player!=null&&mc.world!=null){
-            hostAnchor=new Vec3d(hubTargetX,hubTargetY,hubTargetZ);hostAnchorDimension=mc.world.getRegistryKey();
-            lastObservedPosition=mc.player.getEntityPos();lastObservedDimension=mc.world.getRegistryKey();lastObservedAlive=true;
-            trustedRejoinCheckPending=false;persistTrustedLocation(mc);
+        releaseHubReplayKeys(mc);
+        hubReplayActive = false;
+        hubRecording = false;
+        hubRecoveryTriggered = false;
+        hubReplayIndex = 0;
+        hubReplayTicksLeft = 0;
+        hubReplayWaitStartedAt = 0L;
+        if (mc != null && mc.player != null && mc.world != null) {
+            hostAnchor = new Vec3d(hubTargetX, hubTargetY, hubTargetZ);
+            hostAnchorDimension = mc.world.getRegistryKey();
+            lastObservedPosition = mc.player.getEntityPos();
+            lastObservedDimension = mc.world.getRegistryKey();
+            lastObservedAlive = true;
+            trustedRejoinCheckPending = false;
+            persistTrustedLocation(mc);
+            if (!HOST_RUNNING.get() && "HOST".equals(savedRole) && autoHostEnabled
+                    && savedHostPassword != null && !savedHostPassword.isBlank()) {
+                feedback("Точка Host достигнута. Восстанавливаю Host-сессию...", "aqua");
+                startHost(savedHostPassword, false);
+            }
         }
-        feedback("Farex вернулся на сохранённые координаты Host. Восстановление HUB завершено.","green");
+        feedback("Farex вернулся на сохранённую точку Host. Воспроизведение HUB завершено.", "green");
     }
-    private static void startHubHomeFallback(MinecraftClient mc,Vec3d target,RegistryKey<World> dimension) {
-        forcedAnchorReturnPending = true;
-        if (returningToAnchor) abortReturn(mc);
-        releaseHubReplayKeys(mc);hubReplayActive=false;hubReplayIndex=0;hubReplayTicksLeft=0;hubRecoveryTriggered=true;
-        hostAnchor=target;hostAnchorDimension=dimension;
-        if(!homeRecoveryActive){feedback("Farex оказался не на точке появления HUB. Использую /home для возврата к Host.","yellow");startHomeRecovery(mc,target,dimension);}
+    private static void startHubHomeFallback(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
+        releaseHubReplayKeys(mc);
+        hubReplayActive = false;
+        hubRecoveryTriggered = false;
+        hubReplayIndex = 0;
+        hubReplayTicksLeft = 0;
+        feedback("HUB-маршрут недоступен или не распознан. /home не вызывается; требуется запись маршрута через /afp record hub.", "red");
     }
     private static void startHubReplay(MinecraftClient mc) {
-        if(hubRoute.isEmpty()){startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);return;}
-        if (returningToAnchor) abortReturn(mc);
-        releaseHubReplayKeys(mc);hubReplayActive=true;hubRecoveryTriggered=true;hubReplayIndex=0;hubReplayTicksLeft=0;hubReplayWaitStartedAt=0L;
-        feedback("Обнаружен HUB. Воспроизвожу записанные действия до точки Host...","aqua");
-    }
-    private static void tickHubReplay(MinecraftClient mc) {
-        if(!hubReplayActive||mc==null||mc.player==null||mc.world==null)return;
-        if(hubAtTarget(mc)){finishHubRecovery(mc);return;}
-        if(hubRoute.isEmpty()){startHubHomeFallback(mc,hostAnchor,hostAnchorDimension);return;}
-        if(hubReplayIndex>=hubRoute.size()){releaseHubReplayKeys(mc);hubReplayIndex=0;hubReplayTicksLeft=0;return;}
-        HubAction a=hubRoute.get(hubReplayIndex);
-        if(a.menuSlot>=0){
-            releaseHubReplayKeys(mc);
-            if (hubReplayWaitStartedAt == 0L) hubReplayWaitStartedAt = System.currentTimeMillis();
-            if (!(mc.currentScreen instanceof HandledScreen<?> menu)
-                    || !menu.getTitle().getString().equals(a.menuTitle)) {
-                if (System.currentTimeMillis() - hubReplayWaitStartedAt > 12000L) {
-                    hubReplayIndex = 0; hubReplayTicksLeft = 0; hubReplayWaitStartedAt = 0L;
-                }
-                return;
-            }
-            net.minecraft.screen.slot.Slot target = null;
-            for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
-                ItemStack stack = slot.getStack();
-                if (slot.id == a.menuSlot && !stack.isEmpty()
-                        && Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
-                        && stack.getName().getString().equals(a.menuItemName)) { target = slot; break; }
-            }
-            if (target == null) {
-                for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
-                    ItemStack stack = slot.getStack();
-                    if (!stack.isEmpty() && Registries.ITEM.getId(stack.getItem()).toString().equals(a.menuItemId)
-                            && stack.getName().getString().equals(a.menuItemName)) { target = slot; break; }
-                }
-            }
-            if(target==null){
-                if (System.currentTimeMillis() - hubReplayWaitStartedAt > 12000L) {
-                    hubReplayIndex = 0; hubReplayTicksLeft = 0; hubReplayWaitStartedAt = 0L;
-                }
-                return;
-            }
-            mc.interactionManager.clickSlot(menu.getScreenHandler().syncId,target.id,Math.max(0,Math.min(1,a.menuButton)),SlotActionType.PICKUP,mc.player);
-            hubReplayIndex++;hubReplayWaitStartedAt=0L;return;
-        }
-        if (mc.currentScreen instanceof HandledScreen<?>) {
-            releaseHubReplayKeys(mc);
-            if (hubReplayTicksLeft > 0) {
-                hubReplayTicksLeft--;
-                if (hubReplayTicksLeft <= 0) hubReplayIndex++;
-            } else hubReplayIndex++;
+        if (hubRoute.isEmpty() || !hubRouteFinalized) {
+            feedback("Сохранённый HUB-маршрут пуст или не завершён. Используй /afp record hub.", "red");
+            hubRecoveryTriggered = false;
             return;
         }
-        if(mc.currentScreen!=null){releaseHubReplayKeys(mc);return;}
-        if(hubReplayTicksLeft<=0){
-            int selected=Math.max(0,Math.min(8,a.selectedSlot));ItemStack stack=mc.player.getInventory().getStack(selected);
-            String currentId=stack.isEmpty()?"minecraft:air":Registries.ITEM.getId(stack.getItem()).toString();
-            if(!Objects.equals(currentId,a.heldItemId))for(int i=0;i<9;i++){ItemStack candidate=mc.player.getInventory().getStack(i);
-                String id=candidate.isEmpty()?"minecraft:air":Registries.ITEM.getId(candidate.getItem()).toString();
-                if(Objects.equals(id,a.heldItemId)){selected=i;break;}}
-            mc.player.getInventory().setSelectedSlot(selected);mc.player.setYaw(a.yaw);mc.player.setPitch(a.pitch);
-            setHubReplayKeys(mc,a);hubReplayTicksLeft=Math.max(1,a.durationTicks);
+        if (returningToAnchor) abortReturn(mc);
+        releaseHubReplayKeys(mc);
+        hubReplayActive = true;
+        hubRecoveryTriggered = true;
+        hubReplayIndex = 0;
+        hubReplayTicksLeft = 0;
+        hubReplayWaitStartedAt = 0L;
+        feedback("Обнаружен HUB. Воспроизвожу сохранённые действия и GUI-клики до точки Host...", "aqua");
+    }
+    private static void tickHubReplay(MinecraftClient mc) {
+        if (!hubReplayActive || mc == null || mc.player == null || mc.world == null) return;
+        if (hubAtTarget(mc)) { finishHubRecovery(mc); return; }
+        if (hubReplayIndex >= hubRoute.size()) {
+            releaseHubReplayKeys(mc);
+            hubReplayActive = false;
+            hubRecoveryTriggered = false;
+            hubReplayIndex = 0;
+            hubReplayTicksLeft = 0;
+            feedback("Маршрут HUB закончился, но точка Host не достигнута. Replay остановлен без вызова /home.", "red");
+            return;
         }
-        hubReplayTicksLeft--;if(hubReplayTicksLeft<=0)hubReplayIndex++;
+        HubAction a = hubRoute.get(hubReplayIndex);
+        if (a.menuSlot == -2) {
+            releaseHubReplayKeys(mc);
+            if (mc.currentScreen instanceof HandledScreen<?> menu
+                    && menu.getTitle().getString().equals(a.menuTitle)) hubReplayIndex++;
+            return;
+        }
+        if (a.menuSlot == -3) {
+            releaseHubReplayKeys(mc);
+            if (!(mc.currentScreen instanceof HandledScreen<?>)) hubReplayIndex++;
+            return;
+        }
+        if (a.menuSlot >= 0) {
+            releaseHubReplayKeys(mc);
+            if (!(mc.currentScreen instanceof HandledScreen<?> menu)
+                    || !menu.getTitle().getString().equals(a.menuTitle)) return;
+            net.minecraft.screen.slot.Slot target = null;
+            for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
+                if (slot.id != a.menuSlot) continue;
+                ItemStack stack = slot.getStack();
+                if ("minecraft:air".equals(a.menuItemId)
+                        ? stack.isEmpty()
+                        : !stack.isEmpty() && itemId(stack).equals(a.menuItemId)
+                            && (a.menuItemName == null || a.menuItemName.isEmpty()
+                                || stack.getName().getString().equals(a.menuItemName))) {
+                    target = slot; break;
+                }
+            }
+            if (target == null && !"minecraft:air".equals(a.menuItemId)) {
+                for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
+                    ItemStack stack = slot.getStack();
+                    if (!stack.isEmpty() && itemId(stack).equals(a.menuItemId)
+                            && (a.menuItemName == null || a.menuItemName.isEmpty()
+                                || stack.getName().getString().equals(a.menuItemName))) { target = slot; break; }
+                }
+            }
+            if (target == null) return;
+            mc.interactionManager.clickSlot(menu.getScreenHandler().syncId, target.id,
+                    Math.max(0, Math.min(1, a.menuButton)), SlotActionType.PICKUP, mc.player);
+            hubReplayIndex++;
+            return;
+        }
+        if (mc.currentScreen != null) { releaseHubReplayKeys(mc); return; }
+        if (hubReplayTicksLeft <= 0) {
+            int selected = Math.max(0, Math.min(8, a.selectedSlot));
+            if (a.heldItemId != null && !a.heldItemId.isEmpty()) {
+                ItemStack current = mc.player.getInventory().getStack(selected);
+                if (!itemId(current).equals(a.heldItemId)) {
+                    for (int i = 0; i < 9; i++) {
+                        if (itemId(mc.player.getInventory().getStack(i)).equals(a.heldItemId)) { selected = i; break; }
+                    }
+                }
+            }
+            mc.player.getInventory().setSelectedSlot(selected);
+            mc.player.setYaw(a.yaw);
+            mc.player.setPitch(a.pitch);
+            setHubReplayKeys(mc, a);
+            hubReplayTicksLeft = Math.max(1, a.durationTicks);
+        }
+        hubReplayTicksLeft--;
+        if (hubReplayTicksLeft <= 0) hubReplayIndex++;
     }
     private static boolean hubRouteHasUsefulActions() {
         HubAction first = null;
@@ -4140,66 +4269,37 @@ public final class AutoFarexPull implements ClientModInitializer {
         return false;
     }
 
-    private static void tickHubRecovery(MinecraftClient mc,ServerInfo current) {
-        if(!HOST_RUNNING.get()||mc==null||mc.player==null||mc.world==null||current==null
-                ||healingTask!=null||rescueNavigation!=null)return;
-        String address=current.address==null?"":current.address.trim().toLowerCase(Locale.ROOT);
-        if (savedHostServer != null && !savedHostServer.equalsIgnoreCase(address)) return;
-        if(savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)&&(hostAnchor==null||hostAnchorDimension==null)){
-            Identifier id=Identifier.tryParse(savedHostDimension);if(id!=null){hostAnchor=new Vec3d(savedHostX,savedHostY,savedHostZ);hostAnchorDimension=RegistryKey.of(RegistryKeys.WORLD,id);}
-        }
-        boolean routeServerMatches = hubRouteServerAddress != null && address.equalsIgnoreCase(hubRouteServerAddress);
-        if (!routeServerMatches) {
-            hubRoute.clear();
-            hubRouteFinalized = false;
-            hubSpawnDimension = null;
-            if (savedHostDimension != null) {
-                hubTargetDimension = savedHostDimension;
-                hubTargetX = savedHostX; hubTargetY = savedHostY; hubTargetZ = savedHostZ;
+    private static void tickHubRecovery(MinecraftClient mc, ServerInfo current) {
+        if (mc == null || mc.player == null || mc.world == null || current == null || current.address == null
+                || healingTask != null || rescueNavigation != null || homeRecoveryActive) return;
+        String address = current.address.trim().toLowerCase(Locale.ROOT);
+        if (savedHostServer == null || !savedHostServer.equalsIgnoreCase(address)) return;
+        if (hubRouteServerAddress != null && !hubRouteServerAddress.equalsIgnoreCase(address)) return;
+        if (savedHostDimension != null && (hostAnchor == null || hostAnchorDimension == null)) {
+            Identifier id = Identifier.tryParse(savedHostDimension);
+            if (id != null) {
+                hostAnchor = new Vec3d(savedHostX, savedHostY, savedHostZ);
+                hostAnchorDimension = RegistryKey.of(RegistryKeys.WORLD, id);
             }
         }
-        if(hubTargetDimension==null&&savedHostDimension!=null&&savedHostServer!=null&&savedHostServer.equalsIgnoreCase(address)){
-            hubTargetDimension=savedHostDimension;hubTargetX=savedHostX;hubTargetY=savedHostY;hubTargetZ=savedHostZ;
-        }
-        if(hostAnchor==null||hostAnchorDimension==null)return;
-        if(hubReplayActive){tickHubReplay(mc);return;}
-        if(homeRecoveryActive)return;
-        if(hubAtTarget(mc)){
-            if(hubRecoveryTriggered) finishHubRecovery(mc);
-            else if ((lastTrustedServerAddress == null || !lastTrustedServerAddress.equalsIgnoreCase(address))
-                    || !Objects.equals(lastTrustedDimension, mc.world.getRegistryKey().getValue().toString())
-                    || mc.player.getBlockPos().getX() != lastTrustedX
-                    || mc.player.getBlockPos().getY() != lastTrustedY
-                    || mc.player.getBlockPos().getZ() != lastTrustedZ) persistTrustedLocation(mc);
+        if (hubReplayActive) { tickHubReplay(mc); return; }
+        if (hubRecording) return;
+        if (isAtSavedHostPoint(mc, address)) {
+            if (hubRecoveryTriggered) finishHubRecovery(mc);
+            else if (!HOST_RUNNING.get() && "HOST".equals(savedRole) && autoHostEnabled
+                    && savedHostPassword != null && !savedHostPassword.isBlank()) {
+                startHost(savedHostPassword, false);
+            }
             return;
         }
-        String dim=mc.world.getRegistryKey().getValue().toString();
-        if (hubTargetDimension == null || hubRecoveryTriggered) return;
-        // A server HUB can use the same dimension as the saved Host location.
-        // Detect the recorded HUB spawn before applying the same-dimension drift
-        // shortcut; otherwise a nearby HUB is silently treated as normal gameplay.
+        if (!hubRouteFinalized || !address.equalsIgnoreCase(hubRouteServerAddress)) return;
         boolean atRecordedHubSpawn = hubSpawnDimension != null
-                && dim.equals(hubSpawnDimension)
+                && mc.world.getRegistryKey().getValue().toString().equals(hubSpawnDimension)
                 && mc.player.getEntityPos().squaredDistanceTo(new Vec3d(hubSpawnX, hubSpawnY, hubSpawnZ)) <= 64.0;
-        if (atRecordedHubSpawn && routeServerMatches) {
+        if (atRecordedHubSpawn) {
             hubRecoveryTriggered = true;
-            if (hubRouteFinalized && hubRouteHasUsefulActions()) startHubReplay(mc);
-            else startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
-            return;
+            startHubReplay(mc);
         }
-        if (dim.equals(hubTargetDimension)) {
-            double dx = Math.abs(mc.player.getX() - hubTargetX);
-            double dy = Math.abs(mc.player.getY() - hubTargetY);
-            double dz = Math.abs(mc.player.getZ() - hubTargetZ);
-            boolean walkableDrift = dx <= 24.0 && dz <= 24.0 && dy <= 6.0;
-            if (!walkableDrift && !forcedAnchorReturnPending) {
-                hubRecoveryTriggered = true;
-                startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
-            }
-            return;
-        }
-        hubRecoveryTriggered = true;
-        startHubHomeFallback(mc, hostAnchor, hostAnchorDimension);
     }
 
     private static void setMinecraftReconnectState(String state, String notice) {
@@ -4632,32 +4732,26 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
         private static void maybeRestoreSession(MinecraftClient mc) {
-        if (mc.player == null || mc.world == null) {
+        if (mc == null || mc.player == null || mc.world == null) {
             sessionRestoreChecked = false;
             sessionRestoreStartedAt = 0L;
             return;
         }
         if (sessionRestoreChecked) return;
         if ("HOST".equals(savedRole) && autoHostEnabled && savedHostLogin != null && savedHostPassword != null) {
-            if (sessionRestoreStartedAt == 0L) sessionRestoreStartedAt = System.currentTimeMillis();
             ServerInfo entry = mc.getCurrentServerEntry();
             if (entry != null && entry.address != null && savedHostServer != null
                     && savedHostServer.equalsIgnoreCase(entry.address.trim().toLowerCase(Locale.ROOT))) {
                 sessionRestoreChecked = true;
-                boolean atHost = savedHostDimension != null
-                        && savedHostDimension.equals(mc.world.getRegistryKey().getValue().toString())
-                        && Math.abs(mc.player.getX() - savedHostX) <= 2.0
-                        && Math.abs(mc.player.getY() - savedHostY) <= 2.0
-                        && Math.abs(mc.player.getZ() - savedHostZ) <= 2.0;
-                feedback(atHost ? "Узнал прежний мир и позицию. Восстанавливаю Host и комнату..."
-                        : "Сервер узнан. Запускаю Host и проверяю возвращение из HUB...",
-                        atHost ? "green" : "aqua");
-                startHost(savedHostPassword, false);
+                if (isAtSavedHostPoint(mc, entry.address)) {
+                    feedback("Сервер и исходная точка Host подтверждены. Восстанавливаю Host...", "green");
+                    startHost(savedHostPassword, false);
+                } else if (hubRouteFinalized && entry.address.equalsIgnoreCase(hubRouteServerAddress)) {
+                    feedback("Сервер узнан, но Farex находится вне точки Host. Сначала восстановлю маршрут HUB.", "aqua");
+                } else {
+                    feedback("Сервер узнан, но точка Host не совпадает. Запускаю запись HUB; Host включится после прибытия.", "yellow");
+                }
                 return;
-            }
-            if (System.currentTimeMillis() - sessionRestoreStartedAt > 30000L) {
-                sessionRestoreChecked = true;
-                feedback("Авто-Host не запущен: сохранённый сервер не совпал за 30 секунд.", "yellow");
             }
             return;
         }
@@ -5895,7 +5989,11 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void tickReturnToAnchor(MinecraftClient mc) {
         ClientPlayerEntity player = mc.player;
-        if (healingTask != null || hubReplayActive || hubRecoveryTriggered) return;
+        if (hubRecording || hubReplayActive || hubRecoveryTriggered) {
+            if (returningToAnchor) abortReturn(mc);
+            return;
+        }
+        if (healingTask != null) return;
         if (!locationWatchdogEnabled && !forcedAnchorReturnPending) {
             if (returningToAnchor) abortReturn(mc);
             return;
@@ -5904,29 +6002,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        if (!HOST_RUNNING.get() || rescueNavigation != null || healingTask != null
-                || hubReplayActive || hubRecoveryTriggered
-                || (!RESCUE_QUEUE.isEmpty() && !forcedAnchorReturnPending)
+        if (!HOST_RUNNING.get() || rescueNavigation != null || (!RESCUE_QUEUE.isEmpty() && !forcedAnchorReturnPending)
                 || homeRecoveryActive || player == null || mc.world == null) {
             if (returningToAnchor) abortReturn(mc);
             return;
         }
-        if (hostAnchor == null || hostAnchorDimension == null) {
-            if (!player.isOnGround() && !player.isTouchingWater()) return;
-            hostAnchor = new Vec3d(player.getX(), player.getY(), player.getZ());
-            hostAnchorDimension = mc.world.getRegistryKey();
-            feedback("Точка возврата Farex установлена: " + hostAnchor.toString(), "light_purple");
-        }
+        if (hostAnchor == null || hostAnchorDimension == null) return;
         if (!mc.world.getRegistryKey().equals(hostAnchorDimension)) {
             if (returningToAnchor) abortReturn(mc);
-            if (!homeRecoveryActive && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt)
-                startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             return;
         }
-        if (player.hasVehicle()) {
-            if (returningToAnchor) abortReturn(mc);
-            return;
-        }
+        if (player.hasVehicle()) { if (returningToAnchor) abortReturn(mc); return; }
         if (mc.currentScreen != null) {
             if (returningToAnchor) releaseReturnKeys(mc);
             watchdogWaterLastPosition = null;
@@ -5962,18 +6048,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Farex смещён. Прокладываю безопасный маршрут к исходной позиции...", "yellow");
         }
         if (player.isTouchingWater()) {
-            // Water movement is not represented reliably by the solid-floor A* graph.
             watchdogNavigation = null;
             watchdogNavigationTarget = null;
             Vec3d current = player.getEntityPos();
             if (watchdogWaterLastPosition == null || current.squaredDistanceTo(watchdogWaterLastPosition) >= 0.005) {
-                watchdogWaterLastPosition = current;
-                watchdogWaterStuckTicks = 0;
+                watchdogWaterLastPosition = current; watchdogWaterStuckTicks = 0;
             } else if (++watchdogWaterStuckTicks >= 30) {
-                watchdogWaterLastPosition = null;
-                watchdogWaterStuckTicks = 0;
-                failWatchdogNavigation(mc, "нет прогресса при возвращении через воду");
-                return;
+                watchdogWaterLastPosition = null; watchdogWaterStuckTicks = 0;
+                failWatchdogNavigation(mc, "нет прогресса при возвращении через воду"); return;
             }
             aimHorizontallyAt(player, hostAnchor);
             mc.options.forwardKey.setPressed(true);
