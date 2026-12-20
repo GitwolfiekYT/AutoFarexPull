@@ -2995,6 +2995,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             rememberedLobbySelectorItemId = p.getProperty("minecraft.reconnect.selector.itemId");
             rememberedLobbySelectorName = p.getProperty("minecraft.reconnect.selector.itemName");
             rememberedLobbySelectorSlot = boundedIntSetting(p, "minecraft.reconnect.selector.slot", -1, -1, 8);
+            rememberedLobbyRouteLabel = p.getProperty("minecraft.reconnect.route.label");
+            rememberedLobbyRouteMenuTitle = p.getProperty("minecraft.reconnect.route.menuTitle");
+            rememberedLobbyRouteSlot = boundedIntSetting(p, "minecraft.reconnect.route.slot", -1, -1, 255);
             lastMinecraftServerAddress = p.getProperty("minecraft.lastServerAddress");
             lastMinecraftServerName = p.getProperty("minecraft.lastServerName");
             lastTrustedServerAddress = p.getProperty("minecraft.lastTrustedServerAddress");
@@ -3070,6 +3073,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (rememberedLobbySelectorName != null) p.setProperty("minecraft.reconnect.selector.itemName", rememberedLobbySelectorName);
             else p.remove("minecraft.reconnect.selector.itemName");
             p.setProperty("minecraft.reconnect.selector.slot", Integer.toString(rememberedLobbySelectorSlot));
+            put(p, "minecraft.reconnect.route.label", rememberedLobbyRouteLabel);
+            put(p, "minecraft.reconnect.route.menuTitle", rememberedLobbyRouteMenuTitle);
+            p.setProperty("minecraft.reconnect.route.slot", Integer.toString(rememberedLobbyRouteSlot));
             put(p, "minecraft.lastServerAddress", lastMinecraftServerAddress);
             put(p, "minecraft.lastServerName", lastMinecraftServerName);
             put(p, "minecraft.lastTrustedServerAddress", lastTrustedServerAddress);
