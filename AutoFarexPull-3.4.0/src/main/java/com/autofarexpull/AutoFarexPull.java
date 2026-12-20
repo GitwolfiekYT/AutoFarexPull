@@ -4536,6 +4536,35 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         lobbySelectorRetryPending = false;
         lobbySelectorNextProbeAt = now + 2500L;
+        boolean hasUntestedSelectorItem = false;
+        for (int slot = 0; slot < mc.player.getInventory().size(); slot++) {
+            ItemStack stack = mc.player.getInventory().getStack(slot);
+            if (stack.isEmpty() || !isExplicitSelectorName(stack.getName().getString())) continue;
+            String key = Registries.ITEM.getId(stack.getItem()) + "|" + normalizeReconnectLabel(stack.getName().getString()) + "|" + slot;
+            if (!lobbySelectorTried.contains(key)) { hasUntestedSelectorItem = true; break; }
+        }
+        if (!hasUntestedSelectorItem && HOST_RUNNING.get() && !homeRecoveryActive
+                && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt) {
+            ServerInfo currentServer = mc.getCurrentServerEntry();
+            if (currentServer != null && currentServer.address != null && lastTrustedServerAddress != null
+                    && currentServer.address.equalsIgnoreCase(lastTrustedServerAddress)) {
+                Vec3d recoveryTarget = hostAnchor;
+                RegistryKey<World> recoveryDimension = hostAnchorDimension;
+                if (recoveryTarget == null || recoveryDimension == null) {
+                    Identifier savedDimension = lastTrustedDimension == null ? null : Identifier.tryParse(lastTrustedDimension);
+                    if (savedDimension != null) {
+                        recoveryTarget = new Vec3d(lastTrustedX + 0.5, lastTrustedY, lastTrustedZ + 0.5);
+                        recoveryDimension = RegistryKey.of(RegistryKeys.WORLD, savedDimension);
+                    }
+                }
+                if (recoveryTarget != null && recoveryDimension != null) {
+                    lobbySelectorDirectMenu = false;
+                    lobbyMenuReopenAttempts = 0;
+                    feedback("[Minecraft Reconnect] Подтверждённых селекторов больше нет. Перехожу к проверенному Home Recovery.", "yellow");
+                    startHomeRecovery(mc, recoveryTarget, recoveryDimension);
+                }
+            }
+        }
     }
 
     private static void recordReconnectStateMessage(String rawMessage) {
