@@ -298,12 +298,12 @@ public final class HubSessionRecorder {
         event.item = itemId(stack);
         event.itemData = stackSignature(stack);
         event.count = stack.getCount();
-        event.label = stack.isEmpty() ? "" : stack.getName().getString();
+        // New route files never persist user-defined item display text; the component
+        // fingerprint below validates the stack without storing its readable name.
         ItemStack cursor = player.currentScreenHandler.getCursorStack();
         event.cursorItem = itemId(cursor);
         event.cursorData = stackSignature(cursor);
         event.cursorCount = cursor.getCount();
-        event.cursorLabel = cursor.isEmpty() ? "" : cursor.getName().getString();
         addEvent(event);
     }
 
@@ -570,11 +570,11 @@ public final class HubSessionRecorder {
             if (event.slot < 0 || event.slot >= mc.player.currentScreenHandler.slots.size()) return false;
             ItemStack stack = mc.player.currentScreenHandler.getSlot(event.slot).getStack();
             if (!event.item.equals(itemId(stack)) || event.count != stack.getCount()
-                    || !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString())
+                    || (event.itemData.isEmpty() && !event.label.equals(stack.isEmpty() ? "" : stack.getName().getString()))
                     || (!event.itemData.isEmpty() && !event.itemData.equals(stackSignature(stack)))) return false;
             ItemStack cursor = mc.player.currentScreenHandler.getCursorStack();
             if (!event.cursorItem.equals(itemId(cursor)) || event.cursorCount != cursor.getCount()
-                    || !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString())
+                    || (event.cursorData.isEmpty() && !event.cursorLabel.equals(cursor.isEmpty() ? "" : cursor.getName().getString()))
                     || (!event.cursorData.isEmpty() && !event.cursorData.equals(stackSignature(cursor)))) return false;
             SlotActionType action;
             try { action = SlotActionType.valueOf(event.action); }
