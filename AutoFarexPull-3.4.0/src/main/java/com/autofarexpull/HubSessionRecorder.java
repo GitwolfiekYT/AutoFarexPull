@@ -9,6 +9,8 @@ import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.screen.slot.SlotActionType;
@@ -43,7 +45,7 @@ public final class HubSessionRecorder {
     private static final int FORMAT = 1;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 100;
-    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5;
+    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6;
 
     private static String activeServerKey;
     private static Path activeFile;
@@ -230,6 +232,24 @@ public final class HubSessionRecorder {
         event.action = action.name();
         event.item = itemId(stack);
         event.count = stack.getCount();
+        addEvent(event);
+    }
+
+    public static void recordEntityUse(Entity entity, Hand hand, Vec3d hitPosition,
+                                        PlayerEntity player, boolean atLocation) {
+        if (!recording || playback || entity == null || hand == null || player == null) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.player == null || mc.world == null
+                || !mc.player.getUuid().equals(player.getUuid())) return;
+        Event event = actionEvent(ENTITY_USE, mc);
+        Vec3d entityPos = entity.getEntityPos();
+        event.x = entityPos.x; event.y = entityPos.y; event.z = entityPos.z;
+        Vec3d hit = hitPosition == null ? entityPos : hitPosition;
+        event.hitX = hit.x; event.hitY = hit.y; event.hitZ = hit.z;
+        event.block = Registries.ENTITY_TYPE.getId(entity.getType()).toString();
+        event.hand = hand.name();
+        event.item = itemId(player.getStackInHand(hand));
+        event.button = atLocation ? 1 : 0;
         addEvent(event);
     }
 
@@ -443,6 +463,30 @@ public final class HubSessionRecorder {
             catch (Exception ignored) { return false; }
             if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
             mc.interactionManager.interactItem(mc.player, hand);
+            return true;
+        }
+        if (event.type == ENTITY_USE) {
+            Hand hand;
+            try { hand = Hand.valueOf(event.hand); } catch (Exception ignored) { return false; }
+            if (!event.item.equals(itemId(mc.player.getStackInHand(hand)))) return false;
+            Vec3d recordedPos = new Vec3d(event.x, event.y, event.z);
+            Entity target = null;
+            double bestDistance = 16.0;
+            for (Entity candidate : mc.world.getEntities()) {
+                if (!Registries.ENTITY_TYPE.getId(candidate.getType()).toString().equals(event.block)) continue;
+                double distance = candidate.getEntityPos().squaredDistanceTo(recordedPos);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    target = candidate;
+                }
+            }
+            if (target == null) return false;
+            if (event.button == 1) {
+                mc.interactionManager.interactEntityAtLocation(mc.player, target,
+                        new EntityHitResult(target, new Vec3d(event.hitX, event.hitY, event.hitZ)), hand);
+            } else {
+                mc.interactionManager.interactEntity(mc.player, target, hand);
+            }
             return true;
         }
         if (event.type == BLOCK_ATTACK) {
