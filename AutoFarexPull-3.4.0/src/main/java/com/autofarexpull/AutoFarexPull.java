@@ -175,6 +175,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static HealingTask healingTask;
     private static int locationWatchdogFailures;
     private static long lastLocationWatchdogFailureAt;
+    private static long locationWatchdogNextRecoveryAt;
     private static double anchorLastDistance = -1.0;
     private static long anchorNoProgressSince;
     private static float lastHostHealth = -1.0f;
@@ -960,6 +961,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Count one failure per observation window, not dozens of identical alerts in a burst.
         if (lastLocationWatchdogFailureAt != 0L && now - lastLocationWatchdogFailureAt < 8000L) return;
         lastLocationWatchdogFailureAt = now;
+        locationWatchdogNextRecoveryAt = Math.max(locationWatchdogNextRecoveryAt, now + 10_000L);
         locationWatchdogFailures++;
         if (locationWatchdogFailures >= 3) {
             broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Location Watchdog зафиксировал три последовательных сбоя восстановления. Последняя причина: " + reason + ".");
@@ -4743,7 +4745,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (returningToAnchor) abortReturn(mc);
             registerLocationWatchdogFailure("измерение изменилось: ожидалось " + hostAnchorDimension.getValue()
                     + ", текущее " + mc.world.getRegistryKey().getValue());
-            if (!homeRecoveryActive) startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+            if (!homeRecoveryActive && System.currentTimeMillis() >= locationWatchdogNextRecoveryAt)
+                startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             return;
         }
         if (p.hasVehicle() || (!p.isTouchingWater() && !p.isOnGround()) || mc.currentScreen != null) {
@@ -4756,6 +4759,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         // Avoid trying to walk a potentially enormous distance directly back to the anchor.
         if (distance >= 16.0) {
             if (returningToAnchor) abortReturn(mc);
+            if (System.currentTimeMillis() < locationWatchdogNextRecoveryAt) return;
             feedback("Location Watchdog: обнаружено крупное смещение от Host-якоря. Запускаю проверенное восстановление...", "yellow");
             startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             return;
@@ -4768,6 +4772,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             returningToAnchor = false;
             anchorLastDistance = -1.0; anchorNoProgressSince = 0L; locationWatchdogFailures = 0;
+            locationWatchdogNextRecoveryAt = 0L;
             return;
         }
         long watchdogNow = System.currentTimeMillis();
@@ -4784,6 +4789,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (locationWatchdogFailures >= 3) {
                 broadcastHostAlert("ВОЗМОЖНАЯ АТАКА НА БАЗУ: Farex трижды подряд не смог вернуться к ожидаемой XYZ-позиции. Причина: препятствие, принудительное смещение или вмешательство игрока.");
                 locationWatchdogFailures = 0;
+                locationWatchdogNextRecoveryAt = System.currentTimeMillis() + 10_000L;
                 abortReturn(mc);
                 startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
                 return;
