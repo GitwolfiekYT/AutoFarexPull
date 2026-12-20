@@ -45,7 +45,7 @@ public final class HubSessionRecorder {
     private static final int FORMAT = 1;
     private static final int MAX_EVENTS = 120_000;
     private static final int MAX_REPLAY_WAIT_TICKS = 100;
-    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6;
+    private static final int FRAME = 0, SLOT_CLICK = 1, ITEM_USE = 2, BLOCK_USE = 3, BLOCK_ATTACK = 4, SCREEN_CHANGE = 5, ENTITY_USE = 6, BUTTON_CLICK = 7;
 
     private static String activeServerKey;
     private static Path activeFile;
@@ -217,6 +217,18 @@ public final class HubSessionRecorder {
         boolean failed = playbackFailed;
         playbackFailed = false;
         return failed;
+    }
+
+    public static void recordButtonClick(int syncId, int buttonId) {
+        if (!recording || playback) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.player == null || mc.world == null) return;
+        Event event = actionEvent(BUTTON_CLICK, mc);
+        event.screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                ? "none" : mc.currentScreen.getClass().getName();
+        event.handler = mc.player.currentScreenHandler.getClass().getName();
+        event.button = buttonId;
+        addEvent(event);
     }
 
     public static void recordSlotClick(int syncId, int slotId, int button, SlotActionType action, PlayerEntity player) {
@@ -443,6 +455,14 @@ public final class HubSessionRecorder {
 
     private static boolean applyAction(MinecraftClient mc, Event event) {
         if (event.dimension != null && !event.dimension.equals(dimension(mc))) return false;
+        if (event.type == BUTTON_CLICK) {
+            String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen
+                    ? "none" : mc.currentScreen.getClass().getName();
+            if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
+                return false;
+            mc.interactionManager.clickButton(mc.player.currentScreenHandler.syncId, event.button);
+            return true;
+        }
         if (event.type == SLOT_CLICK) {
             String screen = mc.currentScreen == null || mc.currentScreen instanceof ChatScreen\n                    ? "none" : mc.currentScreen.getClass().getName();
             if (!event.screen.equals(screen) || !event.handler.equals(mc.player.currentScreenHandler.getClass().getName()))
