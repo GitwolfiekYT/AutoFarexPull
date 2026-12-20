@@ -1873,6 +1873,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static boolean hasTrustedRecoveryHome() {
+        return hasTrustedRecoveryHome()
+                && !preferredRecoveryHome.matches("\\d+");
+    }
+
     private static void startHomeRecovery(MinecraftClient mc, Vec3d target, RegistryKey<World> dimension) {
         if (homeRecoveryActive) return;
         if (mc.getNetworkHandler() == null) {
@@ -1908,7 +1913,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         var handler = mc.getNetworkHandler();
         if (handler == null) {
             homeRecoverySuggestionsPending = false;
-            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            if (hasTrustedRecoveryHome()) {
                 homeRecoveryNames = List.of(preferredRecoveryHome);
                 homeRecoveryIndex = 0;
                 homeRecoveryCommandIssued = false;
@@ -1934,7 +1939,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) {
             homeRecoverySuggestionsPending = false;
             homeRecoveryCompletionId = -1;
-            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            if (hasTrustedRecoveryHome()) {
                 homeRecoveryNames = List.of(preferredRecoveryHome);
                 homeRecoveryIndex = 0;
                 homeRecoveryCommandIssued = false;
@@ -1965,12 +1970,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                 return;
             }
             LinkedHashSet<String> names = new LinkedHashSet<>();
-            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) names.add(preferredRecoveryHome);
+            if (hasTrustedRecoveryHome()) names.add(preferredRecoveryHome);
             for (var suggestion : suggestions.getList()) {
                 String name = suggestion.getText().trim();
                 if (name.startsWith("/home ")) name = name.substring(6).trim();
                 else if (name.startsWith("home ")) name = name.substring(5).trim();
-                if (!name.isEmpty() && !name.startsWith("<") && !name.contains("\n") && !name.contains(" ")) {
+                if (!name.isEmpty() && !name.matches("\\d+") && !name.startsWith("<")
+                        && !name.contains("\n") && !name.contains(" ")) {
                     names.add(name);
                 }
             }
@@ -1987,7 +1993,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void handleHomeRecoverySuggestionFailure(MinecraftClient mc, String reason) {
-        if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+        if (hasTrustedRecoveryHome()) {
             homeRecoveryNames = List.of(preferredRecoveryHome);
             homeRecoveryIndex = 0;
             homeRecoveryCommandIssued = false;
@@ -2015,7 +2021,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             homeRecoverySuggestionsPending = false;
             homeRecoveryCompletionId = -1;
             homeRecoveryGeneration++;
-            if (preferredRecoveryHome != null && !preferredRecoveryHome.isBlank()) {
+            if (hasTrustedRecoveryHome()) {
                 homeRecoveryNames = List.of(preferredRecoveryHome);
                 homeRecoveryIndex = 0;
                 homeRecoveryCommandIssued = false;
