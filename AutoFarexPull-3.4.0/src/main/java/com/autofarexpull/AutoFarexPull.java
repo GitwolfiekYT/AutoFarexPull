@@ -4347,7 +4347,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubReplayActive = true;
         hubRecoveryTriggered = true;
         hubReplayFailed = false;
-        hubReplayRetryAt = 0L;
         hubReplayIndex = 0;
         hubReplayTicksLeft = 0;
         hubReplayWaitStartedAt = 0L;
