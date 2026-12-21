@@ -3036,16 +3036,17 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             for (Map.Entry<String, String> host : foundHosts.entrySet()) {
                 String[] details = host.getValue().split("\\|", 6);
-                String hostLogin = details.length > 1 ? details[1] : "<никнейм>";
+                if (details.length < 6 || localFingerprint == null
+                        || !localFingerprint.equals(details[2])) continue;
+                String hostLogin = details[1].isBlank() ? "<никнейм>" : details[1];
                 String distance = "UNKNOWN";
-                if (localPosition != null && localFingerprint != null && details.length >= 6
-                        && localFingerprint.equals(details[2])) {
+                if (localPosition != null) {
                     try {
                         double dx = localPosition.x - Double.parseDouble(details[3]);
                         double dy = localPosition.y - Double.parseDouble(details[4]);
                         double dz = localPosition.z - Double.parseDouble(details[5]);
                         distance = "LAN:" + String.format(Locale.ROOT, "%.2f", Math.sqrt(dx * dx + dy * dy + dz * dz));
-                    } catch (NumberFormatException ignored) { }
+                    } catch (NumberFormatException ignored) { continue; }
                 }
                 addDiscoverEntry(new DiscoverEntry(hostLogin, null, host.getKey(), false, true, distance));
             }
@@ -3056,37 +3057,26 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void discoverRelayRooms() {
         if (relayBaseUrl.isBlank()) { feedback("Relay-сервер не настроен.", "yellow"); return; }
         try {
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(relayBaseUrl + "/rooms")).timeout(Duration.ofSeconds(15)).GET().build();
-            String body = http.send(request, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body();
-            int count = 0;
-            for (String line : body.split("\\R")) {
-                if (line.isBlank()) continue;
-                String[] fields = line.split("\\|", 4); if (fields.length < 2) continue;
-                String room = fields[0], host = fields[1];
-                boolean online = fields.length <= 3 || !fields[3].equalsIgnoreCase("waiting");
-                addDiscoverEntry(new DiscoverEntry(host, room, null, true, online, "UNKNOWN"));
-                count++;
-            }
-            if (count == 0) feedback("На Relay пока нет зарегистрированных комнат.", "yellow");
-            MinecraftClient mc = MinecraftClient.getInstance();
-            if (mc.player == null || mc.world == null) {
-                feedback("Для поиска по расстоянию нужно находиться в мире Minecraft.", "yellow");
+            // Use the live world snapshot maintained on the Minecraft client thread.
+            // /rooms is intentionally not used: it contains persistent offline rooms
+            // and cannot establish that a Host is online in the same world.
+            Vec3d pos = discoveryPosition;
+            String world = discoveryWorldFingerprint;
+            if (pos == null || world == null) {
+                feedback("Не удалось определить текущий мир для Relay Discover. Повтори поиск через секунду.", "yellow");
                 return;
             }
-            Vec3d pos = mc.player.getEntityPos();
-            String world = worldFingerprint(mc);
             String requestId = UUID.randomUUID().toString().replace("-", "");
             String wsBase = relayBaseUrl.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://");
             try (RelayDiscoveryTransport discovery = new RelayDiscoveryTransport(requestId)) {
                 discovery.connect(URI.create(wsBase + "/relay?role=discover"));
                 discovery.request(world, pos);
                 if (!discovery.awaitResults(6, TimeUnit.SECONDS))
-                    feedback("Relay не завершил обнаружение за отведённое время. Полученные серверы оставлены в списке.", "yellow");
+                    feedback("Relay не завершил обнаружение за отведённое время. Проверь, что Host онлайн и подключён к Relay.", "yellow");
             }
             refreshDiscoverScreen();
         } catch (Exception e) {
-            feedback("Relay сейчас недоступен или не поддерживает Discover. Проверь обновление server.js.", "red");
+            feedback("Relay сейчас недоступен или не поддерживает Discover: " + e.getMessage(), "red");
         }
     }
 
@@ -4923,11 +4913,16 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static String worldFingerprint(MinecraftClient mc) {
         try {
-            // Hosts and clients are normally connected to different Minecraft servers.
-            // Compare coordinate spaces by dimension, never by the server address.
-            String dimension = mc.world == null ? "unknown" : mc.world.getRegistryKey().getValue().toString();
+            if (mc == null || mc.world == null) return "0".repeat(64);
+            ServerInfo entry = mc.getCurrentServerEntry();
+            String serverIdentity = entry == null || entry.address == null || entry.address.isBlank()
+                    ? "singleplayer"
+                    : "server:" + entry.address.trim().toLowerCase(Locale.ROOT);
+            String dimension = mc.world.getRegistryKey().getValue().toString();
+            // A dimension alone is not a world identity: every Overworld would match.
+            // Scope discovery to the same Minecraft server address and dimension.
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(("AFP-DIMENSION-v2|" + dimension).getBytes(StandardCharsets.UTF_8));
+                    .digest(("AFP-WORLD-v3|" + serverIdentity + "|" + dimension).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (Exception e) { return "0".repeat(64); }
     }
