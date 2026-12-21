@@ -667,8 +667,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void startHost(String password, boolean captureProfile) {
-        if (HOST_RUNNING.get()) { feedback("Host уже запущен.", "yellow"); return; }
         if (password.length() < 4 || password.length() > 128) { feedback("Пароль должен содержать 4–128 символов.", "red"); return; }
+        if (!HOST_RUNNING.compareAndSet(false, true)) { feedback("Host уже запускается или работает.", "yellow"); return; }
         disconnect();
         localLogin = currentPlayerName(); localPassword = password;
         savedRole = "HOST"; savedHostLogin = localLogin; savedHostPassword = password;
@@ -684,9 +684,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     || Math.abs(startClient.player.getY() - savedHostY) > 2.0
                     || Math.abs(startClient.player.getZ() - savedHostZ) > 2.0);
         final boolean captureCurrentProfile = captureProfile && !reconnectingAwayFromSavedHost;
-        if (captureCurrentProfile) {
-            saveHostWorldProfile(startClient);
-        }
+        if (captureCurrentProfile) saveHostWorldProfile(startClient);
         savePersistentSettings();
         if (!captureCurrentProfile && savedHostDimension != null) {
             Identifier savedDimension = Identifier.tryParse(savedHostDimension);
@@ -696,9 +694,20 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         Thread t = new Thread(() -> {
-            try (ServerSocket server = new ServerSocket(PORT)) {
-                hostServer = server;
-                HOST_RUNNING.set(true);
+            ServerSocket server = null;
+            try {
+                try {
+                    server = new ServerSocket();
+                    server.setReuseAddress(true);
+                    server.bind(new InetSocketAddress(PORT));
+                    hostServer = server;
+                } catch (IOException bindError) {
+                    if (server != null) try { server.close(); } catch (IOException ignored) { }
+                    server = null;
+                    feedback("LAN Host не смог занять порт " + PORT + ": " + bindError.getMessage()
+                            + ". Relay продолжит работу; прямое LAN-подключение недоступно.", "yellow");
+                }
+
                 MinecraftClient mc = MinecraftClient.getInstance();
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
@@ -710,21 +719,33 @@ public final class AutoFarexPull implements ClientModInitializer {
                         startDoctorPreparation(mc);
                     }
                 });
-                startDiscoveryResponder();
+
+                if (server != null) startDiscoveryResponder();
                 startRelayHost();
-                feedback("Host готов. LAN порт " + PORT + ". Relay запускается параллельно.", "green");
+                feedback(server != null
+                        ? "Host готов. LAN порт " + PORT + ". Relay запускается параллельно."
+                        : "Host работает через Relay. LAN-порт занят другим процессом.", server != null ? "green" : "yellow");
                 playAfpSound("CONNECTION");
-                while (HOST_RUNNING.get()) {
-                    Socket socket = server.accept();
-                    Thread peerThread = new Thread(() -> {
-                        try { handlePeer(new EncryptedLineConnection(new TcpLineConnection(socket), localPassword)); }
-                        catch (Exception e) { try { socket.close(); } catch (IOException ignored) { } }
-                    }, "AFP-peer-" + socket.getRemoteSocketAddress());
-                    peerThread.setDaemon(true); peerThread.start();
+
+                if (server != null) {
+                    while (HOST_RUNNING.get()) {
+                        Socket socket = server.accept();
+                        Thread peerThread = new Thread(() -> {
+                            try { handlePeer(new EncryptedLineConnection(new TcpLineConnection(socket), localPassword)); }
+                            catch (Exception e) { try { socket.close(); } catch (IOException ignored) { } }
+                        }, "AFP-peer-" + socket.getRemoteSocketAddress());
+                        peerThread.setDaemon(true); peerThread.start();
+                    }
+                } else {
+                    while (HOST_RUNNING.get()) Thread.sleep(250L);
                 }
-            } catch (IOException e) { if (HOST_RUNNING.get()) feedback("Ошибка Host: " + e.getMessage(), "red"); }
-            finally {
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                if (HOST_RUNNING.get()) feedback("Ошибка Host: " + e.getMessage(), "red");
+            } finally {
                 HOST_RUNNING.set(false); doctorPreparation = null; hostServer = null;
+                if (server != null) try { server.close(); } catch (IOException ignored) { }
                 for (ClientPeer peer : PEERS.values()) peer.connection.close();
                 PEERS.clear();
                 RelayHostTransport relay = relayHostTransport; relayHostTransport = null; hostRelayRoom = null;
