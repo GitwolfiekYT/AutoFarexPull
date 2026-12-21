@@ -292,6 +292,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile double hubSpawnX, hubSpawnY, hubSpawnZ, hubTargetX, hubTargetY, hubTargetZ;
     private static volatile boolean hubRecording, hubRouteFinalized, hubReplayActive, hubRecoveryTriggered;
     private static volatile boolean hubReplayFailed;
+    private static long hubReplayRetryAt;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -4301,6 +4302,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubReplayActive = false;
         hubRecording = false;
         hubRecoveryTriggered = false;
+        hubReplayFailed = false;
+        hubReplayRetryAt = 0L;
         hubReplayIndex = 0;
         hubReplayTicksLeft = 0;
         hubReplayWaitStartedAt = 0L;
@@ -4346,6 +4349,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         hubReplayActive = true;
         hubRecoveryTriggered = true;
         hubReplayFailed = false;
+        hubReplayRetryAt = 0L;
         hubReplayIndex = 0;
         hubReplayTicksLeft = 0;
         hubReplayWaitStartedAt = 0L;
@@ -4515,7 +4519,25 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             return;
         }
-        if (!hubRouteFinalized || !address.equalsIgnoreCase(hubRouteServerAddress) || hubReplayFailed) return;
+        if (!hubRouteFinalized || !address.equalsIgnoreCase(hubRouteServerAddress)) return;
+        // A failed HUB replay means Farex is still in the lobby. Retry the
+        // complete server entry scenario by reconnecting every ten seconds.
+        // The next successful join will automatically start the saved route again.
+        if (hubReplayFailed) {
+            long now = System.currentTimeMillis();
+            if (hubReplayRetryAt == 0L) {
+                hubReplayRetryAt = now + 10_000L;
+                feedback("Сценарий выхода из HUB не сработал. Повторное подключение через 10 секунд...", "yellow");
+                return;
+            }
+            if (now < hubReplayRetryAt) return;
+            hubReplayRetryAt = 0L;
+            hubReplayFailed = false;
+            lastMinecraftReconnectAttemptAt = now;
+            feedback("Повторяю вход на сервер и сценарий выхода из HUB...", "yellow");
+            ConnectScreen.connect(mc.currentScreen, mc, ServerAddress.parse(address), current, false, null);
+            return;
+        }
         // The route is bound to this exact server. Any position on that server
         // other than the saved Host point is treated as the HUB/re-entry state.
         hubRecoveryTriggered = true;
