@@ -1273,7 +1273,11 @@ public final class AutoFarexPull implements ClientModInitializer {
                         if (!name.isBlank() && name.length() <= 48) AUTOBOT_REMOTE_CATALOG.put(fields[1], new AutoBotCatalogEntry(fields[1], name));
                     } catch (IllegalArgumentException ignored) { }
                 } else if (line.equals("AUTOBOT_CATALOG_END")) {
-                    autobotCatalogReceiving = false; saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
+                    autobotCatalogReceiving = false;
+                    AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
+                    AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    AUTOBOT_KEYBINDS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
                     MinecraftClient mc = MinecraftClient.getInstance();
@@ -4385,7 +4389,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             connection.writeLine("AUTOBOT_CATALOG_END");
         } catch(Exception e){System.out.println(TAG+"Could not send AutoBot catalog: "+e.getMessage());}
     }
-    private static void broadcastAutoBotCatalog(){for(ClientPeer peer:PEERS.values())sendAutoBotCatalog(peer.connection);}
+    private static void broadcastAutoBotCatalog(){
+        Set<String> validIds;
+        synchronized (AUTOBOT_SKILLS) { validIds = new HashSet<>(AUTOBOT_SKILLS.keySet()); }
+        for (ClientPeer peer : PEERS.values()) {
+            peer.autoBotSubscriptions.retainAll(validIds);
+            sendAutoBotCatalog(peer.connection);
+        }
+    }
 
 
     private static void registerAutoBotKeybinds(KeyBinding.Category category) {
@@ -5497,17 +5508,19 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override protected void init() {
             int center = width / 2;
-            addDrawableChild(ButtonWidget.builder(Text.literal("Записать навык"), b -> {
-                if (beginAutoBotRecording(client, client.getCurrentServerEntry())) b.setMessage(Text.literal("Идёт запись..."));
-            }).dimensions(center - 205, 48, 130, 22).build());
-            nameField = new TextFieldWidget(textRenderer, center - 68, 49, 150, 20, Text.literal("Название навыка"));
-            nameField.setMaxLength(48); nameField.setPlaceholder(Text.literal("Название навыка")); addDrawableChild(nameField);
-            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить"), b -> finishAutoBotRecording(nameField.getText()))
-                    .dimensions(center + 88, 48, 82, 22).build());
-            addDrawableChild(ButtonWidget.builder(Text.literal("Отменить запись"), b -> cancelAutoBotRecording("отменено из меню"))
-                    .dimensions(center + 176, 48, 112, 22).build());
+            if (HOST_RUNNING.get()) {
+                addDrawableChild(ButtonWidget.builder(Text.literal("Записать навык"), b -> {
+                    if (beginAutoBotRecording(client, client.getCurrentServerEntry())) b.setMessage(Text.literal("Идёт запись..."));
+                }).dimensions(center - 205, 48, 130, 22).build());
+                nameField = new TextFieldWidget(textRenderer, center - 68, 49, 150, 20, Text.literal("Название навыка"));
+                nameField.setMaxLength(48); nameField.setPlaceholder(Text.literal("Название навыка")); addDrawableChild(nameField);
+                addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить"), b -> finishAutoBotRecording(nameField.getText()))
+                        .dimensions(center + 88, 48, 82, 22).build());
+                addDrawableChild(ButtonWidget.builder(Text.literal("Отменить запись"), b -> cancelAutoBotRecording("отменено из меню"))
+                        .dimensions(center + 176, 48, 112, 22).build());
+            }
 
-            int y = 86;
+            int y = HOST_RUNNING.get() ? 86 : 56;
             if (HOST_RUNNING.get()) {
                 List<AutoBotSkill> skills; synchronized (AUTOBOT_SKILLS) { skills = new ArrayList<>(AUTOBOT_SKILLS.values()); }
                 for (AutoBotSkill skill : skills) {
