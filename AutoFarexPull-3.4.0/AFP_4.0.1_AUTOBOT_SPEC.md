@@ -2,6 +2,21 @@
 
 Status: implementation plan for the `feature/afp-4.0.1-autobot` branch. A feature is not accepted until the maintainer completes a manual Gradle build and in-game tests.
 
+## Implementation progress — not release-ready
+
+The current branch contains an initial implementation of:
+- Host-side action-frame recording for movement, view, hotbar selection, use/attack input, and handled-screen clicks.
+- A separate persistent Host skill library in `config/autofarexpull-autobot.properties`, with bounded loading and atomic-save fallback.
+- Host catalog metadata sync over the existing authenticated peer connection, plus Client-side subscription state and subscribe/unsubscribe frames.
+
+Still pending before the feature matches this specification:
+- The dedicated `/afp autobot` screen (current controls are temporary commands).
+- Client keybind assignment and trigger dispatch.
+- Host-side skill playback, single-run locking, full MODEL BUSY arbitration, and return-to-anchor recovery.
+- Manual Gradle build and LAN/Relay in-game testing.
+
+Do not treat the feature as complete until these items are implemented and tested.
+
 ## Product behavior
 
 AutoBot is a Host-owned library of recorded action sequences. A Client never executes the sequence locally and never edits the Host's original skill. A Client subscribes to a skill and uses a locally assigned keybind to request its execution. The Host performs the recorded sequence on its own Minecraft instance.
