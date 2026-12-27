@@ -308,6 +308,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, Boolean> AUTOBOT_BIND_PREVIOUS = new ConcurrentHashMap<>();
     private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
     private static final Map<String, Integer> AUTOBOT_BIND_MODIFIERS = new ConcurrentHashMap<>();
+    private static final Map<String, Set<Integer>> AUTOBOT_BIND_KEY_SEQUENCES = new ConcurrentHashMap<>();
+    private static final Set<Integer> autobotChordCaptured = new HashSet<>();
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
     private static long autobotReturnStartedAt;
@@ -1308,6 +1310,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     for (ClientHostSession hostSession : CLIENT_HOST_SESSIONS.values()) subscribedAnywhere.addAll(hostSession.subscriptions);
                     AUTOBOT_BIND_CODES.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
                     AUTOBOT_BIND_MODIFIERS.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
+                    AUTOBOT_BIND_KEY_SEQUENCES.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
                     AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                     MinecraftClient catalogClient = MinecraftClient.getInstance();
@@ -1331,7 +1334,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String id = line.substring("AUTOBOT_UNSUBSCRIBED|".length());
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> {
-                        AUTOBOT_SUBSCRIPTIONS.remove(id); AUTOBOT_BIND_CODES.remove(id); AUTOBOT_BIND_MODIFIERS.remove(id); AUTOBOT_BIND_PREVIOUS.remove(id);
+                        AUTOBOT_SUBSCRIPTIONS.remove(id); AUTOBOT_BIND_CODES.remove(id); AUTOBOT_BIND_MODIFIERS.remove(id); AUTOBOT_BIND_KEY_SEQUENCES.remove(id); AUTOBOT_BIND_PREVIOUS.remove(id);
                         ClientHostSession activeHost = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
                         if (activeHost != null) activeHost.subscriptions.remove(id);
                         saveAutoBotData(); feedback("Подписка отменена Host.", "yellow");
@@ -2259,15 +2262,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && mc.getWindow() != null) {
             long windowHandle = mc.getWindow().getHandle();
-            int activeModifiers = readAutoBotModifierMask(windowHandle);
-            for (String id : AUTOBOT_SUBSCRIPTIONS) {
-                int keyCode = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
-                if (keyCode < 0) continue;
-                int requiredModifiers = AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0);
-                boolean pressed = GLFW.glfwGetKey(windowHandle, keyCode) == GLFW.GLFW_PRESS && activeModifiers == requiredModifiers;
-                boolean wasPressed = AUTOBOT_BIND_PREVIOUS.getOrDefault(id, false);
-                AUTOBOT_BIND_PREVIOUS.put(id, pressed);
-                if (pressed && !wasPressed && mc.currentScreen == null) sendClient("AUTOBOT_RUN|" + id);
+            Set<Integer> pressedKeys = readAutoBotPressedKeys(windowHandle);
+            if (!pressedKeys.isEmpty()) {
+                autobotChordCaptured.addAll(pressedKeys);
+            } else if (!autobotChordCaptured.isEmpty()) {
+                Set<Integer> completedChord = Set.copyOf(autobotChordCaptured);
+                autobotChordCaptured.clear();
+                if (mc.currentScreen == null) {
+                    for (String id : AUTOBOT_SUBSCRIPTIONS) {
+                        Set<Integer> binding = AUTOBOT_BIND_KEY_SEQUENCES.get(id);
+                        if (binding != null && binding.equals(completedChord)) {
+                            sendClient("AUTOBOT_RUN|" + id);
+                            break;
+                        }
+                    }
+                }
             }
         }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
@@ -4430,7 +4439,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static Path autoBotFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-autobot.properties"); }
 
     private static synchronized void loadAutoBotData() {
-        AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_BIND_CODES.clear(); AUTOBOT_BIND_MODIFIERS.clear();
+        AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_BIND_CODES.clear(); AUTOBOT_BIND_MODIFIERS.clear(); AUTOBOT_BIND_KEY_SEQUENCES.clear();
         CLIENT_HOST_SUBSCRIPTIONS.clear();
         Path file = autoBotFile(); if (!Files.isRegularFile(file)) return;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
@@ -4460,7 +4469,24 @@ public final class AutoFarexPull implements ClientModInitializer {
                 CLIENT_HOST_SUBSCRIPTIONS.put(sessionId, ids);
             }
             int bindings = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("bindings.count", "0"))));
-            for (int i = 0; i < bindings; i++) { String id = p.getProperty("binding." + i + ".id", ""); int key = Integer.parseInt(p.getProperty("binding." + i + ".key", "-1")); int modifiers = Integer.parseInt(p.getProperty("binding." + i + ".modifiers", "0")); if (id.matches("[a-f0-9]{32}") && key >= 32 && key <= 348 && modifiers >= 0 && modifiers <= 15) { AUTOBOT_BIND_CODES.put(id, key); AUTOBOT_BIND_MODIFIERS.put(id, modifiers); } }
+            for (int i = 0; i < bindings; i++) {
+                String prefix = "binding." + i + ".";
+                String id = p.getProperty(prefix + "id", "");
+                Set<Integer> keys = new HashSet<>();
+                String encodedKeys = p.getProperty(prefix + "keys", "");
+                if (!encodedKeys.isBlank()) {
+                    for (String part : encodedKeys.split(",")) { try { int key = Integer.parseInt(part); if (key >= 32 && key <= 348) keys.add(key); } catch (NumberFormatException ignored) { } }
+                } else {
+                    int key = Integer.parseInt(p.getProperty(prefix + "key", "-1"));
+                    int modifiers = Integer.parseInt(p.getProperty(prefix + "modifiers", "0"));
+                    if (key >= 32 && key <= 348) keys.add(key);
+                    if ((modifiers & GLFW.GLFW_MOD_CONTROL) != 0) keys.add(GLFW.GLFW_KEY_LEFT_CONTROL);
+                    if ((modifiers & GLFW.GLFW_MOD_ALT) != 0) keys.add(GLFW.GLFW_KEY_LEFT_ALT);
+                    if ((modifiers & GLFW.GLFW_MOD_SHIFT) != 0) keys.add(GLFW.GLFW_KEY_LEFT_SHIFT);
+                    if ((modifiers & GLFW.GLFW_MOD_SUPER) != 0) keys.add(GLFW.GLFW_KEY_LEFT_SUPER);
+                }
+                if (id.matches("[a-f0-9]{32}") && !keys.isEmpty()) AUTOBOT_BIND_KEY_SEQUENCES.put(id, Set.copyOf(keys));
+            }
         } catch (Exception e) { AUTOBOT_SKILLS.clear(); System.out.println(TAG + "Could not load AutoBot library: " + e.getMessage()); }
     }
 
@@ -4491,9 +4517,14 @@ public final class AutoFarexPull implements ClientModInitializer {
                 p.setProperty(prefix + "skills.count", Integer.toString(ids.size()));
                 for (int j = 0; j < ids.size(); j++) p.setProperty(prefix + "skill." + j, ids.get(j));
             }
-            List<String> bound = AUTOBOT_BIND_CODES.keySet().stream().limit(100).toList();
+            List<String> bound = AUTOBOT_BIND_KEY_SEQUENCES.keySet().stream().limit(100).toList();
             p.setProperty("bindings.count", Integer.toString(bound.size()));
-            for (int i = 0; i < bound.size(); i++) { String id = bound.get(i); p.setProperty("binding." + i + ".id", id); p.setProperty("binding." + i + ".key", Integer.toString(AUTOBOT_BIND_CODES.get(id))); p.setProperty("binding." + i + ".modifiers", Integer.toString(AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0))); }
+            for (int i = 0; i < bound.size(); i++) {
+                String id = bound.get(i);
+                String encodedKeys = AUTOBOT_BIND_KEY_SEQUENCES.get(id).stream().sorted().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("");
+                p.setProperty("binding." + i + ".id", id);
+                p.setProperty("binding." + i + ".keys", encodedKeys);
+            }
             Path file = autoBotFile(); Files.createDirectories(file.getParent()); Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull AutoBot skills and subscriptions"); }
             try { Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
@@ -4665,6 +4696,20 @@ public final class AutoFarexPull implements ClientModInitializer {
 
 
 
+    private static Set<Integer> readAutoBotPressedKeys(long window) {
+        Set<Integer> pressed = new HashSet<>();
+        for (int key = 32; key <= 348; key++) {
+            if (GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS) pressed.add(key);
+        }
+        return pressed;
+    }
+
+    private static String formatAutoBotKeySequence(Set<Integer> keys) {
+        if (keys == null || keys.isEmpty()) return "Нет бинда";
+        return keys.stream().sorted().map(key -> InputUtil.Type.KEYSYM.createFromCode(key).getLocalizedText().getString())
+                .reduce((a, b) -> a + " + " + b).orElse("Нет бинда");
+    }
+
     private static boolean isAutoBotModifierKey(int key) {
         return key == GLFW.GLFW_KEY_LEFT_SHIFT || key == GLFW.GLFW_KEY_RIGHT_SHIFT
                 || key == GLFW.GLFW_KEY_LEFT_CONTROL || key == GLFW.GLFW_KEY_RIGHT_CONTROL
@@ -4692,19 +4737,21 @@ public final class AutoFarexPull implements ClientModInitializer {
         return String.join(" + ", parts);
     }
 
-    private static void assignAutoBotKey(String id, int keyCode, int modifiers) {
+    private static void assignAutoBotKeySequence(String id, Set<Integer> keys) {
         if (!AUTOBOT_SUBSCRIPTIONS.contains(id)) { feedback("Сначала подпишись на этот навык.", "yellow"); return; }
-        if (keyCode < 32 || keyCode > 348 || isAutoBotModifierKey(keyCode)) { feedback("Эта клавиша не поддерживается.", "yellow"); return; }
-        if (modifiers < 0 || modifiers > 15) { feedback("Некорректная комбинация клавиш.", "red"); return; }
-        if (AUTOBOT_BIND_CODES.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(id)
-                && entry.getValue() == keyCode && AUTOBOT_BIND_MODIFIERS.getOrDefault(entry.getKey(), 0) == modifiers)) {
+        if (keys == null || keys.isEmpty() || keys.stream().anyMatch(key -> key < 32 || key > 348)) {
+            feedback("Не удалось распознать комбинацию клавиш.", "yellow"); return;
+        }
+        Set<Integer> sequence = Set.copyOf(keys);
+        if (AUTOBOT_BIND_KEY_SEQUENCES.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(id) && entry.getValue().equals(sequence))) {
             feedback("Эта комбинация уже назначена другому навыку AutoBot.", "yellow"); return;
         }
-        AUTOBOT_BIND_CODES.put(id, keyCode);
-        AUTOBOT_BIND_MODIFIERS.put(id, modifiers);
+        AUTOBOT_BIND_KEY_SEQUENCES.put(id, sequence);
+        AUTOBOT_BIND_CODES.put(id, sequence.stream().min(Integer::compareTo).orElse(-1));
+        AUTOBOT_BIND_MODIFIERS.remove(id);
         AUTOBOT_BIND_PREVIOUS.put(id, false);
         saveAutoBotData();
-        feedback("Бинд AutoBot назначен: " + formatAutoBotBinding(keyCode, modifiers), "green");
+        feedback("Бинд AutoBot назначен: " + formatAutoBotKeySequence(sequence), "green");
     }
 
     private static boolean beginAutoBotAnchorReturn(MinecraftClient mc, String message) {
@@ -5915,6 +5962,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private TextFieldWidget nameField;
         private String selectedId;
         private String bindingTarget;
+        private final Set<Integer> bindingCaptureKeys = new HashSet<>();
         AutoBotScreen(Screen parent) { super(Text.literal("AutoFarexPull — AutoBot")); this.parent = parent; }
         public void refreshScreen() { clearAndInit(); }
 
@@ -5956,12 +6004,12 @@ public final class AutoFarexPull implements ClientModInitializer {
                         setAutoBotSubscription(id, !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     }).dimensions(center - 60, y, 85, 20).build());
                     addDrawableChild(ButtonWidget.builder(Text.literal("Назначить бинд"), b -> {
-                        selectedId = id; bindingTarget = id; feedback("Зажми CTRL / ALT / SHIFT / WIN (по желанию), затем нажми основную клавишу. Esc — отмена.", "yellow");
+                        selectedId = id; bindingTarget = id; feedback("Нажми одну или несколько клавиш, затем отпусти все для сохранения комбинации. Esc — отмена.", "yellow");
                     }).dimensions(center + 30, y, 100, 20).build());
                     int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
-                    int modifiers = AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0);
-                    addDrawableChild(ButtonWidget.builder(Text.literal(formatAutoBotBinding(code, modifiers)), b -> {
-                        selectedId = id; bindingTarget = id; feedback("Зажми нужные модификаторы и нажми основную клавишу. Esc — отмена.", "yellow");
+                    Set<Integer> keySequence = AUTOBOT_BIND_KEY_SEQUENCES.get(id);
+                    addDrawableChild(ButtonWidget.builder(Text.literal(formatAutoBotKeySequence(keySequence)), b -> {
+                        selectedId = id; bindingTarget = id; feedback("Зажми нужные клавиши одновременно или по очереди, затем отпусти все — так сохранится комбинация. Esc — отмена.", "yellow");
                     }).dimensions(center + 135, y, 150, 20).build());
                     y += 24;
                 }
@@ -5974,14 +6022,21 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .dimensions(center + 85, height - 50, 120, 20).build());
         }
 
+        @Override public void tick() {
+            super.tick();
+            if (bindingTarget == null || client.getWindow() == null) return;
+            Set<Integer> pressed = readAutoBotPressedKeys(client.getWindow().getHandle());
+            if (!pressed.isEmpty()) bindingCaptureKeys.addAll(pressed);
+            else if (!bindingCaptureKeys.isEmpty()) {
+                assignAutoBotKeySequence(bindingTarget, Set.copyOf(bindingCaptureKeys));
+                bindingCaptureKeys.clear(); bindingTarget = null; clearAndInit();
+            }
+        }
+
         @Override public boolean keyPressed(KeyInput input) {
             if (bindingTarget != null) {
-                int key = input.key();
-                if (key == GLFW.GLFW_KEY_ESCAPE) { bindingTarget = null; return true; }
-                if (isAutoBotModifierKey(key)) return true;
-                long window = client.getWindow().getHandle();
-                int modifiers = readAutoBotModifierMask(window);
-                assignAutoBotKey(bindingTarget, key, modifiers); bindingTarget = null; clearAndInit(); return true;
+                if (input.key() == GLFW.GLFW_KEY_ESCAPE) { bindingTarget = null; bindingCaptureKeys.clear(); clearAndInit(); }
+                return true;
             }
             return super.keyPressed(input);
         }
@@ -5992,7 +6047,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             String role = HOST_RUNNING.get() ? "HOST — библиотека навыков" : clientSessionAuthenticated ? "CLIENT — каталог Host" : "Не подключено";
             context.drawCenteredTextWithShadow(textRenderer, Text.literal(role), width / 2, 34, 0xAAAAAA);
             if (autobotRecording) context.drawCenteredTextWithShadow(textRenderer, Text.literal("● ИДЁТ ЗАПИСЬ — " + autobotRecordingActions.size() + " actions"), width / 2, height - 28, 0xFFFFAA00);
-            if (bindingTarget != null) context.drawCenteredTextWithShadow(textRenderer, Text.literal("Нажми клавишу для назначения бинда"), width / 2, height - 28, 0xFFFFAA00);
+            if (bindingTarget != null) context.drawCenteredTextWithShadow(textRenderer, Text.literal(bindingCaptureKeys.isEmpty() ? "Нажми клавиши и отпусти все для сохранения" : "Комбинация: " + formatAutoBotKeySequence(bindingCaptureKeys) + " — отпусти все"), width / 2, height - 28, 0xFFFFAA00);
         }
 
         @Override public void close() { client.setScreen(parent); }
