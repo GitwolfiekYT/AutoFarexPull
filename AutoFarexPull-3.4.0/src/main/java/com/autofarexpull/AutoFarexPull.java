@@ -4279,7 +4279,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!HOST_RUNNING.get()) { feedback("Записывать навыки AutoBot может только Host.", "red"); return false; }
         if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) { feedback("Для записи AutoBot нужно находиться на сервере.", "red"); return false; }
         if (autobotRecording || autobotPlaybackActive || autobotReturning || hubRecording || hubReplayActive || hubRecoveryTriggered || healingTask != null || doctorPreparation != null
-                || rescueNavigation != null || homeRecoveryActive || returningToAnchor || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
+                || rescueNavigation != null || homeRecoveryActive || returningToAnchor || forcedAnchorReturnPending || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
             feedback("Нельзя начать запись: Farex уже выполняет другую задачу.", "yellow"); return false;
         }
         autobotRecordingActions.clear(); autobotLastScreenTitle = null; autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
