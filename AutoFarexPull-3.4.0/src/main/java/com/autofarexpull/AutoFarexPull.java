@@ -2278,6 +2278,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                 }
             }
+        } else {
+            autobotChordCaptured.clear();
         }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
             lastTacticalHeartbeatAt = System.currentTimeMillis();
@@ -6006,10 +6008,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     addDrawableChild(ButtonWidget.builder(Text.literal("Назначить бинд"), b -> {
                         selectedId = id; bindingTarget = id; feedback("Нажми одну или несколько клавиш, затем отпусти все для сохранения комбинации. Esc — отмена.", "yellow");
                     }).dimensions(center + 30, y, 100, 20).build());
-                    int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
                     Set<Integer> keySequence = AUTOBOT_BIND_KEY_SEQUENCES.get(id);
                     addDrawableChild(ButtonWidget.builder(Text.literal(formatAutoBotKeySequence(keySequence)), b -> {
-                        selectedId = id; bindingTarget = id; feedback("Зажми нужные клавиши одновременно или по очереди, затем отпусти все — так сохранится комбинация. Esc — отмена.", "yellow");
+                        selectedId = id; bindingTarget = id; feedback("Зажми нужные клавиши одновременно, затем отпусти все — так сохранится комбинация. Esc — отмена.", "yellow");
                     }).dimensions(center + 135, y, 150, 20).build());
                     y += 24;
                 }
