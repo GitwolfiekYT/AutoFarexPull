@@ -1183,6 +1183,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             sendSavedStasis(connection);
             connection.writeLine("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
             connection.writeLine("AUTOBOT_CATALOG_GET");
+            for (String subscribedSkillId : AUTOBOT_SUBSCRIPTIONS) connection.writeLine("AUTOBOT_SUBSCRIBE|" + subscribedSkillId);
             feedback(successMessage, "green");
             playAfpSound("CONNECTION");
             String line;
@@ -2071,7 +2072,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostWorldMissingSince = 0L;
             hostWorldMissingNoticeSent = false;
         }
-        while (pullKey.wasPressed()) {
+        while (!autobotRecording && pullKey.wasPressed()) {
             if (localStasis == null) {
                 feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
             } else if (HOST_RUNNING.get()) {
@@ -2085,7 +2086,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             long stamp = System.currentTimeMillis();
             for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp + "|" + tacticalHudRefreshMillis);
         }
-        if (restoreView != null && mc.player != null) {
+        if (!autobotRecording && restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
         if (autobotRecording) {
@@ -5257,7 +5258,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickAdvertisement(MinecraftClient mc) {
-        if (!advertisementEnabled || advertisementMessage == null || advertisementMessage.isBlank()) return;
+        if (autobotRecording || !advertisementEnabled || advertisementMessage == null || advertisementMessage.isBlank()) return;
         long now = System.currentTimeMillis();
         if (advertisementNextSendAt == 0L) advertisementNextSendAt = now + advertisementIntervalMillis();
         if (now < advertisementNextSendAt) return;
