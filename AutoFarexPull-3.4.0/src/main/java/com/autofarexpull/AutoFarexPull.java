@@ -4337,7 +4337,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void recordAutoBotMenuClick(Screen screen,double x,double y,int button) {
-        if(!autobotRecording||!(screen instanceof HandledScreen<?> menu)||autobotRecordingActions.size()>=60000)return;
+        if(!autobotRecording||!(screen instanceof HandledScreen<?> menu)||autobotRecordingActions.size()>=60000||button<0||button>1)return;
         try {
             net.minecraft.screen.slot.Slot slot=((HandledScreenAccessor)menu).autofarexpull$invokeGetSlotAt(x,y);
             if(slot==null)return; ItemStack stack=slot.getStack();
