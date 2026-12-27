@@ -1206,6 +1206,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             established[0] = true;
             if (Objects.equals(activeClientSessionId, session.id)) {
                 clientConnection = connection; connectedName = login; clientSessionAuthenticated = true;
+                AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_SUBSCRIPTIONS.addAll(session.subscriptions);
             }
             refreshConnectedHostsScreen();
             lastConnectedHostName = lastName;
@@ -1997,8 +1998,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (active != null) { active.subscriptions.clear(); active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
         for (ClientHostSession session : CLIENT_HOST_SESSIONS.values()) {
             session.cancelled = true;
-            if (session.connection != null) session.connection.close();
-        }
+            if (session.connection != null) session.connection.close();        }
         CLIENT_HOST_SESSIONS.clear();
         activeClientSessionId = null;
         clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
@@ -2026,7 +2026,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void activateNextClientSession(String excludedId) {
         ClientHostSession previous = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
         if (previous != null) { previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
-        AUTOBOT_SUBSCRIPTIONS.clear();
         ClientHostSession next = CLIENT_HOST_SESSIONS.values().stream()
                 .filter(s -> s.authenticated && !s.cancelled && !Objects.equals(s.id, excludedId))
                 .sorted(Comparator.comparing(s -> s.displayName.toLowerCase(Locale.ROOT))).findFirst().orElse(null);
@@ -3997,8 +3996,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (relayOwnerToken != null && !relayOwnerToken.matches("[A-Fa-f0-9]{32,128}")) relayOwnerToken = null;
         } catch (Exception e) { feedback("[Relay] Не удалось загрузить сохранённую комнату: " + e.getMessage(), "red"); }
     }
-    private static synchronized void saveRelaySession() throws IOException {
-        Properties props = new Properties(); Path file = relaySessionFile();
+    private static synchronized void saveRelaySession() throws IOException {        Properties props = new Properties(); Path file = relaySessionFile();
         if (Files.exists(file)) try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { props.load(r); }
         String key = relaySessionKey(); props.setProperty(key + ".room", relayRoomCode); props.setProperty(key + ".owner", relayOwnerToken);
         Files.createDirectories(file.getParent()); try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) { props.store(w, "AutoFarexPull persistent Relay identities"); }
@@ -5997,8 +5995,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             intervalField.setText(Integer.toString(selectedInterval));
             intervalField.setChangedListener(value -> {
                 if (!value.matches("\\d{1,6}")) return;
-                try {
-                    int parsed = Integer.parseInt(value);
+                try {                    int parsed = Integer.parseInt(value);
                     if (parsed < 1 || parsed > 100000) return;
                     selectedInterval = parsed;
                     advertisementIntervalValue = parsed;
@@ -7997,8 +7994,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     /** Sends one mode command at a time and confirms the actual game mode before continuing. */
     private static boolean tickHealingModeSwitch(MinecraftClient mc, HealingTask task, long now) {
-        if (task == null || task.modeSwitchTarget == null) return false;
-        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) return true;
+        if (task == null || task.modeSwitchTarget == null) return false;        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) return true;
         String targetMode = task.modeSwitchTarget;
         if (targetMode.equals(currentGameModeCommand(mc.player))) {
             String successfulCommand = task.modeSwitchLastCommand;
