@@ -303,6 +303,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autobotCatalogReceiving;
     private static final Map<String, Boolean> AUTOBOT_BIND_PREVIOUS = new ConcurrentHashMap<>();
     private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> AUTOBOT_BIND_MODIFIERS = new ConcurrentHashMap<>();
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
     private static long autobotReturnStartedAt;
@@ -1285,10 +1286,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                         if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) {
                             AUTOBOT_SUBSCRIPTIONS.add(id);
                             saveAutoBotData();
+                            feedback("Подписка на навык подтверждена Host.", "green");
+                            if (mc.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
                         }
                     });
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
-                    AUTOBOT_SUBSCRIPTIONS.remove(line.substring("AUTOBOT_UNSUBSCRIBED|".length())); saveAutoBotData();
+                    String id = line.substring("AUTOBOT_UNSUBSCRIBED|".length());
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> {
+                        AUTOBOT_SUBSCRIPTIONS.remove(id); AUTOBOT_BIND_CODES.remove(id); AUTOBOT_BIND_MODIFIERS.remove(id); AUTOBOT_BIND_PREVIOUS.remove(id);
+                        saveAutoBotData(); feedback("Подписка отменена Host.", "yellow");
+                        if (mc.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+                    });
                 } else if (line.startsWith("AUTOBOT_RUN_RESULT|")) {
                     String[] result = line.split("\\|", 3);
                     if (result.length == 3) feedback(switch (result[2]) { case "STARTED" -> "Host начал выполнять AutoBot."; case "BUSY" -> "Host занят другой задачей или выполняет навык."; default -> "Host отклонил запуск навыка."; }, "STARTED".equals(result[2]) ? "green" : "yellow");
@@ -2125,10 +2134,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && mc.getWindow() != null) {
             long windowHandle = mc.getWindow().getHandle();
+            int activeModifiers = readAutoBotModifierMask(windowHandle);
             for (String id : AUTOBOT_SUBSCRIPTIONS) {
                 int keyCode = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
                 if (keyCode < 0) continue;
-                boolean pressed = GLFW.glfwGetKey(windowHandle, keyCode) == GLFW.GLFW_PRESS;
+                int requiredModifiers = AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0);
+                boolean pressed = GLFW.glfwGetKey(windowHandle, keyCode) == GLFW.GLFW_PRESS && activeModifiers == requiredModifiers;
                 boolean wasPressed = AUTOBOT_BIND_PREVIOUS.getOrDefault(id, false);
                 AUTOBOT_BIND_PREVIOUS.put(id, pressed);
                 if (pressed && !wasPressed && mc.currentScreen == null) sendClient("AUTOBOT_RUN|" + id);
@@ -4230,7 +4241,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static Path autoBotFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-autobot.properties"); }
 
     private static synchronized void loadAutoBotData() {
-        AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear();
+        AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_BIND_CODES.clear(); AUTOBOT_BIND_MODIFIERS.clear();
         Path file = autoBotFile(); if (!Files.isRegularFile(file)) return;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             Properties p = new Properties(); p.load(reader);
@@ -4246,7 +4257,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             int subs = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("subscriptions.count", "0"))));
             for (int i = 0; i < subs; i++) { String id = p.getProperty("subscription." + i, ""); if (id.matches("[a-f0-9]{32}")) AUTOBOT_SUBSCRIPTIONS.add(id); }
             int bindings = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("bindings.count", "0"))));
-            for (int i = 0; i < bindings; i++) { String id = p.getProperty("binding." + i + ".id", ""); int key = Integer.parseInt(p.getProperty("binding." + i + ".key", "-1")); if (id.matches("[a-f0-9]{32}") && key >= 32 && key <= 348) AUTOBOT_BIND_CODES.put(id, key); }
+            for (int i = 0; i < bindings; i++) { String id = p.getProperty("binding." + i + ".id", ""); int key = Integer.parseInt(p.getProperty("binding." + i + ".key", "-1")); int modifiers = Integer.parseInt(p.getProperty("binding." + i + ".modifiers", "0")); if (id.matches("[a-f0-9]{32}") && key >= 32 && key <= 348 && modifiers >= 0 && modifiers <= 15) { AUTOBOT_BIND_CODES.put(id, key); AUTOBOT_BIND_MODIFIERS.put(id, modifiers); } }
         } catch (Exception e) { AUTOBOT_SKILLS.clear(); System.out.println(TAG + "Could not load AutoBot library: " + e.getMessage()); }
     }
 
@@ -4266,7 +4277,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             for (int i = 0; i < subs.size(); i++) p.setProperty("subscription." + i, subs.get(i));
             List<String> bound = AUTOBOT_BIND_CODES.keySet().stream().filter(AUTOBOT_SUBSCRIPTIONS::contains).limit(100).toList();
             p.setProperty("bindings.count", Integer.toString(bound.size()));
-            for (int i = 0; i < bound.size(); i++) { p.setProperty("binding." + i + ".id", bound.get(i)); p.setProperty("binding." + i + ".key", Integer.toString(AUTOBOT_BIND_CODES.get(bound.get(i)))); }
+            for (int i = 0; i < bound.size(); i++) { String id = bound.get(i); p.setProperty("binding." + i + ".id", id); p.setProperty("binding." + i + ".key", Integer.toString(AUTOBOT_BIND_CODES.get(id))); p.setProperty("binding." + i + ".modifiers", Integer.toString(AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0))); }
             Path file = autoBotFile(); Files.createDirectories(file.getParent()); Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull AutoBot skills and subscriptions"); }
             try { Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
@@ -4286,6 +4297,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean beginAutoBotRecording(MinecraftClient mc, ServerInfo server) {
         if (!HOST_RUNNING.get()) { feedback("Записывать навыки AutoBot может только Host.", "red"); return false; }
         if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) { feedback("Для записи AutoBot нужно находиться на сервере.", "red"); return false; }
+        if (hostAnchor == null || hostAnchorDimension == null) { feedback("Нельзя начать запись AutoBot: сначала зафиксируй проверенную точку Host Anchor.", "red"); return false; }
         if (autobotRecording || autobotPlaybackActive || autobotReturning || hubRecording || hubReplayActive || hubRecoveryTriggered || healingTask != null || doctorPreparation != null
                 || rescueNavigation != null || homeRecoveryActive || returningToAnchor || forcedAnchorReturnPending || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
             feedback("Нельзя начать запись: Farex уже выполняет другую задачу.", "yellow"); return false;
@@ -4358,7 +4370,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         synchronized(AUTOBOT_SKILLS){if(AUTOBOT_SKILLS.size()>=100){feedback("Библиотека заполнена (максимум 100 навыков).","red");return false;}
             AUTOBOT_SKILLS.put(id,new AutoBotSkill(id,name,System.currentTimeMillis(),actions));}
         autobotRecording=false;autobotRecordingServer=null;autobotLastScreenTitle=null;autobotRecordingActions.clear();saveAutoBotData();broadcastAutoBotCatalog();
-        feedback("Навык «"+name+"» сохранён. Действий: "+actions.size()+". ID: "+id,"green");return true;
+        feedback("Навык «"+name+"» сохранён. Действий: "+actions.size()+". ID: "+id,"green");
+        beginAutoBotAnchorReturn(MinecraftClient.getInstance(), "AutoBot: запись сохранена. Возвращаю Farex на точку Host Anchor; MODEL BUSY сохранён.");
+        MinecraftClient screenClient = MinecraftClient.getInstance();
+        if (screenClient != null && screenClient.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+        return true;
     }
 
     private static void cancelAutoBotRecording(String reason) {
@@ -4392,7 +4408,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         if(HOST_RUNNING.get()||!clientSessionAuthenticated||clientConnection==null){feedback("Подписки доступны только подключённому Client.","red");return 0;}
         if(id==null||!id.matches("[a-f0-9]{32}")){feedback("Некорректный ID навыка.","red");return 0;}
         if(subscribe&&!AUTOBOT_REMOTE_CATALOG.containsKey(id)){feedback("Навык отсутствует в каталоге. Выполни /afp autobot catalog.","yellow");return 0;}
-        sendClient((subscribe?"AUTOBOT_SUBSCRIBE|":"AUTOBOT_UNSUBSCRIBE|")+id);return 1;
+        sendClient((subscribe?"AUTOBOT_SUBSCRIBE|":"AUTOBOT_UNSUBSCRIBE|")+id);
+        feedback(subscribe ? "Запрос на подписку отправлен Host..." : "Запрос на отмену подписки отправлен Host...", "aqua");
+        return 1;
     }
 
     private static void sendAutoBotCatalog(LineConnection connection) {
@@ -4416,16 +4434,66 @@ public final class AutoFarexPull implements ClientModInitializer {
 
 
 
-    private static void assignAutoBotKey(String id, int keyCode) {
+    private static boolean isAutoBotModifierKey(int key) {
+        return key == GLFW.GLFW_KEY_LEFT_SHIFT || key == GLFW.GLFW_KEY_RIGHT_SHIFT
+                || key == GLFW.GLFW_KEY_LEFT_CONTROL || key == GLFW.GLFW_KEY_RIGHT_CONTROL
+                || key == GLFW.GLFW_KEY_LEFT_ALT || key == GLFW.GLFW_KEY_RIGHT_ALT
+                || key == GLFW.GLFW_KEY_LEFT_SUPER || key == GLFW.GLFW_KEY_RIGHT_SUPER;
+    }
+
+    private static int readAutoBotModifierMask(long window) {
+        int mask = 0;
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS) mask |= GLFW.GLFW_MOD_SHIFT;
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS) mask |= GLFW.GLFW_MOD_CONTROL;
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_ALT) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_ALT) == GLFW.GLFW_PRESS) mask |= GLFW.GLFW_MOD_ALT;
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SUPER) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SUPER) == GLFW.GLFW_PRESS) mask |= GLFW.GLFW_MOD_SUPER;
+        return mask;
+    }
+
+    private static String formatAutoBotBinding(int keyCode, int modifiers) {
+        if (keyCode < 0) return "Нет бинда";
+        List<String> parts = new ArrayList<>();
+        if ((modifiers & GLFW.GLFW_MOD_CONTROL) != 0) parts.add("CTRL");
+        if ((modifiers & GLFW.GLFW_MOD_ALT) != 0) parts.add("ALT");
+        if ((modifiers & GLFW.GLFW_MOD_SHIFT) != 0) parts.add("SHIFT");
+        if ((modifiers & GLFW.GLFW_MOD_SUPER) != 0) parts.add("WIN");
+        parts.add(InputUtil.Type.KEYSYM.createFromCode(keyCode).getLocalizedText().getString());
+        return String.join(" + ", parts);
+    }
+
+    private static void assignAutoBotKey(String id, int keyCode, int modifiers) {
         if (!AUTOBOT_SUBSCRIPTIONS.contains(id)) { feedback("Сначала подпишись на этот навык.", "yellow"); return; }
-        if (keyCode < 32 || keyCode > 348) { feedback("Эта клавиша не поддерживается.", "yellow"); return; }
-        if (AUTOBOT_BIND_CODES.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(id) && entry.getValue() == keyCode)) {
-            feedback("Эта клавиша уже назначена другому навыку AutoBot.", "yellow"); return;
+        if (keyCode < 32 || keyCode > 348 || isAutoBotModifierKey(keyCode)) { feedback("Эта клавиша не поддерживается.", "yellow"); return; }
+        if (modifiers < 0 || modifiers > 15) { feedback("Некорректная комбинация клавиш.", "red"); return; }
+        if (AUTOBOT_BIND_CODES.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(id)
+                && entry.getValue() == keyCode && AUTOBOT_BIND_MODIFIERS.getOrDefault(entry.getKey(), 0) == modifiers)) {
+            feedback("Эта комбинация уже назначена другому навыку AutoBot.", "yellow"); return;
         }
         AUTOBOT_BIND_CODES.put(id, keyCode);
-        AUTOBOT_BIND_PREVIOUS.put(id, true);
+        AUTOBOT_BIND_MODIFIERS.put(id, modifiers);
+        AUTOBOT_BIND_PREVIOUS.put(id, false);
         saveAutoBotData();
-        feedback("Бинд AutoBot назначен: " + InputUtil.Type.KEYSYM.createFromCode(keyCode).getLocalizedText().getString(), "green");
+        feedback("Бинд AutoBot назначен: " + formatAutoBotBinding(keyCode, modifiers), "green");
+    }
+
+    private static boolean beginAutoBotAnchorReturn(MinecraftClient mc, String message) {
+        if (hostAnchor == null || hostAnchorDimension == null || mc == null || mc.player == null || mc.world == null) {
+            autobotReturning = false; autobotActiveSkillId = null; autobotReturnStartedAt = 0L;
+            feedback("AutoBot: нет доступного Host Anchor — автоматический возврат невозможен.", "red");
+            return false;
+        }
+        autobotReturning = true;
+        autobotReturnStartedAt = System.currentTimeMillis();
+        if (mc.world.getRegistryKey().equals(hostAnchorDimension)
+                && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) {
+            forcedAnchorReturnPending = true;
+            returningToAnchor = false;
+        } else {
+            forcedAnchorReturnPending = false;
+            startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+        }
+        feedback(message, "yellow");
+        return true;
     }
 
     private static boolean startAutoBotPlayback(MinecraftClient mc, String id) {
@@ -4544,20 +4612,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else autobotActiveSkillId = null;
             return;
         }
-        if (hostAnchor == null || hostAnchorDimension == null || mc == null || mc.player == null || mc.world == null) {
-            autobotActiveSkillId = null;
-            feedback("AutoBot завершён, но проверенная точка Host отсутствует — автоматический возврат невозможен.", "red");
-            return;
-        }
-        autobotReturning = true; autobotReturnStartedAt = System.currentTimeMillis();
-        if (mc.world.getRegistryKey().equals(hostAnchorDimension)
-                && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) {
-            forcedAnchorReturnPending = true;
-            returningToAnchor = false;
-        } else {
-            startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
-        }
-        feedback("AutoBot: последовательность завершена. Возвращаюсь на точку Host; MODEL BUSY сохранён.", "yellow");
+        beginAutoBotAnchorReturn(mc, "AutoBot: последовательность завершена. Возвращаюсь на точку Host; MODEL BUSY сохранён.");
     }
 
     private static void abortAutoBotReturn(MinecraftClient mc, String reason) {
@@ -5542,8 +5597,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override protected void init() {
             int center = width / 2;
             if (HOST_RUNNING.get()) {
-                addDrawableChild(ButtonWidget.builder(Text.literal("Записать навык"), b -> {
-                    if (beginAutoBotRecording(client, client.getCurrentServerEntry())) b.setMessage(Text.literal("Идёт запись..."));
+                addDrawableChild(ButtonWidget.builder(Text.literal(autobotRecording ? "Идёт запись..." : "Записать навык"), b -> {
+                    if (!autobotRecording) beginAutoBotRecording(client, client.getCurrentServerEntry());
                 }).dimensions(center - 205, 48, 130, 22).build());
                 nameField = new TextFieldWidget(textRenderer, center - 68, 49, 150, 20, Text.literal("Название навыка"));
                 nameField.setMaxLength(48); nameField.setPlaceholder(Text.literal("Название навыка")); addDrawableChild(nameField);
@@ -5572,17 +5627,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String id = skill.id();
                     boolean subscribed = AUTOBOT_SUBSCRIPTIONS.contains(id);
                     addDrawableChild(ButtonWidget.builder(Text.literal(skill.name()), b -> { selectedId = id; })
-                            .dimensions(center - 205, y, 170, 20).build());
+                            .dimensions(center - 205, y, 140, 20).build());
                     addDrawableChild(ButtonWidget.builder(Text.literal(subscribed ? "Отписаться" : "Подписаться"), b -> {
                         setAutoBotSubscription(id, !AUTOBOT_SUBSCRIPTIONS.contains(id));
-                    }).dimensions(center - 30, y, 100, 20).build());
+                    }).dimensions(center - 60, y, 85, 20).build());
                     addDrawableChild(ButtonWidget.builder(Text.literal("Назначить бинд"), b -> {
-                        selectedId = id; bindingTarget = id; feedback("Нажми клавишу для навыка «" + skill.name() + "» или Esc для отмены.", "yellow");
-                    }).dimensions(center + 76, y, 130, 20).build());
+                        selectedId = id; bindingTarget = id; feedback("Зажми CTRL / ALT / SHIFT / WIN (по желанию), затем нажми основную клавишу. Esc — отмена.", "yellow");
+                    }).dimensions(center + 30, y, 100, 20).build());
                     int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
-                    addDrawableChild(ButtonWidget.builder(Text.literal(code == GLFW.GLFW_KEY_UNKNOWN ? "Нет бинда" : InputUtil.Type.KEYSYM.createFromCode(code).getLocalizedText().getString()), b -> {
-                        selectedId = id; bindingTarget = id; feedback("Нажми новую клавишу.", "yellow");
-                    }).dimensions(center + 212, y, 76, 20).build());
+                    int modifiers = AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0);
+                    addDrawableChild(ButtonWidget.builder(Text.literal(formatAutoBotBinding(code, modifiers)), b -> {
+                        selectedId = id; bindingTarget = id; feedback("Зажми нужные модификаторы и нажми основную клавишу. Esc — отмена.", "yellow");
+                    }).dimensions(center + 135, y, 150, 20).build());
                     y += 24;
                 }
                 addDrawableChild(ButtonWidget.builder(Text.literal("Обновить каталог"), b -> { AUTOBOT_REMOTE_CATALOG.clear(); sendClient("AUTOBOT_CATALOG_GET"); })
@@ -5598,7 +5654,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (bindingTarget != null) {
                 int key = input.key();
                 if (key == GLFW.GLFW_KEY_ESCAPE) { bindingTarget = null; return true; }
-                assignAutoBotKey(bindingTarget, key); bindingTarget = null; clearAndInit(); return true;
+                if (isAutoBotModifierKey(key)) return true;
+                long window = client.getWindow().getHandle();
+                int modifiers = readAutoBotModifierMask(window);
+                assignAutoBotKey(bindingTarget, key, modifiers); bindingTarget = null; clearAndInit(); return true;
             }
             return super.keyPressed(input);
         }
