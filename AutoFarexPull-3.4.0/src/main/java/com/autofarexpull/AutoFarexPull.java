@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -649,6 +650,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             feedback("Точка спасения: " + (localStasis == null ? "не задана" : localStasis.toShortString()) + ". Поддерживаются люки, кнопки и рычаги.", "gray"); return 1;
                         }))
         ));
+        ClientSendMessageEvents.COMMAND.register(AutoFarexPull::recordAutoBotCommand);
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             recordHomeCooldownMessage(message.getString());
             recordReconnectStateMessage(message.getString());
@@ -2102,7 +2104,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendEscapeRequest("Ручной запрос");
             }
         }
-        if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null) {
+        if (!HOST_RUNNING.get() && mc.currentScreen == null && clientSessionAuthenticated && clientConnection != null) {
             for (String id : AUTOBOT_SUBSCRIPTIONS) { KeyBinding binding = AUTOBOT_KEYBINDS.get(id); if (binding != null && binding.wasPressed()) sendClient("AUTOBOT_RUN|" + id); }
         }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
@@ -4248,7 +4250,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean isValidAutoBotAction(HubAction a) {
         return a != null && a.durationTicks >= 0 && a.durationTicks <= 12000
                 && Float.isFinite(a.yaw) && Math.abs(a.yaw) <= 3600 && Float.isFinite(a.pitch) && Math.abs(a.pitch) <= 180
-                && a.selectedSlot >= -1 && a.selectedSlot <= 8 && a.menuSlot >= -3 && a.menuSlot <= 10000
+                && a.selectedSlot >= -1 && a.selectedSlot <= 8 && a.menuSlot >= -4 && a.menuSlot <= 10000
                 && a.menuButton >= 0 && a.menuButton <= 1
                 && (a.heldItemId == null || a.heldItemId.length() <= 128) && (a.menuTitle == null || a.menuTitle.length() <= 256)
                 && (a.menuItemId == null || a.menuItemId.length() <= 128) && (a.menuItemName == null || a.menuItemName.length() <= 256);
@@ -4264,6 +4266,18 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotRecordingActions.clear(); autobotLastScreenTitle = null; autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
         spySneakForced = false; mc.options.sneakKey.setPressed(false);
         feedback("AutoBot: запись началась. Выполняй последовательность; для сохранения: /afp autobot stop <название>.", "aqua"); return true;
+    }
+
+    private static void recordAutoBotCommand(String command) {
+        if (!autobotRecording || command == null || command.isBlank() || command.length() > 256) return;
+        String normalized = command.trim();
+        if (normalized.startsWith("afp ") || normalized.equals("afp")) return;
+        String root = normalized.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+        // Record navigation commands used to reach a home/warp, but never auth or password commands.
+        if (!Set.of("home", "homes", "warp", "spawn", "island", "is").contains(root)) return;
+        if (autobotRecordingActions.size() >= 60000) return;
+        autobotRecordingActions.add(new HubAction(0, 0, 0, -1, "", false, false, false, false, false, false,
+                false, false, false, normalized, -4, "", "", 0));
     }
 
     private static void recordAutoBotFrame(MinecraftClient mc) {
@@ -4422,6 +4436,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             finishAutoBotPlayback(mc, true, "последовательность завершена"); return;
         }
         HubAction a = autobotPlaybackActions.get(autobotPlaybackIndex);
+        if (a.menuSlot == -4) {
+            releaseHubReplayKeys(mc);
+            if (mc.currentScreen == null && mc.getNetworkHandler() != null) {
+                mc.getNetworkHandler().sendChatCommand(a.menuTitle);
+                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L;
+            }
+            return;
+        }
         if (a.menuSlot == -2) {
             releaseHubReplayKeys(mc);
             if (mc.currentScreen instanceof HandledScreen<?> menu && menu.getTitle().getString().equals(a.menuTitle)) {
@@ -4476,8 +4498,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotPlaybackActions = List.of();
         autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackWaitStartedAt = 0L;
         if (!success) {
-            autobotActiveSkillId = null;
             feedback("AutoBot остановлен: " + reason + ".", "red");
+            if (hostAnchor != null && hostAnchorDimension != null && mc != null && mc.player != null && mc.world != null) {
+                autobotReturning = true;
+                if (mc.world.getRegistryKey().equals(hostAnchorDimension) && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) forcedAnchorReturnPending = true;
+                else startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+            } else autobotActiveSkillId = null;
             return;
         }
         if (hostAnchor == null || hostAnchorDimension == null || mc == null || mc.player == null || mc.world == null) {
