@@ -13,6 +13,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ClientPlayerInteractionManager.class)
 public abstract class ClientPlayerInteractionManagerMixin {
+    @Inject(method = "interactItem", at = @At("RETURN"))
+    private void autofarexpull$triggerItemSkill(ClientPlayerEntity player, Hand hand,
+                                                CallbackInfoReturnable<ActionResult> cir) {
+        AutoFarexPull.onAutoBotItemUsed(player, hand, cir.getReturnValue());
+    }
+
     @Inject(method = "interactBlock", at = @At("RETURN"))
     private void autofarexpull$recordAcceptedBlockInteraction(ClientPlayerEntity player, Hand hand,
                                                                BlockHitResult hitResult,
