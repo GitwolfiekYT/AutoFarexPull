@@ -7,7 +7,7 @@ Status: implementation plan for the `feature/afp-4.0.1-autobot` branch. A featur
 The branch now includes:
 - Host-owned recording, persistent local skill library, metadata catalog sync, and subscription validation.
 - An in-game `/afp autobot` screen with Host library controls and Client catalog/subscription controls.
-- Client-side per-skill key bindings stored locally and restored from config.
+- Client-side per-skill keyboard bindings stored locally and restored from config; bindings are polled locally rather than dynamically registered after Minecraft's key registry is initialized.
 - Authenticated Client trigger frames; Host accepts a run only from a peer subscribed to that skill.
 - Host-side sequential playback with a single-run lock, GUI/menu slot handling, and explicit BUSY responses.
 - A MODEL BUSY phase that pauses competing AFP tick automations during recording, playback, and return.
@@ -18,6 +18,7 @@ Validation still required:
 - Test Host recording and playback on a real server, including menu clicks and any chat commands used in a skill.
 - Test Client subscription, custom key assignment, trigger authorization, LAN, and Relay.
 - Test Home Recovery and pathfinder return behavior in the actual server environment.
+- Confirm return timeout cleanup when the Minecraft world/connection remains unavailable.
 
 Do not mark AutoBot released until build and in-game acceptance tests pass. The recorder captures movement/input, look, hotbar selection, handled-screen clicks, and a restricted whitelist of navigation commands (home/homes/warp/spawn/island/is). Authentication and arbitrary chat commands are intentionally not recorded.
 
