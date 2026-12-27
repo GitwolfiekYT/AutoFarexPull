@@ -300,6 +300,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String autobotRecordingServer;
     private static String autobotLastScreenTitle;
     private static volatile boolean autobotCatalogReceiving;
+    private static final Map<String, KeyBinding> AUTOBOT_KEYBINDS = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
+    private static volatile boolean autobotPlaybackActive, autobotReturning;
+    private static volatile String autobotActiveSkillId;
+    private static List<HubAction> autobotPlaybackActions = List.of();
+    private static int autobotPlaybackIndex, autobotPlaybackTicksLeft;
+    private static long autobotPlaybackWaitStartedAt;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -389,6 +396,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         });
         KeyBinding.Category category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("autofarexpull", "controls"));
         pullKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.pull", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_PAGE_UP, category));
+        registerAutoBotKeybinds(category);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommandManager.literal("afp")
                         .then(ClientCommandManager.literal("host")
@@ -421,7 +429,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                         })))
                         )
                         .then(ClientCommandManager.literal("autobot")
-                                .executes(ctx -> { showAutoBotStatus(); return 1; })
+                                .executes(ctx -> { MinecraftClient mc = MinecraftClient.getInstance(); mc.execute(() -> mc.setScreen(new AutoBotScreen(mc.currentScreen))); return 1; })
                                 .then(ClientCommandManager.literal("record").executes(ctx -> beginAutoBotRecording(MinecraftClient.getInstance(), MinecraftClient.getInstance().getCurrentServerEntry()) ? 1 : 0))
                                 .then(ClientCommandManager.literal("stop").then(ClientCommandManager.argument("name", StringArgumentType.greedyString()).executes(ctx -> finishAutoBotRecording(StringArgumentType.getString(ctx, "name")) ? 1 : 0)))
                                 .then(ClientCommandManager.literal("cancel").executes(ctx -> { if (!autobotRecording) { feedback("Активной записи AutoBot нет.", "yellow"); return 0; } cancelAutoBotRecording("отменено пользователем"); return 1; }))
@@ -983,6 +991,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                     }
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBE|")) {
                     String id = line.substring("AUTOBOT_UNSUBSCRIBE|".length()); peer.autoBotSubscriptions.remove(id); connection.writeLine("AUTOBOT_UNSUBSCRIBED|" + id);
+                } else if (line.startsWith("AUTOBOT_RUN|")) {
+                    String id = line.substring("AUTOBOT_RUN|".length());
+                    if (!id.matches("[a-f0-9]{32}") || !peer.autoBotSubscriptions.contains(id)) connection.writeLine("AUTOBOT_RUN_RESULT|" + id + "|DENIED");
+                    else {
+                        MinecraftClient mc = MinecraftClient.getInstance();
+                        if (mc != null) mc.execute(() -> {
+                            boolean accepted = startAutoBotPlayback(mc, id);
+                            try { connection.writeLine("AUTOBOT_RUN_RESULT|" + id + "|" + (accepted ? "STARTED" : "BUSY")); } catch (Exception ignored) { }
+                        });
+                    }
                 } else if (line.equals("PLAYERSINFO")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> sendPlayersInfo(connection));
@@ -1258,6 +1276,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length()); if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) { AUTOBOT_SUBSCRIPTIONS.add(id); saveAutoBotData(); }
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
                     AUTOBOT_SUBSCRIPTIONS.remove(line.substring("AUTOBOT_UNSUBSCRIBED|".length())); saveAutoBotData();
+                } else if (line.startsWith("AUTOBOT_RUN_RESULT|")) {
+                    String[] result = line.split("\\|", 3);
+                    if (result.length == 3) feedback(switch (result[2]) { case "STARTED" -> "Host начал выполнять AutoBot."; case "BUSY" -> "Host занят другой задачей или выполняет навык."; default -> "Host отклонил запуск навыка."; }, "STARTED".equals(result[2]) ? "green" : "yellow");
                 } else if (line.startsWith("HISTORY_BEGIN|")) {
                     incomingRescueHistory.clear();
                     rescueHistorySyncInProgress = true;
@@ -2081,6 +2102,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendEscapeRequest("Ручной запрос");
             }
         }
+        if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null) {
+            for (String id : AUTOBOT_SUBSCRIPTIONS) { KeyBinding binding = AUTOBOT_KEYBINDS.get(id); if (binding != null && binding.wasPressed()) sendClient("AUTOBOT_RUN|" + id); }
+        }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
             lastTacticalHeartbeatAt = System.currentTimeMillis();
             long stamp = System.currentTimeMillis();
@@ -2096,6 +2120,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             else recordAutoBotFrame(mc);
             return;
         }
+        if (autobotPlaybackActive) { tickAutoBotPlayback(mc); return; }
+        if (autobotReturning) { tickAutoBotReturn(mc); return; }
         if (spyMode && HOST_RUNNING.get() && !rescueInteractionActive) {
             mc.options.sneakKey.setPressed(true);
             spySneakForced = true;
@@ -4190,6 +4216,8 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             int subs = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("subscriptions.count", "0"))));
             for (int i = 0; i < subs; i++) { String id = p.getProperty("subscription." + i, ""); if (id.matches("[a-f0-9]{32}")) AUTOBOT_SUBSCRIPTIONS.add(id); }
+            int bindings = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("bindings.count", "0"))));
+            for (int i = 0; i < bindings; i++) { String id = p.getProperty("binding." + i + ".id", ""); int key = Integer.parseInt(p.getProperty("binding." + i + ".key", "-1")); if (id.matches("[a-f0-9]{32}") && key >= 32 && key <= 348) AUTOBOT_BIND_CODES.put(id, key); }
         } catch (Exception e) { AUTOBOT_SKILLS.clear(); System.out.println(TAG + "Could not load AutoBot library: " + e.getMessage()); }
     }
 
@@ -4207,6 +4235,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             List<String> subs = AUTOBOT_SUBSCRIPTIONS.stream().filter(id -> id.matches("[a-f0-9]{32}")).limit(100).toList();
             p.setProperty("subscriptions.count", Integer.toString(subs.size()));
             for (int i = 0; i < subs.size(); i++) p.setProperty("subscription." + i, subs.get(i));
+            List<String> bound = AUTOBOT_BIND_CODES.keySet().stream().filter(AUTOBOT_SUBSCRIPTIONS::contains).limit(100).toList();
+            p.setProperty("bindings.count", Integer.toString(bound.size()));
+            for (int i = 0; i < bound.size(); i++) { p.setProperty("binding." + i + ".id", bound.get(i)); p.setProperty("binding." + i + ".key", Integer.toString(AUTOBOT_BIND_CODES.get(bound.get(i)))); }
             Path file = autoBotFile(); Files.createDirectories(file.getParent()); Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull AutoBot skills and subscriptions"); }
             try { Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
@@ -4333,6 +4364,156 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch(Exception e){System.out.println(TAG+"Could not send AutoBot catalog: "+e.getMessage());}
     }
     private static void broadcastAutoBotCatalog(){for(ClientPeer peer:PEERS.values())sendAutoBotCatalog(peer.connection);}
+
+
+    private static void registerAutoBotKeybinds(KeyBinding.Category category) {
+        for (String id : AUTOBOT_SUBSCRIPTIONS) registerAutoBotKeybind(id, category);
+    }
+
+    private static void registerAutoBotKeybind(String id, KeyBinding.Category category) {
+        if (id == null || !id.matches("[a-f0-9]{32}") || AUTOBOT_KEYBINDS.containsKey(id)) return;
+        int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
+        KeyBinding binding = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.autobot." + id,
+                InputUtil.Type.KEYSYM, code, category));
+        AUTOBOT_KEYBINDS.put(id, binding);
+    }
+
+    private static void assignAutoBotKey(String id, int keyCode) {
+        if (keyCode < 32 || keyCode > 348 || !AUTOBOT_SUBSCRIPTIONS.contains(id)) return;
+        KeyBinding binding = AUTOBOT_KEYBINDS.get(id);
+        if (binding == null) {
+            KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("autofarexpull", "controls"));
+            registerAutoBotKeybind(id, category);
+            binding = AUTOBOT_KEYBINDS.get(id);
+        }
+        if (binding == null) return;
+        binding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(keyCode));
+        KeyBinding.updateKeysByCode();
+        AUTOBOT_BIND_CODES.put(id, keyCode);
+        saveAutoBotData();
+        feedback("Бинд AutoBot назначен: " + InputUtil.Type.KEYSYM.createFromCode(keyCode).getLocalizedText().getString(), "green");
+    }
+
+    private static boolean startAutoBotPlayback(MinecraftClient mc, String id) {
+        if (!HOST_RUNNING.get() || autobotPlaybackActive || autobotReturning || hubRecording || hubReplayActive
+                || healingTask != null || doctorPreparation != null || rescueNavigation != null || !RESCUE_QUEUE.isEmpty()
+                || homeRecoveryActive || returningToAnchor || rescueInteractionActive || mc == null || mc.player == null || mc.world == null) return false;
+        AutoBotSkill skill;
+        synchronized (AUTOBOT_SKILLS) { skill = AUTOBOT_SKILLS.get(id); }
+        if (skill == null || skill.actions().isEmpty()) return false;
+        autobotPlaybackActions = skill.actions();
+        autobotActiveSkillId = id;
+        autobotPlaybackIndex = 0;
+        autobotPlaybackTicksLeft = 0;
+        autobotPlaybackWaitStartedAt = 0L;
+        autobotPlaybackActive = true;
+        spySneakForced = false;
+        releaseHubReplayKeys(mc);
+        mc.options.sneakKey.setPressed(false);
+        feedback("AutoBot: выполняю «" + skill.name() + "».", "aqua");
+        return true;
+    }
+
+    private static void tickAutoBotPlayback(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null || mc.interactionManager == null) {
+            finishAutoBotPlayback(mc, false, "мир или соединение недоступны"); return;
+        }
+        if (autobotPlaybackIndex >= autobotPlaybackActions.size()) {
+            finishAutoBotPlayback(mc, true, "последовательность завершена"); return;
+        }
+        HubAction a = autobotPlaybackActions.get(autobotPlaybackIndex);
+        if (a.menuSlot == -2) {
+            releaseHubReplayKeys(mc);
+            if (mc.currentScreen instanceof HandledScreen<?> menu && menu.getTitle().getString().equals(a.menuTitle)) {
+                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L;
+            } else if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L) finishAutoBotPlayback(mc, false, "не открылось меню «" + a.menuTitle + "»");
+            return;
+        }
+        if (a.menuSlot == -3) {
+            releaseHubReplayKeys(mc);
+            if (!(mc.currentScreen instanceof HandledScreen<?>)) { autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; }
+            else if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L) finishAutoBotPlayback(mc, false, "меню не закрылось");
+            return;
+        }
+        if (a.menuSlot >= 0) {
+            releaseHubReplayKeys(mc);
+            if (!(mc.currentScreen instanceof HandledScreen<?> menu) || !menu.getTitle().getString().equals(a.menuTitle)) {
+                if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L) finishAutoBotPlayback(mc, false, "не найдено меню для клика");
+                return;
+            }
+            net.minecraft.screen.slot.Slot target = null;
+            for (net.minecraft.screen.slot.Slot slot : menu.getScreenHandler().slots) {
+                ItemStack stack = slot.getStack();
+                if (slot.id == a.menuSlot && (stack.isEmpty() ? "minecraft:air".equals(a.menuItemId) : itemId(stack).equals(a.menuItemId))) { target = slot; break; }
+            }
+            if (target == null) { finishAutoBotPlayback(mc, false, "записанный предмет/слот не найден"); return; }
+            mc.interactionManager.clickSlot(menu.getScreenHandler().syncId, target.id, Math.max(0, Math.min(1, a.menuButton)), SlotActionType.PICKUP, mc.player);
+            autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; return;
+        }
+        if (mc.currentScreen != null) { releaseHubReplayKeys(mc); return; }
+        if (autobotPlaybackTicksLeft <= 0) {
+            int selected = Math.max(0, Math.min(8, a.selectedSlot));
+            if (a.heldItemId != null && !a.heldItemId.isEmpty()) {
+                ItemStack current = mc.player.getInventory().getStack(selected);
+                if (!itemId(current).equals(a.heldItemId)) for (int i = 0; i < 9; i++)
+                    if (itemId(mc.player.getInventory().getStack(i)).equals(a.heldItemId)) { selected = i; break; }
+            }
+            mc.player.getInventory().setSelectedSlot(selected);
+            mc.player.setYaw(a.yaw); mc.player.setPitch(a.pitch);
+            setHubReplayKeys(mc, a);
+            autobotPlaybackTicksLeft = Math.max(1, a.durationTicks);
+        }
+        autobotPlaybackTicksLeft--;
+        if (autobotPlaybackTicksLeft <= 0) autobotPlaybackIndex++;
+    }
+
+    private static void finishAutoBotPlayback(MinecraftClient mc, boolean success, String reason) {
+        releaseHubReplayKeys(mc);
+        autobotPlaybackActive = false;
+        autobotPlaybackActions = List.of();
+        autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackWaitStartedAt = 0L;
+        if (!success) {
+            autobotActiveSkillId = null;
+            feedback("AutoBot остановлен: " + reason + ".", "red");
+            return;
+        }
+        if (hostAnchor == null || hostAnchorDimension == null || mc == null || mc.player == null || mc.world == null) {
+            autobotActiveSkillId = null;
+            feedback("AutoBot завершён, но проверенная точка Host отсутствует — автоматический возврат невозможен.", "red");
+            return;
+        }
+        autobotReturning = true;
+        if (mc.world.getRegistryKey().equals(hostAnchorDimension)
+                && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) {
+            forcedAnchorReturnPending = true;
+            returningToAnchor = false;
+        } else {
+            startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+        }
+        feedback("AutoBot: последовательность завершена. Возвращаюсь на точку Host; MODEL BUSY сохранён.", "yellow");
+    }
+
+    private static void tickAutoBotReturn(MinecraftClient mc) {
+        if (mc == null || mc.player == null || mc.world == null) return;
+        if (mc.world.getRegistryKey().equals(hostAnchorDimension)
+                && mc.player.getEntityPos().distanceTo(hostAnchor) <= 0.9 && canStandAt(mc.world, mc.player.getBlockPos())) {
+            releaseHubReplayKeys(mc);
+            autobotReturning = false; autobotActiveSkillId = null;
+            forcedAnchorReturnPending = false; returningToAnchor = false;
+            feedback("AutoBot завершён. Farex вернулся на точку Host.", "green");
+            return;
+        }
+        if (homeRecoveryActive) { tickHomeRecovery(mc); return; }
+        if (mc.world.getRegistryKey().equals(hostAnchorDimension)) {
+            forcedAnchorReturnPending = true;
+            tickReturnToAnchor(mc);
+            return;
+        }
+        startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
+    }
 
     private static Path hubRouteFile() {
         return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-hub-route.properties");
@@ -5268,6 +5449,89 @@ public final class AutoFarexPull implements ClientModInitializer {
         message = message.replace((char) 10, ' ').replace((char) 13, ' ');
         mc.getNetworkHandler().sendChatMessage(message);
         advertisementNextSendAt = now + advertisementIntervalMillis();
+    }
+
+
+    private static final class AutoBotScreen extends Screen {
+        private final Screen parent;
+        private final List<ButtonWidget> skillButtons = new ArrayList<>();
+        private TextFieldWidget nameField;
+        private String selectedId;
+        private String bindingTarget;
+        AutoBotScreen(Screen parent) { super(Text.literal("AutoFarexPull — AutoBot")); this.parent = parent; }
+
+        @Override protected void init() {
+            int center = width / 2;
+            addDrawableChild(ButtonWidget.builder(Text.literal("Записать навык"), b -> {
+                if (beginAutoBotRecording(client, client.getCurrentServerEntry())) b.setMessage(Text.literal("Идёт запись..."));
+            }).dimensions(center - 205, 48, 130, 22).build());
+            nameField = new TextFieldWidget(textRenderer, center - 68, 49, 150, 20, Text.literal("Название навыка"));
+            nameField.setMaxLength(48); nameField.setPlaceholder(Text.literal("Название навыка")); addDrawableChild(nameField);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить"), b -> finishAutoBotRecording(nameField.getText()))
+                    .dimensions(center + 88, 48, 82, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Отменить запись"), b -> cancelAutoBotRecording("отменено из меню"))
+                    .dimensions(center + 176, 48, 112, 22).build());
+
+            int y = 86;
+            if (HOST_RUNNING.get()) {
+                List<AutoBotSkill> skills; synchronized (AUTOBOT_SKILLS) { skills = new ArrayList<>(AUTOBOT_SKILLS.values()); }
+                for (AutoBotSkill skill : skills) {
+                    if (y > height - 58) break;
+                    addDrawableChild(ButtonWidget.builder(Text.literal(skill.name() + "  [" + skill.actions().size() + " frames]"), b -> {
+                        selectedId = skill.id(); feedback("Выбран навык «" + skill.name() + "».", "aqua");
+                    }).dimensions(center - 205, y, 250, 20).build());
+                    addDrawableChild(ButtonWidget.builder(Text.literal("Удалить"), b -> deleteAutoBotSkill(skill.id()))
+                            .dimensions(center + 52, y, 70, 20).build());
+                    y += 24;
+                }
+            } else if (clientSessionAuthenticated && clientConnection != null) {
+                List<AutoBotCatalogEntry> skills = AUTOBOT_REMOTE_CATALOG.values().stream().sorted(Comparator.comparing(AutoBotCatalogEntry::name)).toList();
+                for (AutoBotCatalogEntry skill : skills) {
+                    if (y > height - 58) break;
+                    String id = skill.id();
+                    boolean subscribed = AUTOBOT_SUBSCRIPTIONS.contains(id);
+                    addDrawableChild(ButtonWidget.builder(Text.literal(skill.name()), b -> { selectedId = id; })
+                            .dimensions(center - 205, y, 170, 20).build());
+                    addDrawableChild(ButtonWidget.builder(Text.literal(subscribed ? "Отписаться" : "Подписаться"), b -> {
+                        setAutoBotSubscription(id, !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    }).dimensions(center - 30, y, 100, 20).build());
+                    addDrawableChild(ButtonWidget.builder(Text.literal("Назначить бинд"), b -> {
+                        selectedId = id; bindingTarget = id; feedback("Нажми клавишу для навыка «" + skill.name() + "» или Esc для отмены.", "yellow");
+                    }).dimensions(center + 76, y, 130, 20).build());
+                    int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
+                    addDrawableChild(ButtonWidget.builder(Text.literal(code == GLFW.GLFW_KEY_UNKNOWN ? "Нет бинда" : InputUtil.Type.KEYSYM.createFromCode(code).getLocalizedText().getString()), b -> {
+                        selectedId = id; bindingTarget = id; feedback("Нажми новую клавишу.", "yellow");
+                    }).dimensions(center + 212, y, 76, 20).build());
+                    y += 24;
+                }
+                addDrawableChild(ButtonWidget.builder(Text.literal("Обновить каталог"), b -> { AUTOBOT_REMOTE_CATALOG.clear(); sendClient("AUTOBOT_CATALOG_GET"); })
+                        .dimensions(center - 205, height - 50, 130, 20).build());
+            } else {
+                addDrawableChild(ButtonWidget.builder(Text.literal("Подключись к Host, чтобы увидеть каталог"), b -> { }).dimensions(center - 145, y, 290, 22).build());
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
+                    .dimensions(center + 85, height - 50, 120, 20).build());
+        }
+
+        @Override public boolean keyPressed(KeyInput input) {
+            if (bindingTarget != null) {
+                int key = input.key();
+                if (key == GLFW.GLFW_KEY_ESCAPE) { bindingTarget = null; return true; }
+                assignAutoBotKey(bindingTarget, key); bindingTarget = null; clearAndInit(); return true;
+            }
+            return super.keyPressed(input);
+        }
+
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+            String role = HOST_RUNNING.get() ? "HOST — библиотека навыков" : clientSessionAuthenticated ? "CLIENT — каталог Host" : "Не подключено";
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal(role), width / 2, 34, 0xAAAAAA);
+            if (autobotRecording) context.drawCenteredTextWithShadow(textRenderer, Text.literal("● ИДЁТ ЗАПИСЬ — " + autobotRecordingActions.size() + " actions"), width / 2, height - 28, 0xFFFFAA00);
+            if (bindingTarget != null) context.drawCenteredTextWithShadow(textRenderer, Text.literal("Нажми клавишу для назначения бинда"), width / 2, height - 28, 0xFFFFAA00);
+        }
+
+        @Override public void close() { client.setScreen(parent); }
     }
 
     private static final class AdvertisementScreen extends Screen {
