@@ -4470,7 +4470,9 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (mc.currentScreen == null && mc.getNetworkHandler() != null) {
                 mc.getNetworkHandler().sendChatCommand(a.menuTitle);
                 autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotPlaybackPauseTicks = 40;
-            }
+            } else if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
+                finishAutoBotPlayback(mc, false, "не удалось выполнить команду навигации: экран не закрылся");
             return;
         }
         if (a.menuSlot == -2) {
@@ -4504,7 +4506,14 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.interactionManager.clickSlot(menu.getScreenHandler().syncId, target.id, Math.max(0, Math.min(1, a.menuButton)), SlotActionType.PICKUP, mc.player);
             autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; return;
         }
-        if (mc.currentScreen != null) { releaseHubReplayKeys(mc); return; }
+        if (mc.currentScreen != null) {
+            releaseHubReplayKeys(mc);
+            if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
+                finishAutoBotPlayback(mc, false, "неожиданный экран блокирует воспроизведение");
+            return;
+        }
+        autobotPlaybackWaitStartedAt = 0L;
         if (autobotPlaybackTicksLeft <= 0) {
             int selected = Math.max(0, Math.min(8, a.selectedSlot));
             if (a.heldItemId != null && !a.heldItemId.isEmpty()) {
