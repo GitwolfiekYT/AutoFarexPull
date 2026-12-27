@@ -292,6 +292,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile double hubSpawnX, hubSpawnY, hubSpawnZ, hubTargetX, hubTargetY, hubTargetZ;
     private static volatile boolean hubRecording, hubRouteFinalized, hubReplayActive, hubRecoveryTriggered;
     private static volatile boolean hubReplayFailed;
+    private static final Map<String, AutoBotSkill> AUTOBOT_SKILLS = new LinkedHashMap<>();
+    private static final Map<String, AutoBotCatalogEntry> AUTOBOT_REMOTE_CATALOG = new ConcurrentHashMap<>();
+    private static final Set<String> AUTOBOT_SUBSCRIPTIONS = ConcurrentHashMap.newKeySet();
+    private static final List<HubAction> autobotRecordingActions = new ArrayList<>();
+    private static volatile boolean autobotRecording;
+    private static volatile String autobotRecordingServer;
+    private static volatile boolean autobotCatalogReceiving;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -364,12 +371,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         loadRelayConfig();
         loadPersistentSettings();
         loadHubRoute();
+        loadAutoBotData();
         loadSquadCache();
         loadHomeCooldownCache();
         loadRelaySession();
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-            ScreenMouseEvents.beforeMouseClick(screen).register((clickedScreen, context) ->
-                    recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button()));
+            ScreenMouseEvents.beforeMouseClick(screen).register((clickedScreen, context) -> {
+                recordHubMenuClick(clickedScreen, context.x(), context.y(), context.button());
+                recordAutoBotMenuClick(clickedScreen, context.x(), context.y(), context.button());
+            });
             if (screen instanceof AccessibilityOptionsScreen) {
                 Screens.getButtons(screen).add(ButtonWidget.builder(Text.literal("AutoFarexPull — Настройки"),
                         button -> client.setScreen(new RelaySettingsScreen(screen)))
@@ -409,6 +419,18 @@ public final class AutoFarexPull implements ClientModInitializer {
                                             return hubRouteFinalized ? 1 : 0;
                                         })))
                         )
+                        .then(ClientCommandManager.literal("autobot")
+                                .executes(ctx -> { showAutoBotStatus(); return 1; })
+                                .then(ClientCommandManager.literal("record").executes(ctx -> beginAutoBotRecording(MinecraftClient.getInstance(), MinecraftClient.getInstance().getCurrentServerEntry()) ? 1 : 0))
+                                .then(ClientCommandManager.literal("stop").then(ClientCommandManager.argument("name", StringArgumentType.greedyString()).executes(ctx -> finishAutoBotRecording(StringArgumentType.getString(ctx, "name")) ? 1 : 0)))
+                                .then(ClientCommandManager.literal("list").executes(ctx -> { listAutoBotSkills(); return 1; }))
+                                .then(ClientCommandManager.literal("delete").then(ClientCommandManager.argument("id", StringArgumentType.word()).executes(ctx -> deleteAutoBotSkill(StringArgumentType.getString(ctx, "id")) ? 1 : 0)))
+                                .then(ClientCommandManager.literal("catalog").executes(ctx -> {
+                                    if (!clientSessionAuthenticated || clientConnection == null) { feedback("Сначала подключись к Host.", "red"); return 0; }
+                                    AUTOBOT_REMOTE_CATALOG.clear(); sendClient("AUTOBOT_CATALOG_GET"); feedback("Запрашиваю каталог навыков Host...", "aqua"); return 1;
+                                }))
+                                .then(ClientCommandManager.literal("subscribe").then(ClientCommandManager.argument("id", StringArgumentType.word()).executes(ctx -> setAutoBotSubscription(StringArgumentType.getString(ctx, "id"), true))))
+                                .then(ClientCommandManager.literal("unsubscribe").then(ClientCommandManager.argument("id", StringArgumentType.word()).executes(ctx -> setAutoBotSubscription(StringArgumentType.getString(ctx, "id"), false)))))
                         .then(ClientCommandManager.literal("advertisement").executes(ctx -> {
                             MinecraftClient mc = MinecraftClient.getInstance();
                             mc.execute(() -> mc.setScreen(new AdvertisementScreen(mc.currentScreen)));
@@ -779,6 +801,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     ? new SquadStatusEntry(displayName, -1.0f, -1.0f, 0, "UNKNOWN", "UNKNOWN", true, System.currentTimeMillis())
                     : previous.withOnline(true));
             feedback("Подключился клиент: " + displayName, "aqua");
+            sendAutoBotCatalog(connection);
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
                 if (line.startsWith("SET|")) {
@@ -797,7 +820,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
                         peer.pingMillis = measured;
                         peer.lastPingAt = System.currentTimeMillis();
-                        connection.writeLine("HUD|" + (rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || returningToAnchor ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
+                        connection.writeLine("HUD|" + (autobotRecording || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || returningToAnchor ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
                     } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("SHARE|")) {
                     peer.shareTelemetry = line.equals("SHARE|1");
@@ -948,6 +971,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                         peer.pearlTrajectoryCandidateId = acceptedCandidateId;
                         peer.lastPearlTrajectoryAt = System.currentTimeMillis();
                     }
+                } else if (line.equals("AUTOBOT_CATALOG_GET")) {
+                    sendAutoBotCatalog(connection);
+                } else if (line.startsWith("AUTOBOT_SUBSCRIBE|")) {
+                    String id = line.substring("AUTOBOT_SUBSCRIBE|".length());
+                    synchronized (AUTOBOT_SKILLS) {
+                        if (id.matches("[a-f0-9]{32}") && AUTOBOT_SKILLS.containsKey(id)) { peer.autoBotSubscriptions.add(id); connection.writeLine("AUTOBOT_SUBSCRIBED|" + id); }
+                        else connection.writeLine("NOTICE|Навык не найден в каталоге Host.");
+                    }
+                } else if (line.startsWith("AUTOBOT_UNSUBSCRIBE|")) {
+                    String id = line.substring("AUTOBOT_UNSUBSCRIBE|".length()); peer.autoBotSubscriptions.remove(id); connection.writeLine("AUTOBOT_UNSUBSCRIBED|" + id);
                 } else if (line.equals("PLAYERSINFO")) {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> sendPlayersInfo(connection));
@@ -1147,6 +1180,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             connection.setReadTimeout(0);
             sendSavedStasis(connection);
             connection.writeLine("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
+            connection.writeLine("AUTOBOT_CATALOG_GET");
             feedback(successMessage, "green");
             playAfpSound("CONNECTION");
             String line;
@@ -1207,6 +1241,20 @@ public final class AutoFarexPull implements ClientModInitializer {
                             SQUAD_VIEW.put(entry.name(), entry);
                         } catch (NumberFormatException ignored) { }
                     }
+                } else if (line.startsWith("AUTOBOT_CATALOG_BEGIN|")) {
+                    AUTOBOT_REMOTE_CATALOG.clear(); autobotCatalogReceiving = true;
+                } else if (line.startsWith("AUTOBOT_SKILL|") && autobotCatalogReceiving) {
+                    String[] fields = line.split("\\|", 3);
+                    if (fields.length == 3 && fields[1].matches("[a-f0-9]{32}")) try {
+                        String name = new String(Base64.getUrlDecoder().decode(fields[2]), StandardCharsets.UTF_8);
+                        if (!name.isBlank() && name.length() <= 48) AUTOBOT_REMOTE_CATALOG.put(fields[1], new AutoBotCatalogEntry(fields[1], name));
+                    } catch (IllegalArgumentException ignored) { }
+                } else if (line.equals("AUTOBOT_CATALOG_END")) {
+                    autobotCatalogReceiving = false; saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
+                } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
+                    String id = line.substring("AUTOBOT_SUBSCRIBED|".length()); if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) { AUTOBOT_SUBSCRIPTIONS.add(id); saveAutoBotData(); }
+                } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
+                    AUTOBOT_SUBSCRIPTIONS.remove(line.substring("AUTOBOT_UNSUBSCRIBED|".length())); saveAutoBotData();
                 } else if (line.startsWith("HISTORY_BEGIN|")) {
                     incomingRescueHistory.clear();
                     rescueHistorySyncInProgress = true;
@@ -1863,6 +1911,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (connection != null) connection.close();
     }
     private static void stopHost() {
+        if (autobotRecording) cancelAutoBotRecording("Host остановлен");
         HOST_RUNNING.set(false);
         doctorPreparation = null;
         if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
@@ -1951,8 +2000,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastMinecraftServerName = current.name == null || current.name.isBlank() ? address : current.name;
                     savePersistentSettings();
                 }
-                tickHubRecorder(mc, current);
-                tickHubRecovery(mc, current);
+                if (!autobotRecording) { tickHubRecorder(mc, current); tickHubRecovery(mc, current); }
                 boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
                         || hostAnchorDimension.equals(mc.world.getRegistryKey())
                         && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
@@ -2038,6 +2086,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
+        if (autobotRecording) { recordAutoBotFrame(mc); return; }
         if (spyMode && HOST_RUNNING.get() && !rescueInteractionActive) {
             mc.options.sneakKey.setPressed(true);
             spySneakForced = true;
@@ -4113,7 +4162,162 @@ public final class AutoFarexPull implements ClientModInitializer {
         relay.publishGlobalEvent(UUID.randomUUID().toString().replace("-", ""), payload);
     }
 
-        private static Path hubRouteFile() {
+        // AutoBot Host library: recordings are independent from HUB routes and session settings.
+    private static Path autoBotFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-autobot.properties"); }
+
+    private static synchronized void loadAutoBotData() {
+        AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear();
+        Path file = autoBotFile(); if (!Files.isRegularFile(file)) return;
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            Properties p = new Properties(); p.load(reader);
+            int count = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("skills.count", "0"))));
+            for (int i = 0; i < count; i++) {
+                String prefix = "skill." + i + ".", id = p.getProperty(prefix + "id", ""), name = p.getProperty(prefix + "name", "");
+                if (!id.matches("[a-f0-9]{32}") || name.isBlank() || name.length() > 48) continue;
+                int n = Math.max(0, Math.min(60000, Integer.parseInt(p.getProperty(prefix + "actions.count", "0"))));
+                List<HubAction> actions = new ArrayList<>();
+                for (int j = 0; j < n; j++) { HubAction a = decodeHubAction(p.getProperty(prefix + "action." + j, "")); if (isValidAutoBotAction(a)) actions.add(a); }
+                if (!actions.isEmpty()) AUTOBOT_SKILLS.put(id, new AutoBotSkill(id, name, Long.parseLong(p.getProperty(prefix + "createdAt", "0")), List.copyOf(actions)));
+            }
+            int subs = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("subscriptions.count", "0"))));
+            for (int i = 0; i < subs; i++) { String id = p.getProperty("subscription." + i, ""); if (id.matches("[a-f0-9]{32}")) AUTOBOT_SUBSCRIPTIONS.add(id); }
+        } catch (Exception e) { AUTOBOT_SKILLS.clear(); System.out.println(TAG + "Could not load AutoBot library: " + e.getMessage()); }
+    }
+
+    private static synchronized void saveAutoBotData() {
+        try {
+            Properties p = new Properties(); List<AutoBotSkill> skills;
+            synchronized (AUTOBOT_SKILLS) { skills = AUTOBOT_SKILLS.values().stream().limit(100).toList(); }
+            p.setProperty("skills.count", Integer.toString(skills.size()));
+            for (int i = 0; i < skills.size(); i++) {
+                AutoBotSkill skill = skills.get(i); String prefix = "skill." + i + ".";
+                p.setProperty(prefix + "id", skill.id()); p.setProperty(prefix + "name", skill.name()); p.setProperty(prefix + "createdAt", Long.toString(skill.createdAt()));
+                int n = Math.min(60000, skill.actions().size()); p.setProperty(prefix + "actions.count", Integer.toString(n));
+                for (int j = 0; j < n; j++) p.setProperty(prefix + "action." + j, encodeHubAction(skill.actions().get(j)));
+            }
+            List<String> subs = AUTOBOT_SUBSCRIPTIONS.stream().filter(id -> id.matches("[a-f0-9]{32}")).limit(100).toList();
+            p.setProperty("subscriptions.count", Integer.toString(subs.size()));
+            for (int i = 0; i < subs.size(); i++) p.setProperty("subscription." + i, subs.get(i));
+            Path file = autoBotFile(); Files.createDirectories(file.getParent()); Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) { p.store(writer, "AutoFarexPull AutoBot skills and subscriptions"); }
+            try { Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+            catch (IOException ignored) { Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+        } catch (Exception e) { feedback("Не удалось сохранить AutoBot: " + e.getMessage(), "red"); }
+    }
+
+    private static boolean isValidAutoBotAction(HubAction a) {
+        return a != null && a.durationTicks >= 0 && a.durationTicks <= 12000
+                && Float.isFinite(a.yaw) && Math.abs(a.yaw) <= 3600 && Float.isFinite(a.pitch) && Math.abs(a.pitch) <= 180
+                && a.selectedSlot >= -1 && a.selectedSlot <= 8 && a.menuSlot >= -3 && a.menuSlot <= 10000
+                && a.menuButton >= 0 && a.menuButton <= 1
+                && (a.heldItemId == null || a.heldItemId.length() <= 128) && (a.menuTitle == null || a.menuTitle.length() <= 256)
+                && (a.menuItemId == null || a.menuItemId.length() <= 128) && (a.menuItemName == null || a.menuItemName.length() <= 256);
+    }
+
+    private static boolean beginAutoBotRecording(MinecraftClient mc, ServerInfo server) {
+        if (!HOST_RUNNING.get()) { feedback("Записывать навыки AutoBot может только Host.", "red"); return false; }
+        if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) { feedback("Для записи AutoBot нужно находиться на сервере.", "red"); return false; }
+        if (autobotRecording || hubRecording || hubReplayActive || hubRecoveryTriggered || healingTask != null || doctorPreparation != null
+                || rescueNavigation != null || homeRecoveryActive || returningToAnchor || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
+            feedback("Нельзя начать запись: Farex уже выполняет другую задачу.", "yellow"); return false;
+        }
+        autobotRecordingActions.clear(); autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
+        spySneakForced = false; mc.options.sneakKey.setPressed(false);
+        feedback("AutoBot: запись началась. Выполняй последовательность; для сохранения: /afp autobot stop <название>.", "aqua"); return true;
+    }
+
+    private static void recordAutoBotFrame(MinecraftClient mc) {
+        if (!autobotRecording || mc == null || mc.player == null || mc.world == null || autobotRecordingActions.size() >= 60000) return;
+        ClientPlayerEntity p = mc.player;
+        if (mc.currentScreen instanceof HandledScreen<?> menu) {
+            String title = menu.getTitle().getString();
+            if (autobotRecordingActions.isEmpty() || autobotRecordingActions.get(autobotRecordingActions.size()-1).menuSlot != -2
+                    || !Objects.equals(autobotRecordingActions.get(autobotRecordingActions.size()-1).menuTitle, title))
+                autobotRecordingActions.add(new HubAction(0,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
+                        false,false,false,false,false,false,false,false,false,title,-2,"","",0));
+            return;
+        }
+        HubAction a = new HubAction(1,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
+                mc.options.forwardKey.isPressed(),mc.options.backKey.isPressed(),mc.options.leftKey.isPressed(),mc.options.rightKey.isPressed(),
+                mc.options.jumpKey.isPressed(),mc.options.sneakKey.isPressed(),mc.options.sprintKey.isPressed(),mc.options.useKey.isPressed(),
+                mc.options.attackKey.isPressed(),"",-1,"","",0);
+        if (!autobotRecordingActions.isEmpty()) {
+            int i=autobotRecordingActions.size()-1; HubAction last=autobotRecordingActions.get(i);
+            if(last.sameInput(a)&&last.durationTicks<12000){autobotRecordingActions.set(i,last.withDuration(last.durationTicks+1));return;}
+        }
+        autobotRecordingActions.add(a);
+    }
+
+    private static void recordAutoBotMenuClick(Screen screen,double x,double y,int button) {
+        if(!autobotRecording||!(screen instanceof HandledScreen<?> menu)||autobotRecordingActions.size()>=60000)return;
+        try {
+            net.minecraft.screen.slot.Slot slot=((HandledScreenAccessor)menu).autofarexpull$invokeGetSlotAt(x,y);
+            if(slot==null)return; ItemStack stack=slot.getStack();
+            autobotRecordingActions.add(new HubAction(0,0,0,-1,"",false,false,false,false,false,false,false,false,false,
+                    menu.getTitle().getString(),slot.id,itemId(stack),stack.isEmpty()?"":stack.getName().getString(),Math.max(0,Math.min(1,button))));
+        } catch(RuntimeException ignored) { }
+    }
+
+    private static boolean finishAutoBotRecording(String rawName) {
+        if(!HOST_RUNNING.get()||!autobotRecording){feedback("Сейчас нет активной записи AutoBot.","yellow");return false;}
+        String name=rawName==null?"":rawName.trim().replace('|',' ').replace('\n',' ').replace('\r',' ');
+        if(name.isBlank()||name.length()>48){feedback("Название навыка должно содержать от 1 до 48 символов.","red");return false;}
+        if(autobotRecordingActions.isEmpty()){cancelAutoBotRecording("не записано ни одного действия");return false;}
+        List<HubAction> actions=List.copyOf(autobotRecordingActions);
+        if(actions.size()>60000||actions.stream().anyMatch(a->!isValidAutoBotAction(a))){cancelAutoBotRecording("некорректные данные записи");return false;}
+        String id=UUID.randomUUID().toString().replace("-","");
+        synchronized(AUTOBOT_SKILLS){if(AUTOBOT_SKILLS.size()>=100){feedback("Библиотека заполнена (максимум 100 навыков).","red");return false;}
+            AUTOBOT_SKILLS.put(id,new AutoBotSkill(id,name,System.currentTimeMillis(),actions));}
+        autobotRecording=false;autobotRecordingServer=null;autobotRecordingActions.clear();saveAutoBotData();broadcastAutoBotCatalog();
+        feedback("Навык «"+name+"» сохранён. Действий: "+actions.size()+". ID: "+id,"green");return true;
+    }
+
+    private static void cancelAutoBotRecording(String reason) {
+        autobotRecording=false;autobotRecordingServer=null;autobotRecordingActions.clear();releaseHubReplayKeys(MinecraftClient.getInstance());
+        feedback("Запись AutoBot отменена: "+reason+".","yellow");
+    }
+
+    private static void showAutoBotStatus() {
+        if(HOST_RUNNING.get()){feedback("AutoBot HOST: /afp autobot record; /afp autobot stop <название>; /afp autobot list; /afp autobot delete <ID>.","aqua");listAutoBotSkills();}
+        else if(clientSessionAuthenticated&&clientConnection!=null){feedback("AutoBot CLIENT: /afp autobot catalog; subscribe <ID>; unsubscribe <ID>.","aqua");sendClient("AUTOBOT_CATALOG_GET");}
+        else feedback("AutoBot недоступен: запусти Host или подключись к Host.","yellow");
+    }
+
+    private static void listAutoBotSkills() {
+        if(HOST_RUNNING.get()){synchronized(AUTOBOT_SKILLS){feedback("Библиотека Host: "+AUTOBOT_SKILLS.size()+" навыков.","aqua");
+            for(AutoBotSkill s:AUTOBOT_SKILLS.values())feedback(s.name()+" — "+s.id()+" ("+s.actions().size()+" действий)","gray");}}
+        else {feedback("Каталог Host: "+AUTOBOT_REMOTE_CATALOG.size()+" навыков; подписок: "+AUTOBOT_SUBSCRIPTIONS.size(),"aqua");
+            AUTOBOT_REMOTE_CATALOG.values().stream().sorted(Comparator.comparing(AutoBotCatalogEntry::name))
+                    .forEach(s->feedback((AUTOBOT_SUBSCRIPTIONS.contains(s.id())?"[✓] ":"[ ] ")+s.name()+" — "+s.id(),"gray"));}
+    }
+
+    private static boolean deleteAutoBotSkill(String id) {
+        if(!HOST_RUNNING.get()){feedback("Удалять навыки может только Host.","red");return false;}
+        if(id==null||!id.matches("[a-f0-9]{32}")){feedback("Некорректный ID навыка.","red");return false;}
+        AutoBotSkill removed; synchronized(AUTOBOT_SKILLS){removed=AUTOBOT_SKILLS.remove(id);}
+        if(removed==null){feedback("Навык не найден.","yellow");return false;}
+        saveAutoBotData();broadcastAutoBotCatalog();feedback("Навык «"+removed.name()+"» удалён.","green");return true;
+    }
+
+    private static int setAutoBotSubscription(String id,boolean subscribe) {
+        if(HOST_RUNNING.get()||!clientSessionAuthenticated||clientConnection==null){feedback("Подписки доступны только подключённому Client.","red");return 0;}
+        if(id==null||!id.matches("[a-f0-9]{32}")){feedback("Некорректный ID навыка.","red");return 0;}
+        if(subscribe&&!AUTOBOT_REMOTE_CATALOG.containsKey(id)){feedback("Навык отсутствует в каталоге. Выполни /afp autobot catalog.","yellow");return 0;}
+        sendClient((subscribe?"AUTOBOT_SUBSCRIBE|":"AUTOBOT_UNSUBSCRIBE|")+id);return 1;
+    }
+
+    private static void sendAutoBotCatalog(LineConnection connection) {
+        if(connection==null)return; List<AutoBotSkill> skills;
+        synchronized(AUTOBOT_SKILLS){skills=new ArrayList<>(AUTOBOT_SKILLS.values());}
+        try {connection.writeLine("AUTOBOT_CATALOG_BEGIN|"+skills.size());
+            for(AutoBotSkill s:skills){String n=Base64.getUrlEncoder().withoutPadding().encodeToString(s.name().getBytes(StandardCharsets.UTF_8));
+                connection.writeLine("AUTOBOT_SKILL|"+s.id()+"|"+n);}
+            connection.writeLine("AUTOBOT_CATALOG_END");
+        } catch(Exception e){System.out.println(TAG+"Could not send AutoBot catalog: "+e.getMessage());}
+    }
+    private static void broadcastAutoBotCatalog(){for(ClientPeer peer:PEERS.values())sendAutoBotCatalog(peer.connection);}
+
+    private static Path hubRouteFile() {
         return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-hub-route.properties");
     }
     private static String hubEncode(String value) {
@@ -4518,7 +4722,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
         }
         if (hubReplayActive) { tickHubReplay(mc); return; }
-        if (hubRecording) return;
+        if (hubRecording || autobotRecording) return;
         if (isAtSavedHostPoint(mc, address)) {
             if (hubRecoveryTriggered) finishHubRecovery(mc);
             else if (!HOST_RUNNING.get() && "HOST".equals(savedRole) && autoHostEnabled
@@ -8530,6 +8734,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private record AutoBotSkill(String id,String name,long createdAt,List<HubAction> actions) { }
+    private record AutoBotCatalogEntry(String id,String name) { }
     private record HubAction(int durationTicks,float yaw,float pitch,int selectedSlot,String heldItemId,
                              boolean forward,boolean back,boolean left,boolean right,boolean jump,boolean sneak,
                              boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
@@ -8646,6 +8852,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         volatile long lastHealthQueryAt, lastDoctorHealthAt;
         volatile float doctorHealth = -1.0f, doctorMaxHealth = -1.0f;
         volatile boolean shareTelemetry = true;
+        final Set<String> autoBotSubscriptions = ConcurrentHashMap.newKeySet();
         ClientPeer(String id, String name, LineConnection connection) { this.id = id; this.name = name; this.connection = connection; }
     }
 }
