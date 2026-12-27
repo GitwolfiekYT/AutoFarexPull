@@ -2,20 +2,24 @@
 
 Status: implementation plan for the `feature/afp-4.0.1-autobot` branch. A feature is not accepted until the maintainer completes a manual Gradle build and in-game tests.
 
-## Implementation progress — not release-ready
+## Implementation progress — implementation pass completed, validation pending
 
-The current branch contains an initial implementation of:
-- Host-side action-frame recording for movement, view, hotbar selection, use/attack input, and handled-screen clicks.
-- A separate persistent Host skill library in `config/autofarexpull-autobot.properties`, with bounded loading and atomic-save fallback.
-- Host catalog metadata sync over the existing authenticated peer connection, plus Client-side subscription state and subscribe/unsubscribe frames.
+The branch now includes:
+- Host-owned recording, persistent local skill library, metadata catalog sync, and subscription validation.
+- An in-game `/afp autobot` screen with Host library controls and Client catalog/subscription controls.
+- Client-side per-skill key bindings stored locally and restored from config.
+- Authenticated Client trigger frames; Host accepts a run only from a peer subscribed to that skill.
+- Host-side sequential playback with a single-run lock, GUI/menu slot handling, and explicit BUSY responses.
+- A MODEL BUSY phase that pauses competing AFP tick automations during recording, playback, and return.
+- Return to the preserved Host anchor after playback: pathfinder for a nearby anchor, Home Recovery for farther/different-dimension returns.
 
-Still pending before the feature matches this specification:
-- The dedicated `/afp autobot` screen (current controls are temporary commands).
-- Client keybind assignment and trigger dispatch.
-- Host-side skill playback, single-run locking, full MODEL BUSY arbitration, and return-to-anchor recovery.
-- Manual Gradle build and LAN/Relay in-game testing.
+Validation still required:
+- Compile with the project's Gradle wrapper.
+- Test Host recording and playback on a real server, including menu clicks and any chat commands used in a skill.
+- Test Client subscription, custom key assignment, trigger authorization, LAN, and Relay.
+- Test Home Recovery and pathfinder return behavior in the actual server environment.
 
-Do not treat the feature as complete until these items are implemented and tested.
+Do not mark AutoBot released until build and in-game acceptance tests pass. The current recorder captures movement/input, look, hotbar selection, and handled-screen clicks; chat command capture/replay is not yet confirmed.
 
 ## Product behavior
 
