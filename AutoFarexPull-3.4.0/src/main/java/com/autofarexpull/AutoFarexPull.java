@@ -1949,6 +1949,13 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void stopHost() {
         if (autobotRecording) cancelAutoBotRecording("Host остановлен");
+        if (autobotPlaybackActive || autobotReturning) {
+            releaseHubReplayKeys(MinecraftClient.getInstance());
+            autobotPlaybackActive = false; autobotReturning = false; autobotActiveSkillId = null;
+            autobotPlaybackActions = List.of(); autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0;
+            autobotPlaybackPauseTicks = 0; autobotReturnStartedAt = 0L; forcedAnchorReturnPending = false;
+            feedback("AutoBot остановлен вместе с Host. Синтетические клавиши освобождены.", "yellow");
+        }
         HOST_RUNNING.set(false);
         doctorPreparation = null;
         if (healingTask != null) finishPostRescueHealing(MinecraftClient.getInstance(), "Лечение отменено: Host остановлен.");
