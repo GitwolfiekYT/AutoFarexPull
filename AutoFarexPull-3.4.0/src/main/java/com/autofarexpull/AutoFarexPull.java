@@ -4421,9 +4421,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static boolean startAutoBotPlayback(MinecraftClient mc, String id) {
-        if (!HOST_RUNNING.get() || autobotPlaybackActive || autobotReturning || hubRecording || hubReplayActive
+        if (!HOST_RUNNING.get() || autobotRecording || autobotPlaybackActive || autobotReturning
+                || hubRecording || hubReplayActive || hubRecoveryTriggered
                 || healingTask != null || doctorPreparation != null || rescueNavigation != null || !RESCUE_QUEUE.isEmpty()
-                || homeRecoveryActive || returningToAnchor || rescueInteractionActive || mc == null || mc.player == null || mc.world == null) return false;
+                || homeRecoveryActive || returningToAnchor || forcedAnchorReturnPending || rescueInteractionActive
+                || mc == null || mc.player == null || mc.world == null) return false;
         AutoBotSkill skill;
         synchronized (AUTOBOT_SKILLS) { skill = AUTOBOT_SKILLS.get(id); }
         if (skill == null || skill.actions().isEmpty()) return false;
