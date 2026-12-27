@@ -2131,7 +2131,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             long stamp = System.currentTimeMillis();
             for (ClientPeer peer : PEERS.values()) peer.connection.writeLine("PING|" + stamp + "|" + tacticalHudRefreshMillis);
         }
-        if (!autobotRecording && restoreView != null && mc.player != null) {
+        if (!autobotRecording && !autobotPlaybackActive && !autobotReturning && restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
         if (autobotRecording) {
@@ -4434,6 +4434,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotPlaybackPauseTicks = 0;
         autobotPlaybackWaitStartedAt = 0L;
         autobotPlaybackActive = true;
+        restoreView = null;
         spySneakForced = false;
         releaseHubReplayKeys(mc);
         mc.options.sneakKey.setPressed(false);
