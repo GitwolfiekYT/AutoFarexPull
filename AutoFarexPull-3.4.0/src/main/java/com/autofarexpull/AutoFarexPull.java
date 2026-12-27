@@ -424,6 +424,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                                 .executes(ctx -> { showAutoBotStatus(); return 1; })
                                 .then(ClientCommandManager.literal("record").executes(ctx -> beginAutoBotRecording(MinecraftClient.getInstance(), MinecraftClient.getInstance().getCurrentServerEntry()) ? 1 : 0))
                                 .then(ClientCommandManager.literal("stop").then(ClientCommandManager.argument("name", StringArgumentType.greedyString()).executes(ctx -> finishAutoBotRecording(StringArgumentType.getString(ctx, "name")) ? 1 : 0)))
+                                .then(ClientCommandManager.literal("cancel").executes(ctx -> { if (!autobotRecording) { feedback("Активной записи AutoBot нет.", "yellow"); return 0; } cancelAutoBotRecording("отменено пользователем"); return 1; }))
                                 .then(ClientCommandManager.literal("list").executes(ctx -> { listAutoBotSkills(); return 1; }))
                                 .then(ClientCommandManager.literal("delete").then(ClientCommandManager.argument("id", StringArgumentType.word()).executes(ctx -> deleteAutoBotSkill(StringArgumentType.getString(ctx, "id")) ? 1 : 0)))
                                 .then(ClientCommandManager.literal("catalog").executes(ctx -> {
