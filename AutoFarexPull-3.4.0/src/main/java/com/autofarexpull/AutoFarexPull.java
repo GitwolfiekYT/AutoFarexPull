@@ -6302,7 +6302,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else AUTOBOT_ITEM_TRIGGERS.add(updated);
             }
             saveAutoBotData();
-            client.setScreen(new AutoBotSettingsScreen(parent.parent, "items"));
+            if (parent instanceof AutoBotSettingsScreen settings)
+                client.setScreen(new AutoBotSettingsScreen(settings.parent, "items"));
+            else client.setScreen(parent);
             feedback("Карточка активации AutoBot сохранена.", "green");
         }
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
