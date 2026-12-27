@@ -4631,7 +4631,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                         Text customName = stack.get(DataComponentTypes.CUSTOM_NAME);
                         yield customName == null ? "" : customName.getString();
                     }
-                    case "description" -> String.valueOf(stack.get(DataComponentTypes.LORE));
+                    case "description" -> {
+                        var lore = stack.get(DataComponentTypes.LORE);
+                        yield lore == null ? "" : lore.lines().stream().map(Text::getString).reduce((a, b) -> a + "\n" + b).orElse("");
+                    }
                     case "enchantment" -> String.valueOf(stack.get(DataComponentTypes.ENCHANTMENTS)) + " "
                             + String.valueOf(stack.get(DataComponentTypes.STORED_ENCHANTMENTS));
                     default -> "";
@@ -6157,25 +6160,23 @@ public final class AutoFarexPull implements ClientModInitializer {
             addDrawableChild(ButtonWidget.builder(Text.literal("Активация по предмету"), b -> client.setScreen(new AutoBotSettingsScreen(parent, "items")))
                     .dimensions(center + 4, 38, 150, 22).build());
             if ("general".equals(tab)) {
+                contextHint = HOST_RUNNING.get()
+                        ? "Карточки активации настраиваются на Client и запускают навыки активного Host."
+                        : "Комбинации клавиш и подписки хранятся локально. Каталог навыков принадлежит Host.";
+            } else {
                 addDrawableChild(ButtonWidget.builder(Text.literal(autobotItemActivationEnabled
                         ? "Активация по предмету: ВКЛ" : "Активация по предмету: ВЫКЛ"), b -> {
                     autobotItemActivationEnabled = !autobotItemActivationEnabled;
                     saveAutoBotData();
                     b.setMessage(Text.literal(autobotItemActivationEnabled
                             ? "Активация по предмету: ВКЛ" : "Активация по предмету: ВЫКЛ"));
-                }).dimensions(center - 145, 88, 290, 24).build());
-                String status = HOST_RUNNING.get() ? "Режим Host: триггеры предметов запускаются на Client."
-                        : "Триггеры работают только для навыков активного Host, на которые есть подписка.";
-                addDrawableChild(ButtonWidget.builder(Text.literal(status), b -> { })
-                        .dimensions(center - 190, 122, 380, 24).build());
-                contextHint = "Общие параметры AutoBot и глобальный переключатель активации предметами.";
-            } else {
+                }).dimensions(center - 145, 72, 290, 22).build());
                 addDrawableChild(ButtonWidget.builder(Text.literal("＋ Создать карточку"), b ->
                         client.setScreen(new AutoBotItemTriggerEditorScreen(this, null)))
-                        .dimensions(center - 100, 78, 200, 22).build());
+                        .dimensions(center - 100, 100, 200, 22).build());
                 List<AutoBotItemTrigger> triggers;
                 synchronized (AUTOBOT_ITEM_TRIGGERS) { triggers = new ArrayList<>(AUTOBOT_ITEM_TRIGGERS); }
-                int y = 110;
+                int y = 132;
                 for (int i = 0; i < triggers.size() && y < height - 55; i++) {
                     AutoBotItemTrigger trigger = triggers.get(i);
                     String skillName = AUTOBOT_REMOTE_CATALOG.containsKey(trigger.skillId())
@@ -6221,6 +6222,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             this.parent = parent;
             this.original = original;
             this.skillId = original == null ? "" : original.skillId();
+            this.itemIdDraft = original == null ? "minecraft:fishing_rod" : original.itemId();
             if (original != null) conditions.addAll(original.conditions());
         }
         void setPendingProperty(String type) {
@@ -6237,7 +6239,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             int center = width / 2;
             itemField = new TextFieldWidget(textRenderer, center - 160, 62, 320, 22, Text.literal("ID предмета"));
             itemField.setMaxLength(128);
-            itemField.setText(original == null ? itemIdDraft : (itemIdDraft.equals("minecraft:fishing_rod") ? original.itemId() : itemIdDraft));
+            itemField.setText(itemIdDraft);
             addDrawableChild(itemField);
             String skillName = AUTOBOT_REMOTE_CATALOG.containsKey(skillId)
                     ? AUTOBOT_REMOTE_CATALOG.get(skillId).name() : (skillId.isBlank() ? "Не выбран" : skillId);
