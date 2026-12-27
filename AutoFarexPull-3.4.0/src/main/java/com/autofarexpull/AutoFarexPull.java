@@ -1275,7 +1275,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("AUTOBOT_CATALOG_END")) {
                     autobotCatalogReceiving = false; saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
-                    String id = line.substring("AUTOBOT_SUBSCRIBED|".length()); if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) { AUTOBOT_SUBSCRIPTIONS.add(id); registerAutoBotKeybind(id, KeyBinding.Category.create(Identifier.of("autofarexpull", "controls"))); saveAutoBotData(); }
+                    String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
+                    MinecraftClient mc = MinecraftClient.getInstance();
+                    if (mc != null) mc.execute(() -> {
+                        if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) {
+                            AUTOBOT_SUBSCRIPTIONS.add(id);
+                            registerAutoBotKeybind(id, KeyBinding.Category.create(Identifier.of("autofarexpull", "controls")));
+                            saveAutoBotData();
+                        }
+                    });
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
                     AUTOBOT_SUBSCRIPTIONS.remove(line.substring("AUTOBOT_UNSUBSCRIBED|".length())); saveAutoBotData();
                 } else if (line.startsWith("AUTOBOT_RUN_RESULT|")) {
@@ -4393,7 +4401,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void assignAutoBotKey(String id, int keyCode) {
-        if (keyCode < 32 || keyCode > 348 || !AUTOBOT_SUBSCRIPTIONS.contains(id)) return;
+        if (!AUTOBOT_SUBSCRIPTIONS.contains(id)) { feedback("Сначала подпишись на этот навык.", "yellow"); return; }
+        if (keyCode < 32 || keyCode > 348) { feedback("Эта клавиша не поддерживается.", "yellow"); return; }
         KeyBinding binding = AUTOBOT_KEYBINDS.get(id);
         if (binding == null) {
             KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("autofarexpull", "controls"));
