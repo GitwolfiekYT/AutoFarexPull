@@ -306,7 +306,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
     private static List<HubAction> autobotPlaybackActions = List.of();
-    private static int autobotPlaybackIndex, autobotPlaybackTicksLeft;
+    private static int autobotPlaybackIndex, autobotPlaybackTicksLeft, autobotPlaybackPauseTicks;
     private static long autobotPlaybackWaitStartedAt;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
@@ -4414,7 +4414,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Эта клавиша уже назначена другому навыку AutoBot.", "yellow"); return;
         }
         AUTOBOT_BIND_CODES.put(id, keyCode);
-        AUTOBOT_BIND_PREVIOUS.put(id, false);
+        AUTOBOT_BIND_PREVIOUS.put(id, true);
         saveAutoBotData();
         feedback("Бинд AutoBot назначен: " + InputUtil.Type.KEYSYM.createFromCode(keyCode).getLocalizedText().getString(), "green");
     }
@@ -4430,6 +4430,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotActiveSkillId = id;
         autobotPlaybackIndex = 0;
         autobotPlaybackTicksLeft = 0;
+        autobotPlaybackPauseTicks = 0;
         autobotPlaybackWaitStartedAt = 0L;
         autobotPlaybackActive = true;
         spySneakForced = false;
@@ -4443,6 +4444,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc == null || mc.player == null || mc.world == null || mc.interactionManager == null) {
             finishAutoBotPlayback(mc, false, "мир или соединение недоступны"); return;
         }
+        if (autobotPlaybackPauseTicks > 0) { releaseHubReplayKeys(mc); autobotPlaybackPauseTicks--; return; }
         if (autobotPlaybackIndex >= autobotPlaybackActions.size()) {
             finishAutoBotPlayback(mc, true, "последовательность завершена"); return;
         }
@@ -4451,7 +4453,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             releaseHubReplayKeys(mc);
             if (mc.currentScreen == null && mc.getNetworkHandler() != null) {
                 mc.getNetworkHandler().sendChatCommand(a.menuTitle);
-                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L;
+                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotPlaybackPauseTicks = 40;
             }
             return;
         }
@@ -4507,7 +4509,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         releaseHubReplayKeys(mc);
         autobotPlaybackActive = false;
         autobotPlaybackActions = List.of();
-        autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackWaitStartedAt = 0L;
+        autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackPauseTicks = 0; autobotPlaybackWaitStartedAt = 0L;
         if (!success) {
             feedback("AutoBot остановлен: " + reason + ".", "red");
             if (hostAnchor != null && hostAnchorDimension != null && mc != null && mc.player != null && mc.world != null) {
