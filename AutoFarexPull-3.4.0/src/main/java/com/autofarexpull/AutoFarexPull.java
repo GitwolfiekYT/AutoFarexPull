@@ -2044,14 +2044,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     lastMinecraftServerName = current.name == null || current.name.isBlank() ? address : current.name;
                     savePersistentSettings();
                 }
-                if (!autobotRecording) { tickHubRecorder(mc, current); tickHubRecovery(mc, current); }
+                if (!autobotRecording && !autobotPlaybackActive && !autobotReturning) { tickHubRecorder(mc, current); tickHubRecovery(mc, current); }
                 boolean atHostAnchor = !HOST_RUNNING.get() || hostAnchor == null || hostAnchorDimension == null
                         || hostAnchorDimension.equals(mc.world.getRegistryKey())
                         && mc.player.getEntityPos().squaredDistanceTo(hostAnchor) <= 1.0;
                 boolean stableTrustedPosition = (mc.player.isOnGround() || mc.player.isTouchingWater())
                         && !mc.player.hasVehicle() && canStandAt(mc.world, mc.player.getBlockPos())
                         && atHostAnchor && !returningToAnchor && rescueNavigation == null
-                        && healingTask == null && !hubReplayActive && !hubRecoveryTriggered && !hubRecording;
+                        && healingTask == null && !hubReplayActive && !hubRecoveryTriggered && !hubRecording
+                        && !autobotRecording && !autobotPlaybackActive && !autobotReturning;
                 if (!trustedRejoinCheckPending && !homeRecoveryActive && mc.player.isAlive() && stableTrustedPosition) {
                     BlockPos trustedBlock = mc.player.getBlockPos();
                     boolean changed = lastTrustedServerAddress == null || !lastTrustedServerAddress.equalsIgnoreCase(address)
@@ -4550,16 +4551,23 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("AutoBot: последовательность завершена. Возвращаюсь на точку Host; MODEL BUSY сохранён.", "yellow");
     }
 
+    private static void abortAutoBotReturn(MinecraftClient mc, String reason) {
+        releaseHubReplayKeys(mc);
+        autobotReturning = false; autobotActiveSkillId = null; autobotReturnStartedAt = 0L;
+        forcedAnchorReturnPending = false; returningToAnchor = false;
+        homeRecoveryActive = false; homeRecoveryCommandIssued = false;
+        homeRecoveryCooldownPending = false; homeRecoverySuggestionsPending = false;
+        homeRecoveryTabFallbackRequested = false; homeRecoveryWalkPending = false;
+        watchdogNavigation = null; watchdogNavigationTarget = null; watchdogBlockedDoors.clear();
+        feedback("AutoBot: возврат прерван (" + reason + "). Состояние восстановления сброшено, клавиши освобождены.", "red");
+    }
+
     private static void tickAutoBotReturn(MinecraftClient mc) {
-        if (mc == null || mc.player == null || mc.world == null) {
-            if (autobotReturnStartedAt > 0L && System.currentTimeMillis() - autobotReturnStartedAt > 120_000L) {
-                releaseHubReplayKeys(mc);
-                autobotReturning = false; autobotActiveSkillId = null; autobotReturnStartedAt = 0L;
-                forcedAnchorReturnPending = false;
-                feedback("AutoBot: возврат прерван по таймауту — мир или соединение недоступны. Клавиши освобождены.", "red");
-            }
+        if (autobotReturnStartedAt > 0L && System.currentTimeMillis() - autobotReturnStartedAt > 120_000L) {
+            abortAutoBotReturn(mc, "превышено ограничение 120 секунд");
             return;
         }
+        if (mc == null || mc.player == null || mc.world == null) return;
         if (mc.world.getRegistryKey().equals(hostAnchorDimension)
                 && mc.player.getEntityPos().distanceTo(hostAnchor) <= 0.9 && canStandAt(mc.world, mc.player.getBlockPos())) {
             releaseHubReplayKeys(mc);
