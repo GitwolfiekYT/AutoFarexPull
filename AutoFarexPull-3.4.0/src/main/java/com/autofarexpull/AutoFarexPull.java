@@ -830,7 +830,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         long measured = Math.max(0L, Math.min(60000L, System.currentTimeMillis() - sentAt));
                         peer.pingMillis = measured;
                         peer.lastPingAt = System.currentTimeMillis();
-                        connection.writeLine("HUD|" + (autobotRecording || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || returningToAnchor ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
+                        connection.writeLine("HUD|" + (autobotRecording || autobotPlaybackActive || autobotReturning || rescueNavigation != null || !RESCUE_QUEUE.isEmpty() || homeRecoveryActive || returningToAnchor ? "BUSY" : "READY") + "|" + measured + "|" + refresh);
                     } catch (NumberFormatException ignored) { }
                 } else if (line.startsWith("SHARE|")) {
                     peer.shareTelemetry = line.equals("SHARE|1");
@@ -1273,7 +1273,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("AUTOBOT_CATALOG_END")) {
                     autobotCatalogReceiving = false; saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
-                    String id = line.substring("AUTOBOT_SUBSCRIBED|".length()); if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) { AUTOBOT_SUBSCRIPTIONS.add(id); saveAutoBotData(); }
+                    String id = line.substring("AUTOBOT_SUBSCRIBED|".length()); if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) { AUTOBOT_SUBSCRIPTIONS.add(id); registerAutoBotKeybind(id, KeyBinding.Category.create(Identifier.of("autofarexpull", "controls"))); saveAutoBotData(); }
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
                     AUTOBOT_SUBSCRIPTIONS.remove(line.substring("AUTOBOT_UNSUBSCRIBED|".length())); saveAutoBotData();
                 } else if (line.startsWith("AUTOBOT_RUN_RESULT|")) {
@@ -2093,7 +2093,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             hostWorldMissingSince = 0L;
             hostWorldMissingNoticeSent = false;
         }
-        while (!autobotRecording && pullKey.wasPressed()) {
+        while (!autobotRecording && !autobotPlaybackActive && !autobotReturning && pullKey.wasPressed()) {
             if (localStasis == null) {
                 feedback("У вас не задана точка спасения! Наведитесь на люк, кнопку или рычаг и выполните /afp stasisat.", "red");
             } else if (HOST_RUNNING.get()) {
@@ -4257,7 +4257,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean beginAutoBotRecording(MinecraftClient mc, ServerInfo server) {
         if (!HOST_RUNNING.get()) { feedback("Записывать навыки AutoBot может только Host.", "red"); return false; }
         if (mc == null || mc.player == null || mc.world == null || server == null || server.address == null) { feedback("Для записи AutoBot нужно находиться на сервере.", "red"); return false; }
-        if (autobotRecording || hubRecording || hubReplayActive || hubRecoveryTriggered || healingTask != null || doctorPreparation != null
+        if (autobotRecording || autobotPlaybackActive || autobotReturning || hubRecording || hubReplayActive || hubRecoveryTriggered || healingTask != null || doctorPreparation != null
                 || rescueNavigation != null || homeRecoveryActive || returningToAnchor || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
             feedback("Нельзя начать запись: Farex уже выполняет другую задачу.", "yellow"); return false;
         }
@@ -5439,7 +5439,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickAdvertisement(MinecraftClient mc) {
-        if (autobotRecording || !advertisementEnabled || advertisementMessage == null || advertisementMessage.isBlank()) return;
+        if (autobotRecording || autobotPlaybackActive || autobotReturning || !advertisementEnabled || advertisementMessage == null || advertisementMessage.isBlank()) return;
         long now = System.currentTimeMillis();
         if (advertisementNextSendAt == 0L) advertisementNextSendAt = now + advertisementIntervalMillis();
         if (now < advertisementNextSendAt) return;
