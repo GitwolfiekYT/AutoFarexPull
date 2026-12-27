@@ -1079,6 +1079,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 .map(DiscoverEntry::name).findFirst().orElse(host);
         disconnectClientSession(sessionId, false);
         ClientHostSession session = new ClientHostSession(sessionId, hostDisplayName, "LAN", host + ":" + port, null, host, null);
+        if (CLIENT_HOST_SESSIONS.isEmpty()) session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
         CLIENT_HOST_SESSIONS.put(sessionId, session);
         if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
@@ -1134,6 +1135,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 .map(DiscoverEntry::name).findFirst().orElse("Комната " + room);
         disconnectClientSession(sessionId, false);
         ClientHostSession session = new ClientHostSession(sessionId, hostDisplayName, "RELAY", room, room, null, relay);
+        if (CLIENT_HOST_SESSIONS.isEmpty()) session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
         CLIENT_HOST_SESSIONS.put(sessionId, session);
         if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
@@ -1293,6 +1295,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else if (line.equals("AUTOBOT_CATALOG_END")) {
                     autobotCatalogReceiving = false;
                     AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
+                    ClientHostSession activeHost = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+                    if (activeHost != null) { activeHost.subscriptions.clear(); activeHost.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
                     AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     AUTOBOT_BIND_MODIFIERS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
@@ -1307,6 +1311,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (mc != null) mc.execute(() -> {
                         if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) {
                             AUTOBOT_SUBSCRIPTIONS.add(id);
+                            ClientHostSession activeHost = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+                            if (activeHost != null) activeHost.subscriptions.add(id);
                             saveAutoBotData();
                             feedback("Подписка на навык подтверждена Host.", "green");
                             if (mc.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
@@ -1317,6 +1323,8 @@ public final class AutoFarexPull implements ClientModInitializer {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     if (mc != null) mc.execute(() -> {
                         AUTOBOT_SUBSCRIPTIONS.remove(id); AUTOBOT_BIND_CODES.remove(id); AUTOBOT_BIND_MODIFIERS.remove(id); AUTOBOT_BIND_PREVIOUS.remove(id);
+                        ClientHostSession activeHost = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+                        if (activeHost != null) activeHost.subscriptions.remove(id);
                         saveAutoBotData(); feedback("Подписка отменена Host.", "yellow");
                         if (mc.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
                     });
@@ -1985,6 +1993,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void disconnect() {
         reconnectGeneration++;
+        ClientHostSession active = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+        if (active != null) { active.subscriptions.clear(); active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
         for (ClientHostSession session : CLIENT_HOST_SESSIONS.values()) {
             session.cancelled = true;
             if (session.connection != null) session.connection.close();
@@ -1996,19 +2006,27 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void disconnectClientSession(String id, boolean announce) {
-        ClientHostSession session = CLIENT_HOST_SESSIONS.remove(id);
+        ClientHostSession session = CLIENT_HOST_SESSIONS.get(id);
         if (session == null) return;
+        if (Objects.equals(activeClientSessionId, id)) { session.subscriptions.clear(); session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        CLIENT_HOST_SESSIONS.remove(id);
         session.cancelled = true;
         if (session.connection != null) session.connection.close();
         if (Objects.equals(activeClientSessionId, id)) {
             activeClientSessionId = null;
-            clientConnection = null; connectedName = null; clientSessionAuthenticated = false;            remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+            clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+            remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+            AUTOBOT_SUBSCRIPTIONS.clear();
             activateNextClientSession(null);
-        }        if (announce) feedback("Сессия Host отключена: " + session.displayName, "yellow");
+        }
+        if (announce) feedback("Сессия Host отключена: " + session.displayName, "yellow");
         refreshConnectedHostsScreen();
     }
 
     private static void activateNextClientSession(String excludedId) {
+        ClientHostSession previous = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+        if (previous != null) { previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        AUTOBOT_SUBSCRIPTIONS.clear();
         ClientHostSession next = CLIENT_HOST_SESSIONS.values().stream()
                 .filter(s -> s.authenticated && !s.cancelled && !Objects.equals(s.id, excludedId))
                 .sorted(Comparator.comparing(s -> s.displayName.toLowerCase(Locale.ROOT))).findFirst().orElse(null);
@@ -2024,7 +2042,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (session == null || !session.authenticated || session.cancelled || session.connection == null) {
             feedback("Этот Host сейчас не подключён.", "yellow"); return;
         }
+        ClientHostSession previous = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+        if (previous != null && previous != session) { previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
         activeClientSessionId = id;
+        AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_SUBSCRIPTIONS.addAll(session.subscriptions);
         clientConnection = session.connection;
         connectedName = session.displayName;
         clientSessionAuthenticated = true;
@@ -3313,6 +3334,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static final class ClientHostSession {
         final String id, displayName, mode, endpoint, room, address, relayUrl;
+        final Set<String> subscriptions = ConcurrentHashMap.newKeySet();
         volatile LineConnection connection;
         volatile boolean authenticated, cancelled;
         ClientHostSession(String id, String displayName, String mode, String endpoint, String room, String address, String relayUrl) {
@@ -3997,8 +4019,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (!HOST_RUNNING.get()) { transport.close(); return; }
                     relayHostTransport = transport; hostRelayRoom = room;
                     feedback("[Relay] Host опубликован! Сервер: " + relayBaseUrl + " | Комната: " + room, "green");
-                    transport.awaitClosed();
-                    if (relayHostTransport == transport) { relayHostTransport = null; hostRelayRoom = null; }
+                    transport.awaitClosed();                    if (relayHostTransport == transport) { relayHostTransport = null; hostRelayRoom = null; }
                     if (!HOST_RUNNING.get()) return;
                     feedback("[Relay] Соединение потеряно. Переподключаю Host; LAN продолжает работать.", "red");
                     transport.close();                    Thread.sleep(5000);
@@ -5998,7 +6019,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                 button.setMessage(Text.literal(selectedUnit));
                 savePersistentSettings();
             }).dimensions(left + 130, 222, cardWidth - 146, 22).build());
-
             intervalSlider = new AdvertisementIntervalSlider(left + 16, 258, messageWidth, 20,
                     (selectedInterval - 1) / 99999.0);            addDrawableChild(intervalSlider);
             toggleButton = addDrawableChild(ButtonWidget.builder(advertisementToggleLabel(), button -> {
@@ -7997,8 +8017,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         survivalCommandHintServerHash = serverHash;
                     }
                     savePersistentSettings();
-                    publishCreativeCommandHint(root);
-                }
+                    publishCreativeCommandHint(root);                }
             }            if ("survival".equals(targetMode)) {                task.initialSurvivalModeChecked = true;
                 task.survivalModeSwitchAttempted = true;
                 feedback("Survival подтверждён. Продолжаю лечение с пустой ведущей рукой.", "green");
