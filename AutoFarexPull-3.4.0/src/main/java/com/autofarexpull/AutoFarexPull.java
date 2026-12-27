@@ -301,8 +301,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String autobotRecordingServer;
     private static String autobotLastScreenTitle;
     private static volatile boolean autobotCatalogReceiving;
-    private static final Map<String, KeyBinding> AUTOBOT_KEYBINDS = new ConcurrentHashMap<>();
-    private static final List<KeyBinding> AUTOBOT_KEYBIND_POOL = new ArrayList<>();
+    private static final Map<String, Boolean> AUTOBOT_BIND_PREVIOUS = new ConcurrentHashMap<>();
     private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
@@ -398,7 +397,6 @@ public final class AutoFarexPull implements ClientModInitializer {
         });
         KeyBinding.Category category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("autofarexpull", "controls"));
         pullKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.pull", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_PAGE_UP, category));
-        registerAutoBotKeybinds(category);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommandManager.literal("afp")
                         .then(ClientCommandManager.literal("host")
@@ -1277,13 +1275,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     autobotCatalogReceiving = false;
                     AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
                     AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
-                    for (String staleId : new ArrayList<>(AUTOBOT_KEYBINDS.keySet())) {
-                        if (!AUTOBOT_SUBSCRIPTIONS.contains(staleId)) {
-                            KeyBinding staleBinding = AUTOBOT_KEYBINDS.remove(staleId);
-                            if (staleBinding != null) staleBinding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(GLFW.GLFW_KEY_UNKNOWN));
-                        }
-                    }
-                    KeyBinding.updateKeysByCode();
+                    AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
@@ -1291,7 +1283,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (mc != null) mc.execute(() -> {
                         if (AUTOBOT_REMOTE_CATALOG.containsKey(id)) {
                             AUTOBOT_SUBSCRIPTIONS.add(id);
-                            registerAutoBotKeybind(id, KeyBinding.Category.create(Identifier.of("autofarexpull", "controls")));
                             saveAutoBotData();
                         }
                     });
@@ -2123,8 +2114,16 @@ public final class AutoFarexPull implements ClientModInitializer {
                 sendEscapeRequest("Ручной запрос");
             }
         }
-        if (!HOST_RUNNING.get() && mc.currentScreen == null && clientSessionAuthenticated && clientConnection != null) {
-            for (String id : AUTOBOT_SUBSCRIPTIONS) { KeyBinding binding = AUTOBOT_KEYBINDS.get(id); if (binding != null && binding.wasPressed()) sendClient("AUTOBOT_RUN|" + id); }
+        if (!HOST_RUNNING.get() && clientSessionAuthenticated && clientConnection != null && mc.getWindow() != null) {
+            long windowHandle = mc.getWindow().getHandle();
+            for (String id : AUTOBOT_SUBSCRIPTIONS) {
+                int keyCode = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
+                if (keyCode < 0) continue;
+                boolean pressed = GLFW.glfwGetKey(windowHandle, keyCode) == GLFW.GLFW_PRESS;
+                boolean wasPressed = AUTOBOT_BIND_PREVIOUS.getOrDefault(id, false);
+                AUTOBOT_BIND_PREVIOUS.put(id, pressed);
+                if (pressed && !wasPressed && mc.currentScreen == null) sendClient("AUTOBOT_RUN|" + id);
+            }
         }
         if (HOST_RUNNING.get() && System.currentTimeMillis() - lastTacticalHeartbeatAt >= tacticalHudRefreshMillis) {
             lastTacticalHeartbeatAt = System.currentTimeMillis();
@@ -4406,41 +4405,16 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
 
-    private static void registerAutoBotKeybinds(KeyBinding.Category category) {
-        // Fabric 1.21.11 freezes mod key registration once GameOptions is initialized.
-        // Register a fixed pool during mod initialization, then assign skill IDs to pool slots.
-        for (int i = 0; i < 100; i++) {
-            KeyBinding binding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                    "key.autofarexpull.autobot.slot" + i, InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, category));
-            AUTOBOT_KEYBIND_POOL.add(binding);
-        }
-        for (String id : AUTOBOT_SUBSCRIPTIONS) registerAutoBotKeybind(id, category);
-    }
 
-    private static void registerAutoBotKeybind(String id, KeyBinding.Category category) {
-        if (id == null || !id.matches("[a-f0-9]{32}") || AUTOBOT_KEYBINDS.containsKey(id)) return;
-        KeyBinding binding = AUTOBOT_KEYBIND_POOL.stream()
-                .filter(candidate -> !AUTOBOT_KEYBINDS.containsValue(candidate)).findFirst().orElse(null);
-        if (binding == null) { feedback("Достигнут лимит 100 назначенных биндов AutoBot.", "yellow"); return; }
-        int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
-        binding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(code));
-        KeyBinding.updateKeysByCode();
-        AUTOBOT_KEYBINDS.put(id, binding);
-    }
 
     private static void assignAutoBotKey(String id, int keyCode) {
         if (!AUTOBOT_SUBSCRIPTIONS.contains(id)) { feedback("Сначала подпишись на этот навык.", "yellow"); return; }
         if (keyCode < 32 || keyCode > 348) { feedback("Эта клавиша не поддерживается.", "yellow"); return; }
-        KeyBinding binding = AUTOBOT_KEYBINDS.get(id);
-        if (binding == null) {
-            KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("autofarexpull", "controls"));
-            registerAutoBotKeybind(id, category);
-            binding = AUTOBOT_KEYBINDS.get(id);
+        if (AUTOBOT_BIND_CODES.entrySet().stream().anyMatch(entry -> !entry.getKey().equals(id) && entry.getValue() == keyCode)) {
+            feedback("Эта клавиша уже назначена другому навыку AutoBot.", "yellow"); return;
         }
-        if (binding == null) return;
-        binding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(keyCode));
-        KeyBinding.updateKeysByCode();
         AUTOBOT_BIND_CODES.put(id, keyCode);
+        AUTOBOT_BIND_PREVIOUS.put(id, false);
         saveAutoBotData();
         feedback("Бинд AutoBot назначен: " + InputUtil.Type.KEYSYM.createFromCode(keyCode).getLocalizedText().getString(), "green");
     }
