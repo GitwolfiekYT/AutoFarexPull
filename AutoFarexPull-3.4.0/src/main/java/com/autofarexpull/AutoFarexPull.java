@@ -61,6 +61,7 @@ import net.minecraft.text.ClickEvent;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Style;
 import net.minecraft.util.Hand;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -310,6 +311,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static List<HubAction> autobotPlaybackActions = List.of();
     private static int autobotPlaybackIndex, autobotPlaybackTicksLeft, autobotPlaybackPauseTicks;
     private static long autobotPlaybackWaitStartedAt;
+    private static long autobotLastBlockInteractionTick = Long.MIN_VALUE;
+    private static int autobotBlockInteractionRetries;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -4293,7 +4296,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean isValidAutoBotAction(HubAction a) {
         return a != null && a.durationTicks >= 0 && a.durationTicks <= 12000
                 && Float.isFinite(a.yaw) && Math.abs(a.yaw) <= 3600 && Float.isFinite(a.pitch) && Math.abs(a.pitch) <= 180
-                && a.selectedSlot >= -1 && a.selectedSlot <= 8 && a.menuSlot >= -4 && a.menuSlot <= 10000
+                && a.selectedSlot >= -1 && a.selectedSlot <= 8 && a.menuSlot >= -5 && a.menuSlot <= 10000
+                && (a.menuSlot != -5 || (a.blockX >= -30000000 && a.blockX <= 30000000 && a.blockY >= -4096 && a.blockY <= 4096
+                    && a.blockZ >= -30000000 && a.blockZ <= 30000000 && Set.of("DOWN","UP","NORTH","SOUTH","WEST","EAST").contains(a.blockSide)
+                    && Double.isFinite(a.hitX) && Double.isFinite(a.hitY) && Double.isFinite(a.hitZ)
+                    && a.blockDimension != null && a.blockDimension.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") && (a.blockHand == 0 || a.blockHand == 1)))
                 && a.menuButton >= 0 && a.menuButton <= 1
                 && (a.heldItemId == null || a.heldItemId.length() <= 128) && (a.menuTitle == null || a.menuTitle.length() <= 256)
                 && (a.menuItemId == null || a.menuItemId.length() <= 128) && (a.menuItemName == null || a.menuItemName.length() <= 256);
@@ -4310,6 +4317,17 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotRecordingActions.clear(); autobotLastScreenTitle = null; autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
         spySneakForced = false; mc.options.sneakKey.setPressed(false);
         feedback("AutoBot: запись началась. Выполняй последовательность; для сохранения: /afp autobot stop <название>.", "aqua"); return true;
+    }
+
+    public static void recordAutoBotBlockInteraction(BlockPos pos, Direction side, Vec3d hitPos, int hand) {
+        if (!HOST_RUNNING.get() || !autobotRecording || pos == null || side == null || hitPos == null || (hand != 0 && hand != 1)) return;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc == null || mc.player == null || mc.world == null || autobotRecordingActions.size() >= 60000) return;
+        ClientPlayerEntity player = mc.player;
+        autobotRecordingActions.add(HubAction.blockInteraction(player.getYaw(), player.getPitch(),
+                player.getInventory().getSelectedSlot(), itemId(hand == 1 ? player.getOffHandStack() : player.getMainHandStack()),
+                pos, side, hitPos, mc.world.getRegistryKey().getValue().toString(), hand));
+        autobotLastBlockInteractionTick = mc.world.getTime();
     }
 
     private static void recordAutoBotCommand(String command) {
@@ -4345,7 +4363,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         HubAction a = new HubAction(1,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
                 mc.options.forwardKey.isPressed(),mc.options.backKey.isPressed(),mc.options.leftKey.isPressed(),mc.options.rightKey.isPressed(),
-                mc.options.jumpKey.isPressed(),mc.options.sneakKey.isPressed(),mc.options.sprintKey.isPressed(),mc.options.useKey.isPressed(),
+                mc.options.jumpKey.isPressed(),mc.options.sneakKey.isPressed(),mc.options.sprintKey.isPressed(),mc.options.useKey.isPressed() && autobotLastBlockInteractionTick != mc.world.getTime(),
                 mc.options.attackKey.isPressed(),"",-1,"","",0);
         if (!autobotRecordingActions.isEmpty()) {
             int i=autobotRecordingActions.size()-1; HubAction last=autobotRecordingActions.get(i);
@@ -4542,10 +4560,55 @@ public final class AutoFarexPull implements ClientModInitializer {
             releaseHubReplayKeys(mc);
             if (mc.currentScreen == null && mc.getNetworkHandler() != null) {
                 mc.getNetworkHandler().sendChatCommand(a.menuTitle);
-                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotPlaybackPauseTicks = 40;
+                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotPlaybackPauseTicks = 5;
             } else if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
             else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
                 finishAutoBotPlayback(mc, false, "не удалось выполнить команду навигации: экран не закрылся");
+            return;
+        }
+        if (a.menuSlot == -5) {
+            releaseHubReplayKeys(mc);
+            if (!mc.world.getRegistryKey().getValue().toString().equals(a.blockDimension)) {
+                if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
+                    finishAutoBotPlayback(mc, false, "измерение записанного блока недоступно");
+                return;
+            }
+            BlockPos targetPos = new BlockPos(a.blockX, a.blockY, a.blockZ);
+            if (!mc.world.isChunkLoaded(targetPos)) {
+                if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
+                    finishAutoBotPlayback(mc, false, "записанный блок не загружен");
+                return;
+            }
+            Vec3d targetHit = new Vec3d(a.hitX, a.hitY, a.hitZ);
+            if (mc.player.getEyePos().squaredDistanceTo(targetHit) > Math.pow(mc.player.getBlockInteractionRange() + 0.15, 2)) {
+                if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
+                    finishAutoBotPlayback(mc, false, "не удалось подойти на расстояние взаимодействия с блоком");
+                return;
+            }
+            aimAt(mc.player, targetHit);
+            HitResult aimedHit = mc.player.raycast((float) mc.player.getBlockInteractionRange(), 1.0f, false);
+            if (!(aimedHit instanceof BlockHitResult aimedBlock) || !aimedBlock.getBlockPos().equals(targetPos)) {
+                if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 5000L)
+                    finishAutoBotPlayback(mc, false, "raycast не смог навестись на записанный блок");
+                return;
+            }
+            Direction side;
+            try { side = Direction.valueOf(a.blockSide); }
+            catch (IllegalArgumentException invalidSide) { finishAutoBotPlayback(mc, false, "некорректная сторона записанного блока"); return; }
+            Hand hand = a.blockHand == 1 ? Hand.OFF_HAND : Hand.MAIN_HAND;
+            BlockHitResult replayHit = new BlockHitResult(targetHit, side, targetPos, false);
+            ActionResult interaction = mc.interactionManager.interactBlock(mc.player, hand, replayHit);
+            if (interaction.isAccepted()) {
+                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotBlockInteractionRetries = 0;
+            } else if (++autobotBlockInteractionRetries >= 3) {
+                finishAutoBotPlayback(mc, false, "Minecraft отклонил взаимодействие с записанным блоком");
+            } else {
+                autobotPlaybackWaitStartedAt = 0L;
+            }
             return;
         }
         if (a.menuSlot == -2) {
@@ -4669,15 +4732,24 @@ public final class AutoFarexPull implements ClientModInitializer {
         return a.durationTicks+"|"+a.yaw+"|"+a.pitch+"|"+a.selectedSlot+"|"+hubEncode(a.heldItemId)
                 +"|"+(a.forward?1:0)+"|"+(a.back?1:0)+"|"+(a.left?1:0)+"|"+(a.right?1:0)
                 +"|"+(a.jump?1:0)+"|"+(a.sneak?1:0)+"|"+(a.sprint?1:0)+"|"+(a.use?1:0)+"|"+(a.attack?1:0)
-                +"|"+hubEncode(a.menuTitle)+"|"+a.menuSlot+"|"+hubEncode(a.menuItemId)+"|"+hubEncode(a.menuItemName)+"|"+a.menuButton;
+                +"|"+hubEncode(a.menuTitle)+"|"+a.menuSlot+"|"+hubEncode(a.menuItemId)+"|"+hubEncode(a.menuItemName)+"|"+a.menuButton
+                +"|"+a.blockX+"|"+a.blockY+"|"+a.blockZ+"|"+hubEncode(a.blockSide)+"|"+a.hitX+"|"+a.hitY+"|"+a.hitZ
+                +"|"+hubEncode(a.blockDimension)+"|"+a.blockHand;
     }
     private static HubAction decodeHubAction(String value) {
-        String[] p=value.split("\\|",-1); if(p.length!=19)return null;
-        try{return new HubAction(Math.max(0,Integer.parseInt(p[0])),Float.parseFloat(p[1]),Float.parseFloat(p[2]),
-                Integer.parseInt(p[3]),hubDecode(p[4]),"1".equals(p[5]),"1".equals(p[6]),"1".equals(p[7]),
-                "1".equals(p[8]),"1".equals(p[9]),"1".equals(p[10]),"1".equals(p[11]),"1".equals(p[12]),
-                "1".equals(p[13]),hubDecode(p[14]),Integer.parseInt(p[15]),hubDecode(p[16]),hubDecode(p[17]),Integer.parseInt(p[18]));}
-        catch(RuntimeException e){return null;}
+        String[] p=value.split("\\|",-1); if(p.length!=19 && p.length!=28)return null;
+        try {
+            HubAction base = new HubAction(Math.max(0,Integer.parseInt(p[0])),Float.parseFloat(p[1]),Float.parseFloat(p[2]),
+                    Integer.parseInt(p[3]),hubDecode(p[4]),"1".equals(p[5]),"1".equals(p[6]),"1".equals(p[7]),
+                    "1".equals(p[8]),"1".equals(p[9]),"1".equals(p[10]),"1".equals(p[11]),"1".equals(p[12]),
+                    "1".equals(p[13]),hubDecode(p[14]),Integer.parseInt(p[15]),hubDecode(p[16]),hubDecode(p[17]),Integer.parseInt(p[18]));
+            if(p.length==19)return base;
+            return new HubAction(base.durationTicks,base.yaw,base.pitch,base.selectedSlot,base.heldItemId,base.forward,base.back,
+                    base.left,base.right,base.jump,base.sneak,base.sprint,base.use,base.attack,base.menuTitle,base.menuSlot,
+                    base.menuItemId,base.menuItemName,base.menuButton,Integer.parseInt(p[19]),Integer.parseInt(p[20]),
+                    Integer.parseInt(p[21]),hubDecode(p[22]),Double.parseDouble(p[23]),Double.parseDouble(p[24]),
+                    Double.parseDouble(p[25]),hubDecode(p[26]),Integer.parseInt(p[27]));
+        } catch(RuntimeException e){return null;}
     }
     private static String itemId(ItemStack stack) {
         return stack == null || stack.isEmpty() ? "minecraft:air" : Registries.ITEM.getId(stack.getItem()).toString();
@@ -9166,8 +9238,21 @@ public final class AutoFarexPull implements ClientModInitializer {
     private record HubAction(int durationTicks,float yaw,float pitch,int selectedSlot,String heldItemId,
                              boolean forward,boolean back,boolean left,boolean right,boolean jump,boolean sneak,
                              boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
-                             String menuItemName,int menuButton) {
-        HubAction withDuration(int d){return new HubAction(d,yaw,pitch,selectedSlot,heldItemId,forward,back,left,right,jump,sneak,sprint,use,attack,menuTitle,menuSlot,menuItemId,menuItemName,menuButton);}
+                             String menuItemName,int menuButton,int blockX,int blockY,int blockZ,String blockSide,
+                             double hitX,double hitY,double hitZ,String blockDimension,int blockHand) {
+        HubAction(int durationTicks,float yaw,float pitch,int selectedSlot,String heldItemId,
+                  boolean forward,boolean back,boolean left,boolean right,boolean jump,boolean sneak,
+                  boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
+                  String menuItemName,int menuButton) {
+            this(durationTicks,yaw,pitch,selectedSlot,heldItemId,forward,back,left,right,jump,sneak,sprint,use,attack,
+                    menuTitle,menuSlot,menuItemId,menuItemName,menuButton,0,0,0,"",0,0,0,"",-1);
+        }
+        static HubAction blockInteraction(float yaw,float pitch,int slot,String heldItem,BlockPos pos,Direction side,
+                                          Vec3d hit,String dimension,int hand) {
+            return new HubAction(0,yaw,pitch,slot,heldItem,false,false,false,false,false,false,false,false,false,
+                    "",-5,"","",0,pos.getX(),pos.getY(),pos.getZ(),side.name(),hit.x,hit.y,hit.z,dimension,hand);
+        }
+        HubAction withDuration(int d){return new HubAction(d,yaw,pitch,selectedSlot,heldItemId,forward,back,left,right,jump,sneak,sprint,use,attack,menuTitle,menuSlot,menuItemId,menuItemName,menuButton,blockX,blockY,blockZ,blockSide,hitX,hitY,hitZ,blockDimension,blockHand);}
         boolean sameInput(HubAction o){return o!=null&&menuSlot==-1&&o.menuSlot==-1&&Float.compare(yaw,o.yaw)==0&&Float.compare(pitch,o.pitch)==0
                 &&selectedSlot==o.selectedSlot&&Objects.equals(heldItemId,o.heldItemId)&&forward==o.forward&&back==o.back&&left==o.left
                 &&right==o.right&&jump==o.jump&&sneak==o.sneak&&sprint==o.sprint&&use==o.use&&attack==o.attack;}
