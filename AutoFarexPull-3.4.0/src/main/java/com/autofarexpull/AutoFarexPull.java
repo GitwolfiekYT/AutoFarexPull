@@ -302,6 +302,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static String autobotLastScreenTitle;
     private static volatile boolean autobotCatalogReceiving;
     private static final Map<String, KeyBinding> AUTOBOT_KEYBINDS = new ConcurrentHashMap<>();
+    private static final List<KeyBinding> AUTOBOT_KEYBIND_POOL = new ArrayList<>();
     private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
@@ -1276,7 +1277,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                     autobotCatalogReceiving = false;
                     AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
                     AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
-                    AUTOBOT_KEYBINDS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    for (String staleId : new ArrayList<>(AUTOBOT_KEYBINDS.keySet())) {
+                        if (!AUTOBOT_SUBSCRIPTIONS.contains(staleId)) {
+                            KeyBinding staleBinding = AUTOBOT_KEYBINDS.remove(staleId);
+                            if (staleBinding != null) staleBinding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(GLFW.GLFW_KEY_UNKNOWN));
+                        }
+                    }
+                    KeyBinding.updateKeysByCode();
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
@@ -4400,14 +4407,24 @@ public final class AutoFarexPull implements ClientModInitializer {
 
 
     private static void registerAutoBotKeybinds(KeyBinding.Category category) {
+        // Fabric 1.21.11 freezes mod key registration once GameOptions is initialized.
+        // Register a fixed pool during mod initialization, then assign skill IDs to pool slots.
+        for (int i = 0; i < 100; i++) {
+            KeyBinding binding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                    "key.autofarexpull.autobot.slot" + i, InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, category));
+            AUTOBOT_KEYBIND_POOL.add(binding);
+        }
         for (String id : AUTOBOT_SUBSCRIPTIONS) registerAutoBotKeybind(id, category);
     }
 
     private static void registerAutoBotKeybind(String id, KeyBinding.Category category) {
         if (id == null || !id.matches("[a-f0-9]{32}") || AUTOBOT_KEYBINDS.containsKey(id)) return;
+        KeyBinding binding = AUTOBOT_KEYBIND_POOL.stream()
+                .filter(candidate -> !AUTOBOT_KEYBINDS.containsValue(candidate)).findFirst().orElse(null);
+        if (binding == null) { feedback("Достигнут лимит 100 назначенных биндов AutoBot.", "yellow"); return; }
         int code = AUTOBOT_BIND_CODES.getOrDefault(id, GLFW.GLFW_KEY_UNKNOWN);
-        KeyBinding binding = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.autofarexpull.autobot." + id,
-                InputUtil.Type.KEYSYM, code, category));
+        binding.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(code));
+        KeyBinding.updateKeysByCode();
         AUTOBOT_KEYBINDS.put(id, binding);
     }
 
