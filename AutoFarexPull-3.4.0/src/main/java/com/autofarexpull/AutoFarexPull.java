@@ -1075,8 +1075,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         String playerName = currentPlayerName();
         if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         String sessionId = "LAN|" + host.trim().toLowerCase(Locale.ROOT) + ":" + port;
+        String hostDisplayName = DISCOVER_ENTRIES.stream().filter(e -> !e.relay && Objects.equals(e.address, host))
+                .map(DiscoverEntry::name).findFirst().orElse(host);
         disconnectClientSession(sessionId, false);
-        ClientHostSession session = new ClientHostSession(sessionId, host, "LAN", host + ":" + port, null, host, null);
+        ClientHostSession session = new ClientHostSession(sessionId, hostDisplayName, "LAN", host + ":" + port, null, host, null);
         CLIENT_HOST_SESSIONS.put(sessionId, session);
         if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
@@ -1128,8 +1130,10 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
         final String relay = relayBaseUrl;
         String sessionId = "RELAY|" + relay.toLowerCase(Locale.ROOT) + "|" + room.toUpperCase(Locale.ROOT);
+        String hostDisplayName = DISCOVER_ENTRIES.stream().filter(e -> e.relay && Objects.equals(e.room, room))
+                .map(DiscoverEntry::name).findFirst().orElse("Комната " + room);
         disconnectClientSession(sessionId, false);
-        ClientHostSession session = new ClientHostSession(sessionId, "Комната " + room, "RELAY", room, room, null, relay);
+        ClientHostSession session = new ClientHostSession(sessionId, hostDisplayName, "RELAY", room, room, null, relay);
         CLIENT_HOST_SESSIONS.put(sessionId, session);
         if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
@@ -1201,6 +1205,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             if (Objects.equals(activeClientSessionId, session.id)) {
                 clientConnection = connection; connectedName = login; clientSessionAuthenticated = true;
             }
+            refreshConnectedHostsScreen();
             lastConnectedHostName = lastName;
             lastConnectedRoom = lastRoom;
             lastConnectedAddress = lastAddress;
@@ -1997,8 +2002,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (session.connection != null) session.connection.close();
         if (Objects.equals(activeClientSessionId, id)) {
             activeClientSessionId = null;
-            clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
-            remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+            clientConnection = null; connectedName = null; clientSessionAuthenticated = false;            remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
             activateNextClientSession(null);
         }        if (announce) feedback("Сессия Host отключена: " + session.displayName, "yellow");
         refreshConnectedHostsScreen();
@@ -3997,8 +4001,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (relayHostTransport == transport) { relayHostTransport = null; hostRelayRoom = null; }
                     if (!HOST_RUNNING.get()) return;
                     feedback("[Relay] Соединение потеряно. Переподключаю Host; LAN продолжает работать.", "red");
-                    transport.close();
-                    Thread.sleep(5000);
+                    transport.close();                    Thread.sleep(5000);
                 } catch (Exception e) {                    transport.close();
                     if (!HOST_RUNNING.get()) return;
                     feedback("[Relay] Не удалось подключиться к " + relayBaseUrl + ": " + e.getMessage() + ". Повтор через 10 секунд; LAN работает.", "red");
@@ -5997,8 +6000,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             }).dimensions(left + 130, 222, cardWidth - 146, 22).build());
 
             intervalSlider = new AdvertisementIntervalSlider(left + 16, 258, messageWidth, 20,
-                    (selectedInterval - 1) / 99999.0);
-            addDrawableChild(intervalSlider);
+                    (selectedInterval - 1) / 99999.0);            addDrawableChild(intervalSlider);
             toggleButton = addDrawableChild(ButtonWidget.builder(advertisementToggleLabel(), button -> {
                 advertisementEnabled = !advertisementEnabled;
                 advertisementNextSendAt = advertisementEnabled
@@ -7997,8 +7999,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     savePersistentSettings();
                     publishCreativeCommandHint(root);
                 }
-            }            if ("survival".equals(targetMode)) {
-                task.initialSurvivalModeChecked = true;
+            }            if ("survival".equals(targetMode)) {                task.initialSurvivalModeChecked = true;
                 task.survivalModeSwitchAttempted = true;
                 feedback("Survival подтверждён. Продолжаю лечение с пустой ведущей рукой.", "green");
             } else if ("creative".equals(targetMode)) {
