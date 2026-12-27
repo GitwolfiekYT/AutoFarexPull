@@ -6259,6 +6259,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                         .dimensions(center - 160, y, 265, 20).build());
                 final int index = i;
                 addDrawableChild(ButtonWidget.builder(Text.literal("×"), b -> {
+                    if (itemField != null) itemIdDraft = itemField.getText();
                     conditions.remove(index); clearAndInit();
                 }).dimensions(center + 110, y, 50, 20).build());
                 y += 23;
@@ -6273,6 +6274,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 addDrawableChild(conditionValueField);
                 addDrawableChild(ButtonWidget.builder(Text.literal("Добавить"), b -> {
                     String value = conditionValueField.getText().trim();
+                    if (itemField != null) itemIdDraft = itemField.getText();
                     if (!value.isBlank() && conditions.size() < 32) conditions.add(new AutoBotItemCondition(pendingType, value));
                     pendingType = null; clearAndInit();
                 }).dimensions(center + 164, Math.min(height - 112, y + 3), 76, 22).build());
@@ -6300,7 +6302,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 } else AUTOBOT_ITEM_TRIGGERS.add(updated);
             }
             saveAutoBotData();
-            client.setScreen(parent);
+            client.setScreen(new AutoBotSettingsScreen(parent.parent, "items"));
             feedback("Карточка активации AutoBot сохранена.", "green");
         }
         @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
