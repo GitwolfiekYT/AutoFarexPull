@@ -152,6 +152,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile LineConnection clientConnection;
     private static volatile boolean clientSessionAuthenticated;
     private static final Map<String, ClientHostSession> CLIENT_HOST_SESSIONS = new ConcurrentHashMap<>();
+    private static final Map<String, Set<String>> CLIENT_HOST_SUBSCRIPTIONS = new ConcurrentHashMap<>();
     private static volatile String activeClientSessionId;
     // Set by the Host from accepted rescue request until that rescue/healing sequence ends.
     // Prevents a low-health Client from queuing another ESCAPE while the first is in progress.
@@ -1079,7 +1080,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 .map(DiscoverEntry::name).findFirst().orElse(host);
         disconnectClientSession(sessionId, false);
         ClientHostSession session = new ClientHostSession(sessionId, hostDisplayName, "LAN", host + ":" + port, null, host, null);
-        if (CLIENT_HOST_SESSIONS.isEmpty()) session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
+        Set<String> storedSubscriptions = CLIENT_HOST_SUBSCRIPTIONS.get(sessionId);
+        if (storedSubscriptions != null) session.subscriptions.addAll(storedSubscriptions);
+        else if (CLIENT_HOST_SESSIONS.isEmpty()) session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
         CLIENT_HOST_SESSIONS.put(sessionId, session);
         if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
@@ -1297,10 +1300,15 @@ public final class AutoFarexPull implements ClientModInitializer {
                     autobotCatalogReceiving = false;
                     AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
                     ClientHostSession activeHost = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
-                    if (activeHost != null) { activeHost.subscriptions.clear(); activeHost.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
-                    AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
-                    AUTOBOT_BIND_MODIFIERS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
-                    AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    if (activeHost != null) {
+                        activeHost.subscriptions.clear(); activeHost.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
+                        CLIENT_HOST_SUBSCRIPTIONS.put(activeHost.id, new HashSet<>(activeHost.subscriptions));
+                    }
+                    Set<String> subscribedAnywhere = new HashSet<>();
+                    for (ClientHostSession hostSession : CLIENT_HOST_SESSIONS.values()) subscribedAnywhere.addAll(hostSession.subscriptions);
+                    AUTOBOT_BIND_CODES.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
+                    AUTOBOT_BIND_MODIFIERS.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
+                    AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !subscribedAnywhere.contains(id));
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                     MinecraftClient catalogClient = MinecraftClient.getInstance();
                     if (catalogClient != null) catalogClient.execute(() -> {
@@ -1995,10 +2003,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void disconnect() {
         reconnectGeneration++;
         ClientHostSession active = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
-        if (active != null) { active.subscriptions.clear(); active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        if (active != null) { active.subscriptions.clear(); active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); CLIENT_HOST_SUBSCRIPTIONS.put(active.id, new HashSet<>(active.subscriptions)); }
         for (ClientHostSession session : CLIENT_HOST_SESSIONS.values()) {
-            session.cancelled = true;
-            if (session.connection != null) session.connection.close();        }
+            session.cancelled = true;            if (session.connection != null) session.connection.close();        }
         CLIENT_HOST_SESSIONS.clear();
         activeClientSessionId = null;
         clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
@@ -2009,6 +2016,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientHostSession session = CLIENT_HOST_SESSIONS.get(id);
         if (session == null) return;
         if (Objects.equals(activeClientSessionId, id)) { session.subscriptions.clear(); session.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        CLIENT_HOST_SUBSCRIPTIONS.put(id, new HashSet<>(session.subscriptions));
         CLIENT_HOST_SESSIONS.remove(id);
         session.cancelled = true;
         if (session.connection != null) session.connection.close();
@@ -2025,7 +2033,10 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void activateNextClientSession(String excludedId) {
         ClientHostSession previous = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
-        if (previous != null) { previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        if (previous != null) {
+            previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
+            CLIENT_HOST_SUBSCRIPTIONS.put(previous.id, new HashSet<>(previous.subscriptions));
+        }
         ClientHostSession next = CLIENT_HOST_SESSIONS.values().stream()
                 .filter(s -> s.authenticated && !s.cancelled && !Objects.equals(s.id, excludedId))
                 .sorted(Comparator.comparing(s -> s.displayName.toLowerCase(Locale.ROOT))).findFirst().orElse(null);
@@ -2042,9 +2053,13 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("Этот Host сейчас не подключён.", "yellow"); return;
         }
         ClientHostSession previous = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
-        if (previous != null && previous != session) { previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+        if (previous != null && previous != session) {
+            previous.subscriptions.clear(); previous.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
+            CLIENT_HOST_SUBSCRIPTIONS.put(previous.id, new HashSet<>(previous.subscriptions));
+        }
         activeClientSessionId = id;
         AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_SUBSCRIPTIONS.addAll(session.subscriptions);
+        CLIENT_HOST_SUBSCRIPTIONS.put(session.id, new HashSet<>(session.subscriptions));
         clientConnection = session.connection;
         connectedName = session.displayName;
         clientSessionAuthenticated = true;
@@ -3997,8 +4012,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         } catch (Exception e) { feedback("[Relay] Не удалось загрузить сохранённую комнату: " + e.getMessage(), "red"); }
     }
     private static synchronized void saveRelaySession() throws IOException {        Properties props = new Properties(); Path file = relaySessionFile();
-        if (Files.exists(file)) try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { props.load(r); }
-        String key = relaySessionKey(); props.setProperty(key + ".room", relayRoomCode); props.setProperty(key + ".owner", relayOwnerToken);
+        if (Files.exists(file)) try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { props.load(r); }        String key = relaySessionKey(); props.setProperty(key + ".room", relayRoomCode); props.setProperty(key + ".owner", relayOwnerToken);
         Files.createDirectories(file.getParent()); try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) { props.store(w, "AutoFarexPull persistent Relay identities"); }
     }
     private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
@@ -4415,6 +4429,7 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static synchronized void loadAutoBotData() {
         AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_BIND_CODES.clear(); AUTOBOT_BIND_MODIFIERS.clear();
+        CLIENT_HOST_SUBSCRIPTIONS.clear();
         Path file = autoBotFile(); if (!Files.isRegularFile(file)) return;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             Properties p = new Properties(); p.load(reader);
@@ -4429,6 +4444,19 @@ public final class AutoFarexPull implements ClientModInitializer {
             }
             int subs = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("subscriptions.count", "0"))));
             for (int i = 0; i < subs; i++) { String id = p.getProperty("subscription." + i, ""); if (id.matches("[a-f0-9]{32}")) AUTOBOT_SUBSCRIPTIONS.add(id); }
+            int hostSubscriptions = Math.max(0, Math.min(500, Integer.parseInt(p.getProperty("hostSubscriptions.count", "0"))));
+            for (int i = 0; i < hostSubscriptions; i++) {
+                String prefix = "hostSubscriptions." + i + ".";
+                String sessionId = hubDecode(p.getProperty(prefix + "session", ""));
+                if (sessionId.isBlank() || sessionId.length() > 512) continue;
+                int n = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty(prefix + "skills.count", "0"))));
+                Set<String> ids = ConcurrentHashMap.newKeySet();
+                for (int j = 0; j < n; j++) {
+                    String id = p.getProperty(prefix + "skill." + j, "");
+                    if (id.matches("[a-f0-9]{32}")) ids.add(id);
+                }
+                CLIENT_HOST_SUBSCRIPTIONS.put(sessionId, ids);
+            }
             int bindings = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("bindings.count", "0"))));
             for (int i = 0; i < bindings; i++) { String id = p.getProperty("binding." + i + ".id", ""); int key = Integer.parseInt(p.getProperty("binding." + i + ".key", "-1")); int modifiers = Integer.parseInt(p.getProperty("binding." + i + ".modifiers", "0")); if (id.matches("[a-f0-9]{32}") && key >= 32 && key <= 348 && modifiers >= 0 && modifiers <= 15) { AUTOBOT_BIND_CODES.put(id, key); AUTOBOT_BIND_MODIFIERS.put(id, modifiers); } }
         } catch (Exception e) { AUTOBOT_SKILLS.clear(); System.out.println(TAG + "Could not load AutoBot library: " + e.getMessage()); }
@@ -4445,10 +4473,25 @@ public final class AutoFarexPull implements ClientModInitializer {
                 int n = Math.min(60000, skill.actions().size()); p.setProperty(prefix + "actions.count", Integer.toString(n));
                 for (int j = 0; j < n; j++) p.setProperty(prefix + "action." + j, encodeHubAction(skill.actions().get(j)));
             }
+            ClientHostSession activeSession = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+            if (activeSession != null) { activeSession.subscriptions.clear(); activeSession.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
+            for (ClientHostSession session : CLIENT_HOST_SESSIONS.values())
+                CLIENT_HOST_SUBSCRIPTIONS.put(session.id, ConcurrentHashMap.newKeySet(session.subscriptions.size()) {{
+                    addAll(session.subscriptions);
+                }});
             List<String> subs = AUTOBOT_SUBSCRIPTIONS.stream().filter(id -> id.matches("[a-f0-9]{32}")).limit(100).toList();
             p.setProperty("subscriptions.count", Integer.toString(subs.size()));
             for (int i = 0; i < subs.size(); i++) p.setProperty("subscription." + i, subs.get(i));
-            List<String> bound = AUTOBOT_BIND_CODES.keySet().stream().filter(AUTOBOT_SUBSCRIPTIONS::contains).limit(100).toList();
+            List<Map.Entry<String, Set<String>>> hostSubs = CLIENT_HOST_SUBSCRIPTIONS.entrySet().stream().limit(500).toList();
+            p.setProperty("hostSubscriptions.count", Integer.toString(hostSubs.size()));
+            for (int i = 0; i < hostSubs.size(); i++) {
+                String prefix = "hostSubscriptions." + i + ".";
+                p.setProperty(prefix + "session", hubEncode(hostSubs.get(i).getKey()));
+                List<String> ids = hostSubs.get(i).getValue().stream().filter(id -> id.matches("[a-f0-9]{32}")).limit(100).toList();
+                p.setProperty(prefix + "skills.count", Integer.toString(ids.size()));
+                for (int j = 0; j < ids.size(); j++) p.setProperty(prefix + "skill." + j, ids.get(j));
+            }
+            List<String> bound = AUTOBOT_BIND_CODES.keySet().stream().limit(100).toList();
             p.setProperty("bindings.count", Integer.toString(bound.size()));
             for (int i = 0; i < bound.size(); i++) { String id = bound.get(i); p.setProperty("binding." + i + ".id", id); p.setProperty("binding." + i + ".key", Integer.toString(AUTOBOT_BIND_CODES.get(id))); p.setProperty("binding." + i + ".modifiers", Integer.toString(AUTOBOT_BIND_MODIFIERS.getOrDefault(id, 0))); }
             Path file = autoBotFile(); Files.createDirectories(file.getParent()); Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
@@ -5997,8 +6040,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 if (!value.matches("\\d{1,6}")) return;
                 try {                    int parsed = Integer.parseInt(value);
                     if (parsed < 1 || parsed > 100000) return;
-                    selectedInterval = parsed;
-                    advertisementIntervalValue = parsed;
+                    selectedInterval = parsed;                    advertisementIntervalValue = parsed;
                     if (intervalSlider != null) intervalSlider.sync(parsed);
                     savePersistentSettings();
                 } catch (NumberFormatException ignored) { }
@@ -7997,8 +8039,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (task == null || task.modeSwitchTarget == null) return false;        if (mc == null || mc.player == null || mc.getNetworkHandler() == null) return true;
         String targetMode = task.modeSwitchTarget;
         if (targetMode.equals(currentGameModeCommand(mc.player))) {
-            String successfulCommand = task.modeSwitchLastCommand;
-            String serverHash = pearlServerFingerprint(mc);
+            String successfulCommand = task.modeSwitchLastCommand;            String serverHash = pearlServerFingerprint(mc);
             if (successfulCommand != null && successfulCommand.contains(" ")) {
                 String root = successfulCommand.substring(0, successfulCommand.indexOf(' '));
                 if (Set.of("gamemode", "gm").contains(root)) {
