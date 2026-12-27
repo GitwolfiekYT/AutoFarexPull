@@ -5597,8 +5597,8 @@ public final class AutoFarexPull implements ClientModInitializer {
         @Override protected void init() {
             int center = width / 2;
             if (HOST_RUNNING.get()) {
-                addDrawableChild(ButtonWidget.builder(Text.literal(autobotRecording ? "Идёт запись..." : "Записать навык"), b -> {
-                    if (!autobotRecording) beginAutoBotRecording(client, client.getCurrentServerEntry());
+                addDrawableChild(ButtonWidget.builder(Text.literal(autobotRecording ? "Идёт запись..." : autobotReturning ? "Возврат к Anchor..." : "Записать навык"), b -> {
+                    if (!autobotRecording && !autobotReturning) beginAutoBotRecording(client, client.getCurrentServerEntry());
                 }).dimensions(center - 205, 48, 130, 22).build());
                 nameField = new TextFieldWidget(textRenderer, center - 68, 49, 150, 20, Text.literal("Название навыка"));
                 nameField.setMaxLength(48); nameField.setPlaceholder(Text.literal("Название навыка")); addDrawableChild(nameField);
