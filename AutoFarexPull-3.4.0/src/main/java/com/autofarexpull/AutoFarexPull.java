@@ -1997,8 +1997,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     ? "Источник не определён: сервер не предоставил видимого игрока для этой анимации."
                     : "Minecraft связал финальную стадию разрушения с игроком " + pending.playerName
                             + "; это атрибуция игровой анимации, а не доказательство намеренной атаки.";
-            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString() + ". " + attribution);
-        });
+            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString() + ". " + attribution);        });
     }
     private static void disconnect() {
         reconnectGeneration++;
@@ -3997,8 +3996,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         return relayRoomCode;
     }
-    private static Path relaySessionFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay-sessions.properties"); }
-    private static String relaySessionKey() {
+    private static Path relaySessionFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay-sessions.properties"); }    private static String relaySessionKey() {
         try { byte[] hash = MessageDigest.getInstance("SHA-256").digest(relayBaseUrl.getBytes(StandardCharsets.UTF_8)); return "relay." + HexFormat.of().formatHex(hash); }
         catch (Exception e) { throw new IllegalStateException(e); }
     }
@@ -4476,9 +4474,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             ClientHostSession activeSession = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
             if (activeSession != null) { activeSession.subscriptions.clear(); activeSession.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); }
             for (ClientHostSession session : CLIENT_HOST_SESSIONS.values())
-                CLIENT_HOST_SUBSCRIPTIONS.put(session.id, ConcurrentHashMap.newKeySet(session.subscriptions.size()) {{
-                    addAll(session.subscriptions);
-                }});
+                CLIENT_HOST_SUBSCRIPTIONS.put(session.id, new HashSet<>(session.subscriptions));
             List<String> subs = AUTOBOT_SUBSCRIPTIONS.stream().filter(id -> id.matches("[a-f0-9]{32}")).limit(100).toList();
             p.setProperty("subscriptions.count", Integer.toString(subs.size()));
             for (int i = 0; i < subs.size(); i++) p.setProperty("subscription." + i, subs.get(i));
@@ -5997,7 +5993,6 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void close() { client.setScreen(parent); }
     }
-
     private static final class AdvertisementScreen extends Screen {
         private final Screen parent;
         private EditBoxWidget messageField;
@@ -7997,8 +7992,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 addUniqueModeCommand(task, creativeCommandHint + " survival");
             }
             addUniqueModeCommand(task, "gamemode survival");
-            addUniqueModeCommand(task, "gamemode 0");
-            addUniqueModeCommand(task, "gm 0");
+            addUniqueModeCommand(task, "gamemode 0");            addUniqueModeCommand(task, "gm 0");
             addUniqueModeCommand(task, "gm survival");
         } else if ("creative".equals(targetMode)) {
             if (creativeModeCommandHint != null && Objects.equals(creativeModeCommandHintServerHash, serverHash))
