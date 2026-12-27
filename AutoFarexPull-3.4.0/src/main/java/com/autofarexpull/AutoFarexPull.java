@@ -298,6 +298,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final List<HubAction> autobotRecordingActions = new ArrayList<>();
     private static volatile boolean autobotRecording;
     private static volatile String autobotRecordingServer;
+    private static String autobotLastScreenTitle;
     private static volatile boolean autobotCatalogReceiving;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
@@ -2086,7 +2087,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (restoreView != null && mc.player != null) {
             mc.player.setYaw(restoreView.yaw); mc.player.setPitch(restoreView.pitch); restoreView = null;
         }
-        if (autobotRecording) { recordAutoBotFrame(mc); return; }
+        if (autobotRecording) {
+            ServerInfo recordingServer = mc == null ? null : mc.getCurrentServerEntry();
+            if (mc == null || mc.player == null || mc.world == null || recordingServer == null || recordingServer.address == null
+                    || !recordingServer.address.equalsIgnoreCase(autobotRecordingServer)) cancelAutoBotRecording("мир или сервер стал недоступен");
+            else recordAutoBotFrame(mc);
+            return;
+        }
         if (spyMode && HOST_RUNNING.get() && !rescueInteractionActive) {
             mc.options.sneakKey.setPressed(true);
             spySneakForced = true;
@@ -4221,7 +4228,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || rescueNavigation != null || homeRecoveryActive || returningToAnchor || rescueInteractionActive || !RESCUE_QUEUE.isEmpty()) {
             feedback("Нельзя начать запись: Farex уже выполняет другую задачу.", "yellow"); return false;
         }
-        autobotRecordingActions.clear(); autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
+        autobotRecordingActions.clear(); autobotLastScreenTitle = null; autobotRecordingServer = server.address.trim().toLowerCase(Locale.ROOT); autobotRecording = true;
         spySneakForced = false; mc.options.sneakKey.setPressed(false);
         feedback("AutoBot: запись началась. Выполняй последовательность; для сохранения: /afp autobot stop <название>.", "aqua"); return true;
     }
@@ -4231,11 +4238,19 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity p = mc.player;
         if (mc.currentScreen instanceof HandledScreen<?> menu) {
             String title = menu.getTitle().getString();
-            if (autobotRecordingActions.isEmpty() || autobotRecordingActions.get(autobotRecordingActions.size()-1).menuSlot != -2
-                    || !Objects.equals(autobotRecordingActions.get(autobotRecordingActions.size()-1).menuTitle, title))
+            if (!Objects.equals(autobotLastScreenTitle, title)) {
+                if (autobotLastScreenTitle != null) autobotRecordingActions.add(new HubAction(0,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
+                        false,false,false,false,false,false,false,false,false,autobotLastScreenTitle,-3,"","",0));
                 autobotRecordingActions.add(new HubAction(0,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
                         false,false,false,false,false,false,false,false,false,title,-2,"","",0));
+                autobotLastScreenTitle = title;
+            }
             return;
+        }
+        if (autobotLastScreenTitle != null) {
+            autobotRecordingActions.add(new HubAction(0,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
+                    false,false,false,false,false,false,false,false,false,autobotLastScreenTitle,-3,"","",0));
+            autobotLastScreenTitle = null;
         }
         HubAction a = new HubAction(1,p.getYaw(),p.getPitch(),p.getInventory().getSelectedSlot(),itemId(p.getMainHandStack()),
                 mc.options.forwardKey.isPressed(),mc.options.backKey.isPressed(),mc.options.leftKey.isPressed(),mc.options.rightKey.isPressed(),
@@ -4268,12 +4283,12 @@ public final class AutoFarexPull implements ClientModInitializer {
         String id=UUID.randomUUID().toString().replace("-","");
         synchronized(AUTOBOT_SKILLS){if(AUTOBOT_SKILLS.size()>=100){feedback("Библиотека заполнена (максимум 100 навыков).","red");return false;}
             AUTOBOT_SKILLS.put(id,new AutoBotSkill(id,name,System.currentTimeMillis(),actions));}
-        autobotRecording=false;autobotRecordingServer=null;autobotRecordingActions.clear();saveAutoBotData();broadcastAutoBotCatalog();
+        autobotRecording=false;autobotRecordingServer=null;autobotLastScreenTitle=null;autobotRecordingActions.clear();saveAutoBotData();broadcastAutoBotCatalog();
         feedback("Навык «"+name+"» сохранён. Действий: "+actions.size()+". ID: "+id,"green");return true;
     }
 
     private static void cancelAutoBotRecording(String reason) {
-        autobotRecording=false;autobotRecordingServer=null;autobotRecordingActions.clear();releaseHubReplayKeys(MinecraftClient.getInstance());
+        autobotRecording=false;autobotRecordingServer=null;autobotLastScreenTitle=null;autobotRecordingActions.clear();releaseHubReplayKeys(MinecraftClient.getInstance());
         feedback("Запись AutoBot отменена: "+reason+".","yellow");
     }
 
