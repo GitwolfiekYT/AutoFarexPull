@@ -1277,8 +1277,13 @@ public final class AutoFarexPull implements ClientModInitializer {
                     autobotCatalogReceiving = false;
                     AUTOBOT_SUBSCRIPTIONS.removeIf(id -> !AUTOBOT_REMOTE_CATALOG.containsKey(id));
                     AUTOBOT_BIND_CODES.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
+                    AUTOBOT_BIND_MODIFIERS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     AUTOBOT_BIND_PREVIOUS.keySet().removeIf(id -> !AUTOBOT_SUBSCRIPTIONS.contains(id));
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
+                    MinecraftClient catalogClient = MinecraftClient.getInstance();
+                    if (catalogClient != null) catalogClient.execute(() -> {
+                        if (catalogClient.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+                    });
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
                     MinecraftClient mc = MinecraftClient.getInstance();
