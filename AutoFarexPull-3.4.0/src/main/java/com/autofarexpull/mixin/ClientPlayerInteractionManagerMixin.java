@@ -3,6 +3,7 @@ package com.autofarexpull.mixin;
 import com.autofarexpull.AutoFarexPull;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.ClientPlayerInteractionManager;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -14,9 +15,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(ClientPlayerInteractionManager.class)
 public abstract class ClientPlayerInteractionManagerMixin {
     @Inject(method = "interactItem", at = @At("RETURN"))
-    private void autofarexpull$triggerItemSkill(ClientPlayerEntity player, Hand hand,
+    private void autofarexpull$triggerItemSkill(PlayerEntity player, Hand hand,
                                                 CallbackInfoReturnable<ActionResult> cir) {
-        AutoFarexPull.onAutoBotItemUsed(player, hand, cir.getReturnValue());
+        if (player instanceof ClientPlayerEntity clientPlayer) {
+            AutoFarexPull.onAutoBotItemUsed(clientPlayer, hand, cir.getReturnValue());
+        }
     }
 
     @Inject(method = "interactBlock", at = @At("RETURN"))
