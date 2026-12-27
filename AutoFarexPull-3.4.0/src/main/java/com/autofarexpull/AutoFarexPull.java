@@ -1282,7 +1282,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     saveAutoBotData(); feedback("Каталог AutoBot получен: " + AUTOBOT_REMOTE_CATALOG.size() + " навыков.", "green");
                     MinecraftClient catalogClient = MinecraftClient.getInstance();
                     if (catalogClient != null) catalogClient.execute(() -> {
-                        if (catalogClient.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+                        if (catalogClient.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
                     });
                 } else if (line.startsWith("AUTOBOT_SUBSCRIBED|")) {
                     String id = line.substring("AUTOBOT_SUBSCRIBED|".length());
@@ -1292,7 +1292,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                             AUTOBOT_SUBSCRIPTIONS.add(id);
                             saveAutoBotData();
                             feedback("Подписка на навык подтверждена Host.", "green");
-                            if (mc.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+                            if (mc.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
                         }
                     });
                 } else if (line.startsWith("AUTOBOT_UNSUBSCRIBED|")) {
@@ -1301,7 +1301,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     if (mc != null) mc.execute(() -> {
                         AUTOBOT_SUBSCRIPTIONS.remove(id); AUTOBOT_BIND_CODES.remove(id); AUTOBOT_BIND_MODIFIERS.remove(id); AUTOBOT_BIND_PREVIOUS.remove(id);
                         saveAutoBotData(); feedback("Подписка отменена Host.", "yellow");
-                        if (mc.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+                        if (mc.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
                     });
                 } else if (line.startsWith("AUTOBOT_RUN_RESULT|")) {
                     String[] result = line.split("\\|", 3);
@@ -4378,7 +4378,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         feedback("Навык «"+name+"» сохранён. Действий: "+actions.size()+". ID: "+id,"green");
         beginAutoBotAnchorReturn(MinecraftClient.getInstance(), "AutoBot: запись сохранена. Возвращаю Farex на точку Host Anchor; MODEL BUSY сохранён.");
         MinecraftClient screenClient = MinecraftClient.getInstance();
-        if (screenClient != null && screenClient.currentScreen instanceof AutoBotScreen screen) screen.clearAndInit();
+        if (screenClient != null && screenClient.currentScreen instanceof AutoBotScreen screen) screen.refreshScreen();
         return true;
     }
 
@@ -5598,6 +5598,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private String selectedId;
         private String bindingTarget;
         AutoBotScreen(Screen parent) { super(Text.literal("AutoFarexPull — AutoBot")); this.parent = parent; }
+        public void refreshScreen() { clearAndInit(); }
 
         @Override protected void init() {
             int center = width / 2;
