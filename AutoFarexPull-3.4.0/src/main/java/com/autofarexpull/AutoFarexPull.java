@@ -1997,14 +1997,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                     ? "Источник не определён: сервер не предоставил видимого игрока для этой анимации."
                     : "Minecraft связал финальную стадию разрушения с игроком " + pending.playerName
                             + "; это атрибуция игровой анимации, а не доказательство намеренной атаки.";
-            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString() + ". " + attribution);        });
-    }
+            broadcastHostAlert("ТРЕВОГА: рядом с точкой Host исчез блок " + pos.toShortString() + ". " + attribution);        });    }
     private static void disconnect() {
         reconnectGeneration++;
         ClientHostSession active = activeClientSessionId == null ? null : CLIENT_HOST_SESSIONS.get(activeClientSessionId);
-        if (active != null) { active.subscriptions.clear(); active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS); CLIENT_HOST_SUBSCRIPTIONS.put(active.id, new HashSet<>(active.subscriptions)); }
+        if (active != null) {
+            active.subscriptions.clear();
+            active.subscriptions.addAll(AUTOBOT_SUBSCRIPTIONS);
+            CLIENT_HOST_SUBSCRIPTIONS.put(active.id, new HashSet<>(active.subscriptions));
+        }
         for (ClientHostSession session : CLIENT_HOST_SESSIONS.values()) {
-            session.cancelled = true;            if (session.connection != null) session.connection.close();        }
+            session.cancelled = true;
+            if (session.connection != null) session.connection.close();
+        }
         CLIENT_HOST_SESSIONS.clear();
         activeClientSessionId = null;
         clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
@@ -3997,8 +4002,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         return relayRoomCode;
     }
     private static Path relaySessionFile() { return FabricLoader.getInstance().getConfigDir().resolve("autofarexpull-relay-sessions.properties"); }    private static String relaySessionKey() {
-        try { byte[] hash = MessageDigest.getInstance("SHA-256").digest(relayBaseUrl.getBytes(StandardCharsets.UTF_8)); return "relay." + HexFormat.of().formatHex(hash); }
-        catch (Exception e) { throw new IllegalStateException(e); }
+        try { byte[] hash = MessageDigest.getInstance("SHA-256").digest(relayBaseUrl.getBytes(StandardCharsets.UTF_8)); return "relay." + HexFormat.of().formatHex(hash); }        catch (Exception e) { throw new IllegalStateException(e); }
     }
     private static synchronized void loadRelaySession() {
         try {
@@ -5997,8 +6001,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         private final Screen parent;
         private EditBoxWidget messageField;
         private TextFieldWidget intervalField;
-        private ButtonWidget unitButton, toggleButton;
-        private AdvertisementIntervalSlider intervalSlider;
+        private ButtonWidget unitButton, toggleButton;        private AdvertisementIntervalSlider intervalSlider;
         private String selectedUnit;
         private int selectedInterval;
 
@@ -7997,8 +8000,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         } else if ("creative".equals(targetMode)) {
             if (creativeModeCommandHint != null && Objects.equals(creativeModeCommandHintServerHash, serverHash))
                 addUniqueModeCommand(task, creativeModeCommandHint);
-            if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)) {
-                addUniqueModeCommand(task, task.creativeCommandUsed + " creative");
+            if (task.creativeCommandUsed != null && Set.of("gamemode", "gm").contains(task.creativeCommandUsed)) {                addUniqueModeCommand(task, task.creativeCommandUsed + " creative");
                 addUniqueModeCommand(task, task.creativeCommandUsed + " 1");
             }
             if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
