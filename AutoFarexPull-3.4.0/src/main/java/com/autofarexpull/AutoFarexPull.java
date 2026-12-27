@@ -4433,6 +4433,10 @@ public final class AutoFarexPull implements ClientModInitializer {
                 || healingTask != null || doctorPreparation != null || rescueNavigation != null || !RESCUE_QUEUE.isEmpty()
                 || homeRecoveryActive || returningToAnchor || forcedAnchorReturnPending || rescueInteractionActive
                 || mc == null || mc.player == null || mc.world == null) return false;
+        if (hostAnchor == null || hostAnchorDimension == null) {
+            feedback("AutoBot не запущен: у Host отсутствует проверенная точка возврата.", "red");
+            return false;
+        }
         AutoBotSkill skill;
         synchronized (AUTOBOT_SKILLS) { skill = AUTOBOT_SKILLS.get(id); }
         if (skill == null || skill.actions().isEmpty()) return false;
