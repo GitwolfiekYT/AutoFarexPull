@@ -310,6 +310,9 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, Integer> AUTOBOT_BIND_MODIFIERS = new ConcurrentHashMap<>();
     private static final Map<String, Set<Integer>> AUTOBOT_BIND_KEY_SEQUENCES = new ConcurrentHashMap<>();
     private static final Set<Integer> autobotChordCaptured = new HashSet<>();
+    private static final List<AutoBotItemTrigger> AUTOBOT_ITEM_TRIGGERS = new ArrayList<>();
+    private static volatile boolean autobotItemActivationEnabled;
+    private static volatile long lastAutoBotItemTriggerAt;
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
     private static long autobotReturnStartedAt;
@@ -4442,10 +4445,29 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static synchronized void loadAutoBotData() {
         AUTOBOT_SKILLS.clear(); AUTOBOT_SUBSCRIPTIONS.clear(); AUTOBOT_BIND_CODES.clear(); AUTOBOT_BIND_MODIFIERS.clear(); AUTOBOT_BIND_KEY_SEQUENCES.clear();
+        AUTOBOT_ITEM_TRIGGERS.clear(); autobotItemActivationEnabled = false;
         CLIENT_HOST_SUBSCRIPTIONS.clear();
         Path file = autoBotFile(); if (!Files.isRegularFile(file)) return;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             Properties p = new Properties(); p.load(reader);
+            autobotItemActivationEnabled = Boolean.parseBoolean(p.getProperty("itemActivation.enabled", "false"));
+            int triggerCount = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("itemTriggers.count", "0"))));
+            for (int i = 0; i < triggerCount; i++) {
+                String prefix = "itemTrigger." + i + ".";
+                String itemId = p.getProperty(prefix + "item", "minecraft:fishing_rod");
+                String skillId = p.getProperty(prefix + "skill", "");
+                if (!itemId.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || !skillId.matches("[a-f0-9]{32}")) continue;
+                int conditionCount = Math.max(0, Math.min(32, Integer.parseInt(p.getProperty(prefix + "conditions.count", "0"))));
+                List<AutoBotItemCondition> conditions = new ArrayList<>();
+                for (int j = 0; j < conditionCount; j++) {
+                    String conditionPrefix = prefix + "condition." + j + ".";
+                    String type = p.getProperty(conditionPrefix + "type", "");
+                    String value = p.getProperty(conditionPrefix + "value", "");
+                    if (Set.of("name", "description", "enchantment").contains(type) && !value.isBlank() && value.length() <= 256)
+                        conditions.add(new AutoBotItemCondition(type, value));
+                }
+                AUTOBOT_ITEM_TRIGGERS.add(new AutoBotItemTrigger(itemId, skillId, List.copyOf(conditions)));
+            }
             int count = Math.max(0, Math.min(100, Integer.parseInt(p.getProperty("skills.count", "0"))));
             for (int i = 0; i < count; i++) {
                 String prefix = "skill." + i + ".", id = p.getProperty(prefix + "id", ""), name = p.getProperty(prefix + "name", "");
@@ -4496,6 +4518,23 @@ public final class AutoFarexPull implements ClientModInitializer {
         try {
             Properties p = new Properties(); List<AutoBotSkill> skills;
             synchronized (AUTOBOT_SKILLS) { skills = AUTOBOT_SKILLS.values().stream().limit(100).toList(); }
+            p.setProperty("itemActivation.enabled", Boolean.toString(autobotItemActivationEnabled));
+            List<AutoBotItemTrigger> itemTriggers;
+            synchronized (AUTOBOT_ITEM_TRIGGERS) { itemTriggers = AUTOBOT_ITEM_TRIGGERS.stream().limit(100).toList(); }
+            p.setProperty("itemTriggers.count", Integer.toString(itemTriggers.size()));
+            for (int i = 0; i < itemTriggers.size(); i++) {
+                AutoBotItemTrigger trigger = itemTriggers.get(i);
+                String prefix = "itemTrigger." + i + ".";
+                p.setProperty(prefix + "item", trigger.itemId());
+                p.setProperty(prefix + "skill", trigger.skillId());
+                int n = Math.min(32, trigger.conditions().size());
+                p.setProperty(prefix + "conditions.count", Integer.toString(n));
+                for (int j = 0; j < n; j++) {
+                    AutoBotItemCondition condition = trigger.conditions().get(j);
+                    p.setProperty(prefix + "condition." + j + ".type", condition.type());
+                    p.setProperty(prefix + "condition." + j + ".value", condition.value());
+                }
+            }
             p.setProperty("skills.count", Integer.toString(skills.size()));
             for (int i = 0; i < skills.size(); i++) {
                 AutoBotSkill skill = skills.get(i); String prefix = "skill." + i + ".";
@@ -4569,6 +4608,46 @@ public final class AutoFarexPull implements ClientModInitializer {
                 player.getInventory().getSelectedSlot(), itemId(hand == 1 ? player.getOffHandStack() : player.getMainHandStack()),
                 pos, side, hitPos, mc.world.getRegistryKey().getValue().toString(), hand));
         autobotLastBlockInteractionTick = mc.world.getTime();
+    }
+
+
+    public static void onAutoBotItemUsed(ClientPlayerEntity player, Hand hand, ActionResult result) {
+        if (result == null || !result.isAccepted() || player == null || !autobotItemActivationEnabled
+                || HOST_RUNNING.get() || !clientSessionAuthenticated || clientConnection == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoBotItemTriggerAt < 500L) return;
+        ItemStack stack = player.getStackInHand(hand);
+        if (stack == null || stack.isEmpty()) return;
+        String itemId = Registries.ITEM.getId(stack.getItem()).toString();
+        List<AutoBotItemTrigger> triggers;
+        synchronized (AUTOBOT_ITEM_TRIGGERS) { triggers = List.copyOf(AUTOBOT_ITEM_TRIGGERS); }
+        for (AutoBotItemTrigger trigger : triggers) {
+            if (!itemId.equals(trigger.itemId()) || !AUTOBOT_SUBSCRIPTIONS.contains(trigger.skillId())
+                    || !AUTOBOT_REMOTE_CATALOG.containsKey(trigger.skillId())) continue;
+            boolean matches = true;
+            for (AutoBotItemCondition condition : trigger.conditions()) {
+                String actual = switch (condition.type()) {
+                    case "name" -> {
+                        Text customName = stack.get(DataComponentTypes.CUSTOM_NAME);
+                        yield customName == null ? "" : customName.getString();
+                    }
+                    case "description" -> String.valueOf(stack.get(DataComponentTypes.LORE));
+                    case "enchantment" -> String.valueOf(stack.get(DataComponentTypes.ENCHANTMENTS)) + " "
+                            + String.valueOf(stack.get(DataComponentTypes.STORED_ENCHANTMENTS));
+                    default -> "";
+                };
+                if (actual.isBlank() || !actual.toLowerCase(Locale.ROOT)
+                        .contains(condition.value().toLowerCase(Locale.ROOT))) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                lastAutoBotItemTriggerAt = now;
+                sendClient("AUTOBOT_RUN|" + trigger.skillId());
+                break;
+            }
+        }
     }
 
     private static void recordAutoBotCommand(String command) {
@@ -6019,6 +6098,22 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else {
                 addDrawableChild(ButtonWidget.builder(Text.literal("Подключись к Host, чтобы увидеть каталог"), b -> { }).dimensions(center - 145, y, 290, 22).build());
             }
+            if (!HOST_RUNNING.get()) {
+                addDrawableChild(ButtonWidget.builder(Text.literal("Настройки"), b -> client.setScreen(new AutoBotSettingsScreen(this, "general")))
+                        .dimensions(center - 205, height - 50, 120, 20).build());
+                if (clientSessionAuthenticated && clientConnection != null) {
+                    // Keep catalog refresh beside the settings entry.
+                    for (ClickableWidget widget : new ArrayList<>(children())) {
+                        if (widget instanceof ButtonWidget button && button.getMessage().getString().equals("Обновить каталог")) {
+                            button.setDimensions(center - 75, height - 50, 130, 20);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                addDrawableChild(ButtonWidget.builder(Text.literal("Настройки"), b -> client.setScreen(new AutoBotSettingsScreen(this, "general")))
+                        .dimensions(center - 205, height - 50, 120, 20).build());
+            }
             addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), b -> client.setScreen(parent))
                     .dimensions(center + 85, height - 50, 120, 20).build());
         }
@@ -6053,6 +6148,252 @@ public final class AutoFarexPull implements ClientModInitializer {
 
         @Override public void close() { client.setScreen(parent); }
     }
+
+    private static final class AutoBotSettingsScreen extends Screen {
+        private final Screen parent;
+        private final String tab;
+        AutoBotSettingsScreen(Screen parent, String tab) {
+            super(Text.literal("AutoBot — Настройки"));
+            this.parent = parent;
+            this.tab = tab;
+        }
+        @Override protected void init() {
+            int center = width / 2;
+            addDrawableChild(ButtonWidget.builder(Text.literal("Общие"), b -> client.setScreen(new AutoBotSettingsScreen(parent, "general")))
+                    .dimensions(center - 104, 38, 100, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Активация по предмету"), b -> client.setScreen(new AutoBotSettingsScreen(parent, "items")))
+                    .dimensions(center + 4, 38, 150, 22).build());
+            if ("general".equals(tab)) {
+                addDrawableChild(ButtonWidget.builder(Text.literal(autobotItemActivationEnabled
+                        ? "Активация по предмету: ВКЛ" : "Активация по предмету: ВЫКЛ"), b -> {
+                    autobotItemActivationEnabled = !autobotItemActivationEnabled;
+                    saveAutoBotData();
+                    b.setMessage(Text.literal(autobotItemActivationEnabled
+                            ? "Активация по предмету: ВКЛ" : "Активация по предмету: ВЫКЛ"));
+                }).dimensions(center - 145, 88, 290, 24).build());
+                String status = HOST_RUNNING.get() ? "Режим Host: триггеры предметов запускаются на Client."
+                        : "Триггеры работают только для навыков активного Host, на которые есть подписка.";
+                addDrawableChild(ButtonWidget.builder(Text.literal(status), b -> { })
+                        .dimensions(center - 190, 122, 380, 24).build());
+                contextHint = "Общие параметры AutoBot и глобальный переключатель активации предметами.";
+            } else {
+                addDrawableChild(ButtonWidget.builder(Text.literal("＋ Создать карточку"), b ->
+                        client.setScreen(new AutoBotItemTriggerEditorScreen(this, null)))
+                        .dimensions(center - 100, 78, 200, 22).build());
+                List<AutoBotItemTrigger> triggers;
+                synchronized (AUTOBOT_ITEM_TRIGGERS) { triggers = new ArrayList<>(AUTOBOT_ITEM_TRIGGERS); }
+                int y = 110;
+                for (int i = 0; i < triggers.size() && y < height - 55; i++) {
+                    AutoBotItemTrigger trigger = triggers.get(i);
+                    String skillName = AUTOBOT_REMOTE_CATALOG.containsKey(trigger.skillId())
+                            ? AUTOBOT_REMOTE_CATALOG.get(trigger.skillId()).name() : trigger.skillId().substring(0, 8);
+                    String label = trigger.itemId() + "  →  " + skillName + "  (" + trigger.conditions().size() + " свойств)";
+                    addDrawableChild(ButtonWidget.builder(Text.literal(label), b ->
+                            client.setScreen(new AutoBotItemTriggerEditorScreen(this, trigger)))
+                            .dimensions(center - 190, y, 270, 20).build());
+                    addDrawableChild(ButtonWidget.builder(Text.literal("Удалить"), b -> {
+                        synchronized (AUTOBOT_ITEM_TRIGGERS) { AUTOBOT_ITEM_TRIGGERS.remove(trigger); }
+                        saveAutoBotData();
+                        client.setScreen(new AutoBotSettingsScreen(parent, "items"));
+                    }).dimensions(center + 84, y, 76, 20).build());
+                    y += 24;
+                }
+                if (triggers.isEmpty()) contextHint = "Карточек пока нет. Создай первую: fishing rod, имя, зачарования и навык.";
+                else contextHint = "Используй предмет из карточки, чтобы отправить выбранный навык активному Host.";
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), b -> client.setScreen(parent))
+                    .dimensions(center - 105, height - 34, 100, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Готово"), b -> client.setScreen(parent))
+                    .dimensions(center + 5, height - 34, 100, 20).build());
+        }
+        private String contextHint = "";
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("Настройки AutoBot"), width / 2, 27, 0xFF9EADBF);
+            if (!contextHint.isBlank()) context.drawCenteredTextWithShadow(textRenderer, Text.literal(contextHint), width / 2, height - 52, 0xFF9EADBF);
+        }
+    }
+
+    private static final class AutoBotItemTriggerEditorScreen extends Screen {
+        private final Screen parent;
+        private final AutoBotItemTrigger original;
+        private TextFieldWidget itemField, conditionValueField;
+        private String skillId;
+        private String pendingType;
+        private final List<AutoBotItemCondition> conditions = new ArrayList<>();
+        AutoBotItemTriggerEditorScreen(Screen parent, AutoBotItemTrigger original) {
+            super(Text.literal(original == null ? "Новая карточка AutoBot" : "Редактирование карточки"));
+            this.parent = parent;
+            this.original = original;
+            this.skillId = original == null ? "" : original.skillId();
+            if (original != null) conditions.addAll(original.conditions());
+        }
+        void setPendingProperty(String type) { pendingType = type; clearAndInit(); }
+        void setSkill(String id) { skillId = id; clearAndInit(); }
+        @Override protected void init() {
+            int center = width / 2;
+            itemField = new TextFieldWidget(textRenderer, center - 160, 62, 320, 22, Text.literal("ID предмета"));
+            itemField.setMaxLength(128);
+            itemField.setText(original == null ? "minecraft:fishing_rod" : original.itemId());
+            addDrawableChild(itemField);
+            String skillName = AUTOBOT_REMOTE_CATALOG.containsKey(skillId)
+                    ? AUTOBOT_REMOTE_CATALOG.get(skillId).name() : (skillId.isBlank() ? "Не выбран" : skillId);
+            addDrawableChild(ButtonWidget.builder(Text.literal("Навык: " + skillName), b ->
+                    client.setScreen(new AutoBotSkillPickerScreen(this, skillId)))
+                    .dimensions(center - 160, 94, 320, 22).build());
+            int y = 126;
+            for (int i = 0; i < conditions.size() && i < 5; i++) {
+                AutoBotItemCondition condition = conditions.get(i);
+                String typeName = switch (condition.type()) {
+                    case "name" -> "Имя";
+                    case "description" -> "Описание";
+                    case "enchantment" -> "Зачарование";
+                    default -> condition.type();
+                };
+                addDrawableChild(ButtonWidget.builder(Text.literal(typeName + ": " + condition.value()), b -> { })
+                        .dimensions(center - 160, y, 265, 20).build());
+                final int index = i;
+                addDrawableChild(ButtonWidget.builder(Text.literal("×"), b -> {
+                    conditions.remove(index); clearAndInit();
+                }).dimensions(center + 110, y, 50, 20).build());
+                y += 23;
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("＋ Добавить свойство"), b ->
+                    client.setScreen(new AutoBotPropertyPickerScreen(this)))
+                    .dimensions(center - 160, Math.min(height - 112, y + 3), 150, 22).build());
+            if (pendingType != null) {
+                conditionValueField = new TextFieldWidget(textRenderer, center - 2, Math.min(height - 112, y + 3), 162, 22, Text.literal("Значение"));
+                conditionValueField.setMaxLength(256);
+                conditionValueField.setPlaceholder(Text.literal("Значение условия"));
+                addDrawableChild(conditionValueField);
+                addDrawableChild(ButtonWidget.builder(Text.literal("Добавить"), b -> {
+                    String value = conditionValueField.getText().trim();
+                    if (!value.isBlank() && conditions.size() < 32) conditions.add(new AutoBotItemCondition(pendingType, value));
+                    pendingType = null; clearAndInit();
+                }).dimensions(center + 164, Math.min(height - 112, y + 3), 76, 22).build());
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Сохранить карточку"), b -> saveTrigger())
+                    .dimensions(center - 160, height - 72, 155, 22).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Отмена"), b -> client.setScreen(parent))
+                    .dimensions(center + 5, height - 72, 155, 22).build());
+        }
+        private void saveTrigger() {
+            String itemId = itemField.getText().trim().toLowerCase(Locale.ROOT);
+            if (!itemId.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) {
+                feedback("Укажи корректный ID предмета, например minecraft:fishing_rod или mod:item.", "red"); return;
+            }
+            if (!skillId.matches("[a-f0-9]{32}") || !AUTOBOT_SUBSCRIPTIONS.contains(skillId)
+                    || !AUTOBOT_REMOTE_CATALOG.containsKey(skillId)) {
+                feedback("Выбери навык из подписок активного Host.", "red"); return;
+            }
+            AutoBotItemTrigger updated = new AutoBotItemTrigger(itemId, skillId, List.copyOf(conditions));
+            synchronized (AUTOBOT_ITEM_TRIGGERS) {
+                if (original != null) {
+                    int index = AUTOBOT_ITEM_TRIGGERS.indexOf(original);
+                    if (index >= 0) AUTOBOT_ITEM_TRIGGERS.set(index, updated);
+                    else AUTOBOT_ITEM_TRIGGERS.add(updated);
+                } else AUTOBOT_ITEM_TRIGGERS.add(updated);
+            }
+            saveAutoBotData();
+            client.setScreen(parent);
+            feedback("Карточка активации AutoBot сохранена.", "green");
+        }
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+            context.drawTextWithShadow(textRenderer, Text.literal("ID предмета / mod:item"), width / 2 - 160, 49, 0xFF9EADBF);
+            context.drawTextWithShadow(textRenderer, Text.literal("Свойства проверяются одновременно (AND)."), width / 2 - 160, height - 94, 0xFF9EADBF);
+        }
+    }
+
+    private static final class AutoBotPropertyPickerScreen extends Screen {
+        private final AutoBotItemTriggerEditorScreen parent;
+        private TextFieldWidget searchField;
+        private final Map<ButtonWidget, String> options = new LinkedHashMap<>();
+        AutoBotPropertyPickerScreen(AutoBotItemTriggerEditorScreen parent) {
+            super(Text.literal("Выбор свойства"));
+            this.parent = parent;
+        }
+        @Override protected void init() {
+            int center = width / 2;
+            searchField = new TextFieldWidget(textRenderer, center - 150, 48, 300, 22, Text.literal("Поиск свойства"));
+            searchField.setPlaceholder(Text.literal("Поиск: имя, описание, зачарование"));
+            searchField.setChangedListener(value -> refreshOptions());
+            addDrawableChild(searchField);
+            refreshOptions();
+            addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), b -> client.setScreen(parent))
+                    .dimensions(center - 50, height - 32, 100, 20).build());
+        }
+        private void refreshOptions() {
+            for (ButtonWidget button : options.keySet()) remove(button);
+            options.clear();
+            String query = searchField == null ? "" : searchField.getText().toLowerCase(Locale.ROOT);
+            String[][] choices = {{"name","Имя предмета"},{"description","Описание / Lore"},{"enchantment","Зачарование"}};
+            int y = 82;
+            for (String[] choice : choices) {
+                if (!choice[1].toLowerCase(Locale.ROOT).contains(query)) continue;
+                ButtonWidget button = ButtonWidget.builder(Text.literal(choice[1]), b -> {
+                    parent.setPendingProperty(choice[0]);
+                    client.setScreen(parent);
+                }).dimensions(width / 2 - 150, y, 300, 22).build();
+                options.put(button, choice[0]);
+                addDrawableChild(button);
+                y += 27;
+            }
+        }
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+        }
+    }
+
+    private static final class AutoBotSkillPickerScreen extends Screen {
+        private final AutoBotItemTriggerEditorScreen parent;
+        private final String current;
+        private TextFieldWidget searchField;
+        AutoBotSkillPickerScreen(AutoBotItemTriggerEditorScreen parent, String current) {
+            super(Text.literal("Выбор подписанного навыка"));
+            this.parent = parent;
+            this.current = current;
+        }
+        @Override protected void init() {
+            int center = width / 2;
+            searchField = new TextFieldWidget(textRenderer, center - 160, 48, 320, 22, Text.literal("Поиск навыка"));
+            searchField.setPlaceholder(Text.literal("Название навыка"));
+            searchField.setChangedListener(value -> refreshSkills());
+            addDrawableChild(searchField);
+            refreshSkills();
+            addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), b -> client.setScreen(parent))
+                    .dimensions(center - 50, height - 32, 100, 20).build());
+        }
+        private final List<ButtonWidget> skillButtons = new ArrayList<>();
+        private void refreshSkills() {
+            for (ButtonWidget button : skillButtons) remove(button);
+            skillButtons.clear();
+            String query = searchField == null ? "" : searchField.getText().toLowerCase(Locale.ROOT);
+            int y = 82;
+            for (AutoBotCatalogEntry entry : AUTOBOT_REMOTE_CATALOG.values().stream()
+                    .filter(e -> AUTOBOT_SUBSCRIPTIONS.contains(e.id()))
+                    .sorted(Comparator.comparing(AutoBotCatalogEntry::name)).toList()) {
+                if (!entry.name().toLowerCase(Locale.ROOT).contains(query)) continue;
+                ButtonWidget button = ButtonWidget.builder(Text.literal(entry.name()
+                        + (entry.id().equals(current) ? "  ✓" : "")), b -> {
+                    parent.setSkill(entry.id());
+                    client.setScreen(parent);
+                }).dimensions(width / 2 - 160, y, 320, 20).build();
+                skillButtons.add(button);
+                addDrawableChild(button);
+                y += 23;
+                if (y > height - 45) break;
+            }
+        }
+        @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+        }
+    }
+
     private static final class AdvertisementScreen extends Screen {
         private final Screen parent;
         private EditBoxWidget messageField;
@@ -9519,6 +9860,8 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private record AutoBotSkill(String id,String name,long createdAt,List<HubAction> actions) { }
     private record AutoBotCatalogEntry(String id,String name) { }
+    private record AutoBotItemCondition(String type, String value) { }
+    private record AutoBotItemTrigger(String itemId, String skillId, List<AutoBotItemCondition> conditions) { }
     private record HubAction(int durationTicks,float yaw,float pitch,int selectedSlot,String heldItemId,
                              boolean forward,boolean back,boolean left,boolean right,boolean jump,boolean sneak,
                              boolean sprint,boolean use,boolean attack,String menuTitle,int menuSlot,String menuItemId,
