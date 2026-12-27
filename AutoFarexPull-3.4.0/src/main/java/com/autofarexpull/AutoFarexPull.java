@@ -311,6 +311,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static List<HubAction> autobotPlaybackActions = List.of();
     private static int autobotPlaybackIndex, autobotPlaybackTicksLeft, autobotPlaybackPauseTicks;
     private static long autobotPlaybackWaitStartedAt;
+    private static long autobotNavigationWaitStartedAt;
+    private static Vec3d autobotNavigationStartPos, autobotNavigationLastPos;
+    private static RegistryKey<World> autobotNavigationStartDimension;
+    private static int autobotNavigationStableTicks;
+    private static boolean autobotNavigationObservedMove;
     private static long autobotLastBlockInteractionTick = Long.MIN_VALUE;
     private static int autobotBlockInteractionRetries;
     private static int hubReplayIndex, hubReplayTicksLeft;
@@ -1997,8 +2002,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || !clientSessionAuthenticated || clientConnection == null) return;
         sendClient(String.format(Locale.ROOT, "DOCTOR_HEALTH|%.1f|%.1f",
-                player.getHealth(), player.getMaxHealth()));
-    }
+                player.getHealth(), player.getMaxHealth()));    }
 
     private static void publishSquadTelemetry(MinecraftClient mc) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
@@ -3997,8 +4001,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     RelayVirtualConnection c = clients.get(msg.substring(2, split));
                     if (c != null) try { c.offer(new String(Base64.getDecoder().decode(msg.substring(split + 1)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 }
-                return;
-            }
+                return;            }
             if (msg.startsWith("LEAVE|")) { remove(msg.substring(6)); }
         }
         Set<String> busPeerRooms() { return Set.copyOf(busPeerKeys.keySet()); }
@@ -4538,6 +4541,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotPlaybackTicksLeft = 0;
         autobotPlaybackPauseTicks = 0;
         autobotPlaybackWaitStartedAt = 0L;
+        resetAutoBotNavigationWait();
         autobotPlaybackActive = true;
         restoreView = null;
         spySneakForced = false;
@@ -4545,6 +4549,15 @@ public final class AutoFarexPull implements ClientModInitializer {
         mc.options.sneakKey.setPressed(false);
         feedback("AutoBot: выполняю «" + skill.name() + "».", "aqua");
         return true;
+    }
+
+    private static void resetAutoBotNavigationWait() {
+        autobotNavigationWaitStartedAt = 0L;
+        autobotNavigationStartPos = null;
+        autobotNavigationLastPos = null;
+        autobotNavigationStartDimension = null;
+        autobotNavigationStableTicks = 0;
+        autobotNavigationObservedMove = false;
     }
 
     private static void tickAutoBotPlayback(MinecraftClient mc) {
@@ -4558,12 +4571,39 @@ public final class AutoFarexPull implements ClientModInitializer {
         HubAction a = autobotPlaybackActions.get(autobotPlaybackIndex);
         if (a.menuSlot == -4) {
             releaseHubReplayKeys(mc);
-            if (mc.currentScreen == null && mc.getNetworkHandler() != null) {
+            if (mc.currentScreen != null || mc.getNetworkHandler() == null) {
+                if (autobotNavigationWaitStartedAt == 0L) autobotNavigationWaitStartedAt = System.currentTimeMillis();
+                else if (System.currentTimeMillis() - autobotNavigationWaitStartedAt > 20000L)
+                    finishAutoBotPlayback(mc, false, "не удалось закрыть экран перед командой навигации");
+                return;
+            }
+            if (autobotNavigationWaitStartedAt == 0L) {
                 mc.getNetworkHandler().sendChatCommand(a.menuTitle);
-                autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; autobotPlaybackPauseTicks = 5;
-            } else if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
-                finishAutoBotPlayback(mc, false, "не удалось выполнить команду навигации: экран не закрылся");
+                autobotNavigationWaitStartedAt = System.currentTimeMillis();
+                autobotNavigationStartPos = mc.player.getEntityPos();
+                autobotNavigationLastPos = autobotNavigationStartPos;
+                autobotNavigationStartDimension = mc.world.getRegistryKey();
+                autobotNavigationStableTicks = 0;
+                autobotNavigationObservedMove = false;
+                return;
+            }
+            Vec3d currentPos = mc.player.getEntityPos();
+            if (!Objects.equals(autobotNavigationStartDimension, mc.world.getRegistryKey())
+                    || currentPos.squaredDistanceTo(autobotNavigationStartPos) > 1.0) autobotNavigationObservedMove = true;
+            if (autobotNavigationLastPos != null && currentPos.squaredDistanceTo(autobotNavigationLastPos) > 0.04)
+                autobotNavigationStableTicks = 0;
+            else autobotNavigationStableTicks++;
+            autobotNavigationLastPos = currentPos;
+            long elapsed = System.currentTimeMillis() - autobotNavigationWaitStartedAt;
+            if ((autobotNavigationObservedMove && autobotNavigationStableTicks >= 10)
+                    || (!autobotNavigationObservedMove && elapsed >= 2500L)) {
+                autobotPlaybackIndex++;
+                autobotPlaybackWaitStartedAt = 0L;
+                resetAutoBotNavigationWait();
+                autobotPlaybackPauseTicks = 2;
+            } else if (elapsed > 20000L) {
+                finishAutoBotPlayback(mc, false, "сервер не завершил навигационную команду за 20 секунд");
+            }
             return;
         }
         if (a.menuSlot == -5) {
@@ -4671,6 +4711,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotPlaybackActive = false;
         autobotPlaybackActions = List.of();
         autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackPauseTicks = 0; autobotPlaybackWaitStartedAt = 0L;
+        resetAutoBotNavigationWait();
         if (!success) {
             feedback("AutoBot остановлен: " + reason + ".", "red");
             if (hostAnchor != null && hostAnchorDimension != null && mc != null && mc.player != null && mc.world != null) {
@@ -5997,8 +6038,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                     postPullHealingTimeoutMillis = 25_000L;
                     postPullHealingMaxThrows = 8;
                     antiAfkReminderEnabled = false;
-                    antiAfkReminderIntervalMillis = 900_000L;
-                    rescueHistoryEnabled = true;
+                    antiAfkReminderIntervalMillis = 900_000L;                    rescueHistoryEnabled = true;
                     autoHostEnabled = true;
                     spyMode = false;
                     spySneakForced = false;
@@ -7997,8 +8037,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
 
-        if (prep.targetMode == null) {
-            if (prep.targetIndex >= prep.targets.size()) {
+        if (prep.targetMode == null) {            if (prep.targetIndex >= prep.targets.size()) {
                 if (!player.isCreative()) {
                     doctorPreparation = null;
                     feedback("Doctor: GM1 не удалось подтвердить. Farex не будет выдавать зелья и притворяться готовым к лечению.", "red");
