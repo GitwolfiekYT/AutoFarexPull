@@ -11,13 +11,14 @@ The branch now includes:
 - Authenticated Client trigger frames; Host accepts a run only from a peer subscribed to that skill.
 - Host-side sequential playback with a single-run lock, GUI/menu slot handling, and explicit BUSY responses.
 - A MODEL BUSY phase that pauses competing AFP tick automations during recording, playback, and return.
-- Return to the preserved Host anchor after playback: pathfinder for a nearby anchor, Home Recovery for farther/different-dimension returns.
+- Return to the preserved Host anchor after playback: pathfinder for a nearby anchor, Home Recovery for farther/different-dimension returns. Playback is rejected if the Host has no trusted anchor.
 
 Validation still required:
 - Compile with the project's Gradle wrapper.
 - Test Host recording and playback on a real server, including menu clicks and any chat commands used in a skill.
 - Test Client subscription, custom key assignment, trigger authorization, LAN, and Relay.
 - Test Home Recovery and pathfinder return behavior in the actual server environment.
+- Test explicit Host stop during recording/playback/return and verify all synthetic keys are released.
 - Confirm return timeout cleanup when the Minecraft world/connection remains unavailable.
 
 Do not mark AutoBot released until build and in-game acceptance tests pass. The recorder captures movement/input, look, hotbar selection, handled-screen clicks, and a restricted whitelist of navigation commands (home/homes/warp/spawn/island/is). Authentication and arbitrary chat commands are intentionally not recorded.
