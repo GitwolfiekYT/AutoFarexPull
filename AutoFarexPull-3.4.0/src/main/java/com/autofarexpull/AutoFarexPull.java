@@ -305,6 +305,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static final Map<String, Integer> AUTOBOT_BIND_CODES = new ConcurrentHashMap<>();
     private static volatile boolean autobotPlaybackActive, autobotReturning;
     private static volatile String autobotActiveSkillId;
+    private static long autobotReturnStartedAt;
     private static List<HubAction> autobotPlaybackActions = List.of();
     private static int autobotPlaybackIndex, autobotPlaybackTicksLeft, autobotPlaybackPauseTicks;
     private static long autobotPlaybackWaitStartedAt;
@@ -4513,7 +4514,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (!success) {
             feedback("AutoBot остановлен: " + reason + ".", "red");
             if (hostAnchor != null && hostAnchorDimension != null && mc != null && mc.player != null && mc.world != null) {
-                autobotReturning = true;
+                autobotReturning = true; autobotReturnStartedAt = System.currentTimeMillis();
                 if (mc.world.getRegistryKey().equals(hostAnchorDimension) && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) forcedAnchorReturnPending = true;
                 else startHomeRecovery(mc, hostAnchor, hostAnchorDimension);
             } else autobotActiveSkillId = null;
@@ -4524,7 +4525,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             feedback("AutoBot завершён, но проверенная точка Host отсутствует — автоматический возврат невозможен.", "red");
             return;
         }
-        autobotReturning = true;
+        autobotReturning = true; autobotReturnStartedAt = System.currentTimeMillis();
         if (mc.world.getRegistryKey().equals(hostAnchorDimension)
                 && mc.player.getEntityPos().distanceTo(hostAnchor) <= 5.0) {
             forcedAnchorReturnPending = true;
@@ -4536,11 +4537,19 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static void tickAutoBotReturn(MinecraftClient mc) {
-        if (mc == null || mc.player == null || mc.world == null) return;
+        if (mc == null || mc.player == null || mc.world == null) {
+            if (autobotReturnStartedAt > 0L && System.currentTimeMillis() - autobotReturnStartedAt > 120_000L) {
+                releaseHubReplayKeys(mc);
+                autobotReturning = false; autobotActiveSkillId = null; autobotReturnStartedAt = 0L;
+                forcedAnchorReturnPending = false;
+                feedback("AutoBot: возврат прерван по таймауту — мир или соединение недоступны. Клавиши освобождены.", "red");
+            }
+            return;
+        }
         if (mc.world.getRegistryKey().equals(hostAnchorDimension)
                 && mc.player.getEntityPos().distanceTo(hostAnchor) <= 0.9 && canStandAt(mc.world, mc.player.getBlockPos())) {
             releaseHubReplayKeys(mc);
-            autobotReturning = false; autobotActiveSkillId = null;
+            autobotReturning = false; autobotActiveSkillId = null; autobotReturnStartedAt = 0L;
             forcedAnchorReturnPending = false; returningToAnchor = false;
             feedback("AutoBot завершён. Farex вернулся на точку Host.", "green");
             return;
