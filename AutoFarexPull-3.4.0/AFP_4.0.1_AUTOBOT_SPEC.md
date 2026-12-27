@@ -19,7 +19,7 @@ Validation still required:
 - Test Client subscription, custom key assignment, trigger authorization, LAN, and Relay.
 - Test Home Recovery and pathfinder return behavior in the actual server environment.
 
-Do not mark AutoBot released until build and in-game acceptance tests pass. The current recorder captures movement/input, look, hotbar selection, and handled-screen clicks; chat command capture/replay is not yet confirmed.
+Do not mark AutoBot released until build and in-game acceptance tests pass. The recorder captures movement/input, look, hotbar selection, handled-screen clicks, and a restricted whitelist of navigation commands (home/homes/warp/spawn/island/is). Authentication and arbitrary chat commands are intentionally not recorded.
 
 ## Product behavior
 
