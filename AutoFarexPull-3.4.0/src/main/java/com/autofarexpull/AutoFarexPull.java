@@ -151,6 +151,8 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static volatile String connectedName;
     private static volatile LineConnection clientConnection;
     private static volatile boolean clientSessionAuthenticated;
+    private static final Map<String, ClientHostSession> CLIENT_HOST_SESSIONS = new ConcurrentHashMap<>();
+    private static volatile String activeClientSessionId;
     // Set by the Host from accepted rescue request until that rescue/healing sequence ends.
     // Prevents a low-health Client from queuing another ESCAPE while the first is in progress.
     private static volatile boolean remoteRescueHold;
@@ -1072,7 +1074,11 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static void connect(String host, int port, String password, boolean remember, boolean manualCycle) {
         String playerName = currentPlayerName();
         if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
-        disconnect();
+        String sessionId = "LAN|" + host.trim().toLowerCase(Locale.ROOT) + ":" + port;
+        disconnectClientSession(sessionId, false);
+        ClientHostSession session = new ClientHostSession(sessionId, playerName, "LAN", host + ":" + port, null, host, null);
+        CLIENT_HOST_SESSIONS.put(sessionId, session);
+        if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
             savedRole = "LAN_CLIENT"; savedClientMode = "LAN"; savedClientAddress = host;
             savedClientLogin = playerName; savedClientPassword = password;
@@ -1080,106 +1086,90 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
-                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
-                    TcpLineConnection connection = null;
-                    boolean endedNormally = false;
+            while (generation == reconnectGeneration && !session.cancelled) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration && !session.cancelled; attempt++) {
+                    TcpLineConnection transport = null;
                     boolean[] established = {false};
                     try {
                         Socket socket = new Socket();
                         socket.connect(new InetSocketAddress(host, port), 5000);
-                        connection = new TcpLineConnection(socket);
-                        authenticateAndRunClient(new EncryptedLineConnection(connection, password), playerName, password,
-                                "Подключено к LAN Host как " + playerName, host, null, host, null, established);
-                        endedNormally = true;
+                        transport = new TcpLineConnection(socket);
+                        LineConnection encrypted = new EncryptedLineConnection(transport, password);
+                        session.connection = encrypted;
+                        authenticateAndRunClient(encrypted, playerName, password,
+                                "Подключено к LAN Host как " + playerName, host, null, host, null, established, session);
                     } catch (Exception e) {
-                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        if (!established[0] || !manualCycle) {
-                            if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
-                        }
+                        if (!session.cancelled && (!established[0] || !manualCycle))
+                            feedback("[LAN " + host + "] Соединение прервано: " + e.getMessage()
+                                    + ((autoResumeClient || manualCycle) ? ". Повторное подключение..." : ". Автоповтор отключён."), "yellow");
                     } finally {
-                        if (connection != null) connection.close();
+                        if (transport != null) transport.close();
+                        session.connection = null;
+                        session.authenticated = false;
                     }
-                    if (established[0] && manualCycle) {
-                        if ("LAN_CLIENT".equals(savedRole)) feedback("[LAN] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
-                        return;
-                    }
-                    if (endedNormally && generation == reconnectGeneration && "LAN_CLIENT".equals(savedRole)) {
-                        if (established[0] && autoResumeClient) attempt = 0;
-                        feedback("[LAN] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 5 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
-                    }
-                    if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
-                    if (attempt < reconnectAttempts) {
-                        try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
-                    }
+                    if (session.cancelled || generation != reconnectGeneration) return;
+                    if (manualCycle || !autoResumeClient) break;
+                    try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                 }
-                if (generation != reconnectGeneration || !"LAN_CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
-                feedback("[LAN] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                if (manualCycle || !autoResumeClient || session.cancelled || generation != reconnectGeneration) return;
                 try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
-        }, "AFP-connect"); t.setDaemon(true); t.start();
+        }, "AFP-connect-" + host.replaceAll("[^A-Za-z0-9]", "_"));
+        t.setDaemon(true); t.start();
     }
 
-    private static void connectRelay(String room, String password) {
-        connectRelay(room, password, true);
-    }
-
-    private static void connectRelay(String room, String password, boolean remember) {
-        connectRelay(room, password, remember, false);
-    }
+    private static void connectRelay(String room, String password) { connectRelay(room, password, true); }
+    private static void connectRelay(String room, String password, boolean remember) { connectRelay(room, password, remember, false); }
 
     private static void connectRelay(String room, String password, boolean remember, boolean manualCycle) {
         String playerName = currentPlayerName();
         if (HOST_RUNNING.get()) { feedback("Сначала останови Host командой /afp stop.", "red"); return; }
         if (relayBaseUrl.isBlank()) { feedback("[Relay] Сначала настрой сервер: /afp relay set <https://server>", "red"); return; }
-        disconnect();
+        final String relay = relayBaseUrl;
+        String sessionId = "RELAY|" + relay.toLowerCase(Locale.ROOT) + "|" + room.toUpperCase(Locale.ROOT);
+        disconnectClientSession(sessionId, false);
+        ClientHostSession session = new ClientHostSession(sessionId, playerName, "RELAY", room, room, null, relay);
+        CLIENT_HOST_SESSIONS.put(sessionId, session);
+        if (activeClientSessionId == null) activeClientSessionId = sessionId;
         if (remember) {
             savedRole = "CLIENT"; savedClientRoom = room; savedClientLogin = playerName;
-            savedClientPassword = password; savedClientRelay = relayBaseUrl;
+            savedClientPassword = password; savedClientRelay = relay;
             savedClientMode = "RELAY"; savedClientAddress = null;
             savePersistentSettings();
         }
-        final String relay = relayBaseUrl;
         final long generation = reconnectGeneration;
         Thread t = new Thread(() -> {
-            while (generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
-                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration; attempt++) {
+            while (generation == reconnectGeneration && !session.cancelled) {
+                for (int attempt = 1; attempt <= reconnectAttempts && generation == reconnectGeneration && !session.cancelled; attempt++) {
                     RelayClientTransport transport = null;
-                    boolean endedNormally = false;
                     boolean[] established = {false};
                     try {
                         relayBaseUrl = relay;
                         transport = new RelayClientTransport();
                         transport.connect(relayWebSocketUri("client", room, playerName));
-                        authenticateAndRunClient(new EncryptedLineConnection(transport, password), playerName, password,
-                                "[Relay] Подключено к комнате " + room + " как " + playerName, room, room, null, relay, established);
-                        endedNormally = true;
+                        LineConnection encrypted = new EncryptedLineConnection(transport, password);
+                        session.connection = encrypted;
+                        authenticateAndRunClient(encrypted, playerName, password,
+                                "[Relay] Подключено к комнате " + room + " как " + playerName,
+                                room, room, null, relay, established, session);
                     } catch (Exception e) {
-                        if (established[0] && autoResumeClient && !manualCycle) attempt = 0;
-                        if (!established[0] || !manualCycle) {
-                            if ("CLIENT".equals(savedRole)) feedback("[Relay] Соединение прервано: " + e.getMessage() + ((autoResumeClient || manualCycle) ? ". Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : ". Автоповтор отключён."), "yellow");
-                        }
+                        if (!session.cancelled && (!established[0] || !manualCycle))
+                            feedback("[Relay " + room + "] Соединение прервано: " + e.getMessage()
+                                    + ((autoResumeClient || manualCycle) ? ". Повторное подключение..." : ". Автоповтор отключён."), "yellow");
                     } finally {
                         if (transport != null) transport.close();
+                        session.connection = null;
+                        session.authenticated = false;
                     }
-                    if (established[0] && manualCycle) {
-                        if ("CLIENT".equals(savedRole)) feedback("[Relay] Сессия была установлена и завершилась. Ручной цикл переподключения закончен.", "yellow");
-                        return;
-                    }
-                    if (endedNormally && generation == reconnectGeneration && "CLIENT".equals(savedRole)) {
-                        if (established[0] && autoResumeClient) attempt = 0;
-                        feedback("[Relay] Соединение прервано: удалённая сторона закрыла соединение." + (autoResumeClient ? " Повтор через 10 секунд. (" + (attempt == 0 ? 1 : attempt) + "/" + reconnectAttempts + ")" : " Автоповтор отключён."), "yellow");
-                    }
-                    if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || (!autoResumeClient && !manualCycle)) return;
-                    if (attempt < reconnectAttempts) {
-                        try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
-                    }
+                    if (session.cancelled || generation != reconnectGeneration) return;
+                    if (manualCycle || !autoResumeClient) break;
+                    try { Thread.sleep(10000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
                 }
-                if (generation != reconnectGeneration || !"CLIENT".equals(savedRole) || !autoResumeClient || manualCycle) return;
-                feedback("[Relay] Исчерпаны попытки (" + reconnectAttempts + "/" + reconnectAttempts + "). Следующий цикл через " + formatReconnectInterval() + ".", "yellow");
+                if (manualCycle || !autoResumeClient || session.cancelled || generation != reconnectGeneration) return;
                 try { Thread.sleep(reconnectIntervalMillis); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
             }
-        }, "AFP-relay-connect"); t.setDaemon(true); t.start();
+        }, "AFP-relay-connect-" + room);
+        t.setDaemon(true); t.start();
     }
 
     private static void performHandshake(LineConnection connection, String login, String password) throws Exception {
@@ -1195,33 +1185,44 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void authenticateAndRunClient(LineConnection connection, String login, String password, String successMessage,
                                                   String lastName, String lastRoom, String lastAddress, String lastRelayUrl,
-                                                  boolean[] established) throws Exception {
-        // Publish the transport before the handshake so /afp disconnect can cancel a client
-        // that is waiting for an offline Host to return.
-        clientConnection = connection; connectedName = login; clientSessionAuthenticated = false;
+                                                  boolean[] established, ClientHostSession session) throws Exception {
+        session.connection = connection;
+        session.authenticated = false;
+        if (Objects.equals(activeClientSessionId, session.id)) {
+            clientConnection = connection; connectedName = login; clientSessionAuthenticated = false;
+        }
         try {
             performHandshake(connection, login, password);
-            clientSessionAuthenticated = true;
+            session.authenticated = true;
             established[0] = true;
+            if (Objects.equals(activeClientSessionId, session.id)) {
+                clientConnection = connection; connectedName = login; clientSessionAuthenticated = true;
+            }
             lastConnectedHostName = lastName;
             lastConnectedRoom = lastRoom;
             lastConnectedAddress = lastAddress;
             lastConnectedRelayUrl = lastRelayUrl;
             savePersistentSettings();
             connection.setReadTimeout(0);
-            sendSavedStasis(connection);
             connection.writeLine("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
-            connection.writeLine("AUTOBOT_CATALOG_GET");
-            for (String subscribedSkillId : AUTOBOT_SUBSCRIPTIONS) connection.writeLine("AUTOBOT_SUBSCRIBE|" + subscribedSkillId);
+            if (Objects.equals(activeClientSessionId, session.id)) {
+                sendSavedStasis(connection);
+                requestActiveHostData(connection);
+            }
             feedback(successMessage, "green");
             playAfpSound("CONNECTION");
             String line;
             while ((line = connection.readLine()) != null && !EOF.equals(line)) {
+                boolean activeSession = Objects.equals(activeClientSessionId, session.id);
+                if (!activeSession && !line.startsWith("PING|") && !"REAUTH".equals(line)) continue;
                 if ("REAUTH".equals(line)) {
-                    clientSessionAuthenticated = false;
+                    if (Objects.equals(activeClientSessionId, session.id)) clientSessionAuthenticated = false;
                     performHandshake(connection, login, password);
-                    clientSessionAuthenticated = true;
-                    sendSavedStasis(connection);
+                    if (Objects.equals(activeClientSessionId, session.id)) {
+                        clientSessionAuthenticated = true;
+                        sendSavedStasis(connection);
+                        requestActiveHostData(connection);
+                    }
                     feedback("[Relay] Host вернулся — сессия восстановлена.", "green");
                     playAfpSound("CONNECTION");
                 } else if (line.startsWith("PING|")) {
@@ -1337,12 +1338,19 @@ public final class AutoFarexPull implements ClientModInitializer {
                 else if (line.equals("CLOSED")) { feedback("[Relay] Host закрыл комнату.", "yellow"); break; }
             }
         } finally {
+            session.authenticated = false;
             if (clientConnection == connection) {
                 clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
                 remoteRescueHold = false; tacticalHostState = "OFFLINE"; tacticalHostPing = -1L; tacticalLastStatusAt = 0L;
+                activateNextClientSession(session.id);
             }
             connection.close();
         }
+    }
+
+    private static void requestActiveHostData(LineConnection connection) {
+        connection.writeLine("AUTOBOT_CATALOG_GET");
+        for (String subscribedSkillId : AUTOBOT_SUBSCRIPTIONS) connection.writeLine("AUTOBOT_SUBSCRIBE|" + subscribedSkillId);
     }
 
     private static void sendSavedStasis(LineConnection connection) {
@@ -1350,7 +1358,11 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (pos != null) connection.writeLine("SET|" + pos.getX() + "|" + pos.getY() + "|" + pos.getZ());
     }
 
-    private static void sendClient(String message) { LineConnection connection = clientConnection; if (connection != null) connection.writeLine(message); }
+    private static void sendClient(String message) {
+        ClientHostSession active = CLIENT_HOST_SESSIONS.get(activeClientSessionId);
+        LineConnection connection = active != null && active.authenticated ? active.connection : clientConnection;
+        if (connection != null) connection.writeLine(message);
+    }
 
     private static void sendEscapeRequest(String reason) {
         MinecraftClient mc = MinecraftClient.getInstance();
@@ -1965,9 +1977,66 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
     private static void disconnect() {
         reconnectGeneration++;
-        LineConnection connection = clientConnection; clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
-        remoteRescueHold = false;
-        if (connection != null) connection.close();
+        for (ClientHostSession session : CLIENT_HOST_SESSIONS.values()) {
+            session.cancelled = true;
+            if (session.connection != null) session.connection.close();
+        }
+        CLIENT_HOST_SESSIONS.clear();
+        activeClientSessionId = null;
+        clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+        remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+    }
+
+    private static void disconnectClientSession(String id, boolean announce) {
+        ClientHostSession session = CLIENT_HOST_SESSIONS.remove(id);
+        if (session == null) return;
+        session.cancelled = true;
+        if (session.connection != null) session.connection.close();
+        if (Objects.equals(activeClientSessionId, id)) {
+            activeClientSessionId = null;
+            clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+            remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+            activateNextClientSession(null);
+        }
+        if (announce) feedback("Сессия Host отключена: " + session.displayName, "yellow");
+        refreshConnectedHostsScreen();
+    }
+
+    private static void activateNextClientSession(String excludedId) {
+        ClientHostSession next = CLIENT_HOST_SESSIONS.values().stream()
+                .filter(s -> s.authenticated && !s.cancelled && !Objects.equals(s.id, excludedId))
+                .sorted(Comparator.comparing(s -> s.displayName.toLowerCase(Locale.ROOT))).findFirst().orElse(null);
+        if (next != null) activateClientSession(next.id);
+        else {
+            activeClientSessionId = null; clientConnection = null; connectedName = null; clientSessionAuthenticated = false;
+        }
+        refreshConnectedHostsScreen();
+    }
+
+    private static void activateClientSession(String id) {
+        ClientHostSession session = CLIENT_HOST_SESSIONS.get(id);
+        if (session == null || !session.authenticated || session.cancelled || session.connection == null) {
+            feedback("Этот Host сейчас не подключён.", "yellow"); return;
+        }
+        activeClientSessionId = id;
+        clientConnection = session.connection;
+        connectedName = session.displayName;
+        clientSessionAuthenticated = true;
+        remoteRescueHold = false; AUTOBOT_REMOTE_CATALOG.clear(); SQUAD_VIEW.clear();
+        tacticalHostState = "OFFLINE"; tacticalHostPing = -1L; tacticalLastStatusAt = 0L;
+        sendSavedStasis(clientConnection);
+        clientConnection.writeLine("SHARE|" + (squadTelemetrySharingEnabled ? "1" : "0"));
+        requestActiveHostData(clientConnection);
+        feedback("Активный Host: " + session.displayName, "green");
+        refreshConnectedHostsScreen();
+    }
+
+    private static void refreshConnectedHostsScreen() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc != null) mc.execute(() -> {
+            if (mc.currentScreen instanceof ConnectedHostsScreen screen) screen.refreshRows();
+            if (mc.currentScreen instanceof DiscoverScreen screen) screen.refreshRows();
+        });
     }
     private static void stopHost() {
         if (autobotRecording) cancelAutoBotRecording("Host остановлен");
@@ -1997,7 +2066,6 @@ public final class AutoFarexPull implements ClientModInitializer {
     }
 
     private static long tacticalHudOfflineTimeoutMillis() { return Math.max(6500L, tacticalHostRefreshMillis * 3L + 1000L); }
-
     private static void publishDoctorHealth(MinecraftClient mc) {
         ClientPlayerEntity player = mc == null ? null : mc.player;
         if (player == null || !clientSessionAuthenticated || clientConnection == null) return;
@@ -3237,6 +3305,16 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
     }
 
+    private static final class ClientHostSession {
+        final String id, displayName, mode, endpoint, room, address, relayUrl;
+        volatile LineConnection connection;
+        volatile boolean authenticated, cancelled;
+        ClientHostSession(String id, String displayName, String mode, String endpoint, String room, String address, String relayUrl) {
+            this.id=id; this.displayName=displayName; this.mode=mode; this.endpoint=endpoint;
+            this.room=room; this.address=address; this.relayUrl=relayUrl;
+        }
+    }
+
     private record DiscoverEntry(String name, String room, String address, boolean relay, boolean online, String distance) { }
     private record DiscoverRow(String heading, DiscoverEntry entry) { }
 
@@ -3277,6 +3355,9 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }).dimensions(center - 190, 84 + i * 27, 380, 24).build();
                 rowButtons.add(addDrawableChild(button));
             }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Подключённые хосты"), b ->
+                    client.setScreen(new ConnectedHostsScreen(this)))
+                    .dimensions(center - 75, height - 76, 150, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> {
                 scrollOffset = 0; DISCOVER_ENTRIES.clear(); relayProximity.clear();
                 lastRelayPositionPublish = 0L; refreshRows();
@@ -3415,6 +3496,65 @@ public final class AutoFarexPull implements ClientModInitializer {
             activeDiscoverScreen = null;
             client.setScreen(parent);
         }
+    }
+
+    private static final class ConnectedHostsScreen extends Screen {
+        private final Screen parent;
+        private final List<ButtonWidget> activateButtons = new ArrayList<>();
+        private final List<ButtonWidget> disconnectButtons = new ArrayList<>();
+        private List<ClientHostSession> rows = new ArrayList<>();
+        private int scrollOffset;
+        ConnectedHostsScreen(Screen parent) { super(Text.literal("Подключённые хосты")); this.parent = parent; }
+        @Override protected void init() {
+            int center = width / 2;
+            activateButtons.clear(); disconnectButtons.clear();
+            int visible = Math.max(3, Math.min(10, (height - 120) / 30));
+            for (int i=0;i<visible;i++) {
+                final int row=i;
+                activateButtons.add(addDrawableChild(ButtonWidget.builder(Text.empty(), b -> {
+                    int index=scrollOffset+row;
+                    if(index<rows.size()) activateClientSession(rows.get(index).id);
+                }).dimensions(center-190, 62+i*30, 285, 24).build()));
+                disconnectButtons.add(addDrawableChild(ButtonWidget.builder(Text.literal("Отключиться"), b -> {
+                    int index=scrollOffset+row;
+                    if(index<rows.size()) disconnectClientSession(rows.get(index).id, true);
+                }).dimensions(center+100, 62+i*30, 90, 24).build()));
+            }
+            addDrawableChild(ButtonWidget.builder(Text.literal("Обновить"), b -> refreshRows())
+                    .dimensions(center-190,height-42,90,20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), b -> client.setScreen(parent))
+                    .dimensions(center+100,height-42,90,20).build());
+            refreshRows();
+        }
+        void refreshRows() {
+            rows = CLIENT_HOST_SESSIONS.values().stream()
+                    .sorted(Comparator.comparing(s -> s.displayName.toLowerCase(Locale.ROOT))).toList();
+            scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, rows.size()-activateButtons.size())));
+            for(int i=0;i<activateButtons.size();i++) {
+                int index=scrollOffset+i;
+                ButtonWidget activate=activateButtons.get(i), drop=disconnectButtons.get(i);
+                if(index>=rows.size()) { activate.visible=false; activate.active=false; drop.visible=false; drop.active=false; continue; }
+                ClientHostSession s=rows.get(index);
+                boolean active=Objects.equals(activeClientSessionId,s.id);
+                activate.visible=true; activate.active=s.authenticated&&!active;
+                activate.setMessage(Text.literal((active?"● АКТИВЕН  ":"")+(s.authenticated?"● ":"○ ")+s.displayName
+                        +"  ["+s.mode+"]  "+s.endpoint));
+                drop.visible=true; drop.active=true;
+            }
+        }
+        @Override public boolean mouseScrolled(double mouseX,double mouseY,double horizontalAmount,double verticalAmount) {
+            if(verticalAmount!=0&&!rows.isEmpty()) {
+                scrollOffset=Math.max(0,Math.min(Math.max(0,rows.size()-activateButtons.size()),scrollOffset+(verticalAmount<0?1:-1)));
+                refreshRows(); return true;
+            }
+            return super.mouseScrolled(mouseX,mouseY,horizontalAmount,verticalAmount);
+        }
+        @Override public void render(DrawContext context,int mouseX,int mouseY,float delta) {
+            super.render(context,mouseX,mouseY,delta);
+            context.drawCenteredTextWithShadow(textRenderer,title,width/2,24,0xFFFFFFFF);
+            if(rows.isEmpty()) context.drawCenteredTextWithShadow(textRenderer,Text.literal("Нет подключённых Host-сессий"),width/2,height/2,0xFFAAAAAA);
+        }
+        @Override public void close() { client.setScreen(parent); }
     }
 
     private static void loadRelayConfig() {
@@ -3997,8 +4137,7 @@ public final class AutoFarexPull implements ClientModInitializer {
                 }, "AFP-relay-peer-" + id); t.setDaemon(true); t.start(); return;
             }
             if (msg.startsWith("C|")) {
-                int split = msg.indexOf('|', 2); if (split > 0) {
-                    RelayVirtualConnection c = clients.get(msg.substring(2, split));
+                int split = msg.indexOf('|', 2); if (split > 0) {                    RelayVirtualConnection c = clients.get(msg.substring(2, split));
                     if (c != null) try { c.offer(new String(Base64.getDecoder().decode(msg.substring(split + 1)), StandardCharsets.UTF_8)); } catch (Exception ignored) { }
                 }
                 return;            }
@@ -5997,7 +6136,6 @@ public final class AutoFarexPull implements ClientModInitializer {
                     .dimensions(center + 5, height - 28, 140, 20).build());
             applyContentScroll();
         }
-
         private void resetSettingsTab(String selectedTab) {
             switch (selectedTab) {
                 case "general" -> {
@@ -7997,8 +8135,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             candidates.add("gamemode 1");
             candidates.add("gm creative");
             candidates.add("gm 1");
-        } else {
-            if (survivalCommandHint != null && Objects.equals(survivalCommandHintServerHash, serverHash))
+        } else {            if (survivalCommandHint != null && Objects.equals(survivalCommandHintServerHash, serverHash))
                 candidates.add(survivalCommandHint);
             if (creativeCommandHint != null && Set.of("gamemode", "gm").contains(creativeCommandHint)
                     && Objects.equals(creativeCommandHintServerHash, serverHash)) {
