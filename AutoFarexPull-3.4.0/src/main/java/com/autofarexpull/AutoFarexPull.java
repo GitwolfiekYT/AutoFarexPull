@@ -724,17 +724,9 @@ public final class AutoFarexPull implements ClientModInitializer {
         localLogin = currentPlayerName(); localPassword = password;
         savedRole = "HOST"; savedHostLogin = localLogin; savedHostPassword = password;
         MinecraftClient startClient = MinecraftClient.getInstance();
-        ServerInfo currentServer = startClient == null ? null : startClient.getCurrentServerEntry();
-        String currentAddress = currentServer == null || currentServer.address == null
-                ? null : currentServer.address.trim();
-        boolean reconnectingAwayFromSavedHost = savedHostServer != null && savedHostDimension != null
-                && currentAddress != null && savedHostServer.equalsIgnoreCase(currentAddress)
-                && startClient != null && startClient.player != null && startClient.world != null
-                && (!savedHostDimension.equals(startClient.world.getRegistryKey().getValue().toString())
-                    || Math.abs(startClient.player.getX() - savedHostX) > 2.0
-                    || Math.abs(startClient.player.getY() - savedHostY) > 2.0
-                    || Math.abs(startClient.player.getZ() - savedHostZ) > 2.0);
-        final boolean captureCurrentProfile = captureProfile && !reconnectingAwayFromSavedHost;
+        // An explicit/manual Host start captures the player's current location.
+        // Automatic session restoration calls startHost(..., false) and keeps the saved anchor.
+        final boolean captureCurrentProfile = captureProfile;
         if (captureCurrentProfile) saveHostWorldProfile(startClient);
         savePersistentSettings();
         if (!captureCurrentProfile && savedHostDimension != null) {
@@ -763,8 +755,23 @@ public final class AutoFarexPull implements ClientModInitializer {
                 mc.execute(() -> {
                     if (mc.player != null && mc.world != null) {
                         if (captureCurrentProfile || hostAnchor == null || hostAnchorDimension == null) {
-                            hostAnchor = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
+                            hostAnchor = mc.player.getEntityPos();
                             hostAnchorDimension = mc.world.getRegistryKey();
+                            lastObservedPosition = hostAnchor;
+                            lastObservedDimension = hostAnchorDimension;
+                            lastObservedAlive = mc.player.isAlive();
+                            returningToAnchor = false;
+                            forcedAnchorReturnPending = false;
+                            watchdogNavigation = null;
+                            watchdogNavigationTarget = null;
+                            watchdogBlockedDoors.clear();
+                            watchdogReplans = 0;
+                            watchdogNextPlanAt = 0L;
+                            watchdogWaterLastPosition = null;
+                            watchdogWaterStuckTicks = 0;
+                            locationWatchdogFailures = 0;
+                            locationWatchdogNextRecoveryAt = 0L;
+                            lastLocationWatchdogFailureAt = 0L;
                         }
                         feedback("Точка возврата Farex сохранена: " + hostAnchor.toString(), "light_purple");
                         startDoctorPreparation(mc);
@@ -4933,12 +4940,15 @@ public final class AutoFarexPull implements ClientModInitializer {
             else autobotNavigationStableTicks++;
             autobotNavigationLastPos = currentPos;
             long elapsed = System.currentTimeMillis() - autobotNavigationWaitStartedAt;
-            if ((autobotNavigationObservedMove && autobotNavigationStableTicks >= 10)
-                    || (!autobotNavigationObservedMove && elapsed >= 2500L)) {
+            // A teleport is complete once the new position has remained stable for
+            // three client ticks. Do not add a second artificial pause before the
+            // next recorded action; the next tick can immediately replay it.
+            if ((autobotNavigationObservedMove && autobotNavigationStableTicks >= 3)
+                    || (!autobotNavigationObservedMove && elapsed >= 650L)) {
                 autobotPlaybackIndex++;
                 autobotPlaybackWaitStartedAt = 0L;
                 resetAutoBotNavigationWait();
-                autobotPlaybackPauseTicks = 2;
+                autobotPlaybackPauseTicks = 0;
             } else if (elapsed > 20000L) {
                 finishAutoBotPlayback(mc, false, "сервер не завершил навигационную команду за 20 секунд");
             }
