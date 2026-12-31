@@ -30,6 +30,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import net.minecraft.client.gui.Click;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.gui.screen.multiplayer.ConnectScreen;
@@ -2278,7 +2279,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             } else if (!autobotChordCaptured.isEmpty()) {
                 Set<Integer> completedChord = Set.copyOf(autobotChordCaptured);
                 autobotChordCaptured.clear();
-                if (mc.currentScreen == null) {
+                if (mc.currentScreen == null || mc.currentScreen instanceof ChatScreen) {
                     for (String id : AUTOBOT_SUBSCRIPTIONS) {
                         Set<Integer> binding = AUTOBOT_BIND_KEY_SEQUENCES.get(id);
                         if (binding != null && binding.equals(completedChord)) {
@@ -5030,7 +5031,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.interactionManager.clickSlot(menu.getScreenHandler().syncId, target.id, Math.max(0, Math.min(1, a.menuButton)), SlotActionType.PICKUP, mc.player);
             autobotPlaybackIndex++; autobotPlaybackWaitStartedAt = 0L; return;
         }
-        if (mc.currentScreen != null) {
+        if (mc.currentScreen != null && !(mc.currentScreen instanceof ChatScreen)) {
             releaseHubReplayKeys(mc);
             if (autobotPlaybackWaitStartedAt == 0L) autobotPlaybackWaitStartedAt = System.currentTimeMillis();
             else if (System.currentTimeMillis() - autobotPlaybackWaitStartedAt > 20000L)
@@ -7858,7 +7859,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             return;
         }
         if (player.hasVehicle()) { if (returningToAnchor) abortReturn(mc); return; }
-        if (mc.currentScreen != null) {
+        if (mc.currentScreen != null && !(mc.currentScreen instanceof ChatScreen)) {
             if (returningToAnchor) releaseReturnKeys(mc);
             watchdogWaterLastPosition = null;
             watchdogWaterStuckTicks = 0;
