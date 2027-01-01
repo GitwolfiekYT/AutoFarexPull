@@ -5099,7 +5099,6 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.player.getInventory().setSelectedSlot(selected);
             mc.player.setYaw(a.yaw); mc.player.setPitch(a.pitch);
             setHubReplayKeys(mc, a);
-            replayAutoBotChatActions(mc, a);
             autobotPlaybackTicksLeft = Math.max(1, a.durationTicks);
         }
         if (mc.currentScreen instanceof ChatScreen) replayAutoBotChatActions(mc, a);
@@ -5109,6 +5108,10 @@ public final class AutoFarexPull implements ClientModInitializer {
 
     private static void finishAutoBotPlayback(MinecraftClient mc, boolean success, String reason) {
         releaseHubReplayKeys(mc);
+        if (mc != null && mc.interactionManager != null && autobotChatBreakingBlock != null)
+            mc.interactionManager.cancelBlockBreaking();
+        autobotChatBreakingBlock = null;
+        if (mc != null && mc.player != null && mc.player.isUsingItem()) mc.player.stopUsingItem();
         autobotPlaybackActive = false;
         autobotPlaybackActions = List.of();
         autobotPlaybackIndex = 0; autobotPlaybackTicksLeft = 0; autobotPlaybackPauseTicks = 0; autobotPlaybackWaitStartedAt = 0L;
