@@ -4917,7 +4917,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         HubAction a = autobotPlaybackActions.get(autobotPlaybackIndex);
         if (a.menuSlot == -4) {
             releaseHubReplayKeys(mc);
-            if (mc.currentScreen != null || mc.getNetworkHandler() == null) {
+            if ((mc.currentScreen != null && !(mc.currentScreen instanceof ChatScreen)) || mc.getNetworkHandler() == null) {
                 if (autobotNavigationWaitStartedAt == 0L) autobotNavigationWaitStartedAt = System.currentTimeMillis();
                 else if (System.currentTimeMillis() - autobotNavigationWaitStartedAt > 20000L)
                     finishAutoBotPlayback(mc, false, "не удалось закрыть экран перед командой навигации");
@@ -5470,7 +5470,7 @@ public final class AutoFarexPull implements ClientModInitializer {
             hubReplayIndex++;
             return;
         }
-        if (mc.currentScreen != null) { releaseHubReplayKeys(mc); return; }
+        if (mc.currentScreen != null && !(mc.currentScreen instanceof ChatScreen)) { releaseHubReplayKeys(mc); return; }
         if (hubReplayTicksLeft <= 0) {
             int selected = Math.max(0, Math.min(8, a.selectedSlot));
             if (a.heldItemId != null && !a.heldItemId.isEmpty()) {
