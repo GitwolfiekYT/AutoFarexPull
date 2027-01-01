@@ -327,6 +327,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static boolean autobotNavigationObservedMove;
     private static long autobotLastBlockInteractionTick = Long.MIN_VALUE;
     private static int autobotBlockInteractionRetries;
+    private static BlockPos autobotChatBreakingBlock;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -4906,6 +4907,55 @@ public final class AutoFarexPull implements ClientModInitializer {
         autobotNavigationObservedMove = false;
     }
 
+    /**
+     * ChatScreen suppresses Minecraft's normal attack/use input dispatch. AutoBot still
+     * writes the recorded key states (movement and camera), but attack/use must be
+     * forwarded through the interaction manager while chat remains open.
+     */
+    private static void replayAutoBotChatActions(MinecraftClient mc, HubAction action) {
+        if (mc == null || mc.player == null || mc.interactionManager == null) return;
+        if (!(mc.currentScreen instanceof ChatScreen)) {
+            autobotChatBreakingBlock = null;
+            return;
+        }
+
+        if (action.use) {
+            mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+        } else if (mc.player.isUsingItem()) {
+            mc.player.stopUsingItem();
+        }
+
+        if (!action.attack) {
+            if (autobotChatBreakingBlock != null) {
+                mc.interactionManager.cancelBlockBreaking();
+                autobotChatBreakingBlock = null;
+            }
+            return;
+        }
+
+        HitResult target = mc.crosshairTarget;
+        if (target instanceof net.minecraft.util.hit.EntityHitResult entityHit) {
+            if (autobotChatBreakingBlock != null) {
+                mc.interactionManager.cancelBlockBreaking();
+                autobotChatBreakingBlock = null;
+            }
+            mc.interactionManager.attackEntity(mc.player, entityHit.getEntity());
+            mc.player.swingHand(Hand.MAIN_HAND);
+        } else if (target instanceof BlockHitResult blockHit) {
+            BlockPos pos = blockHit.getBlockPos();
+            if (autobotChatBreakingBlock == null || !autobotChatBreakingBlock.equals(pos)) {
+                if (autobotChatBreakingBlock != null) mc.interactionManager.cancelBlockBreaking();
+                autobotChatBreakingBlock = pos.toImmutable();
+                mc.interactionManager.attackBlock(pos, blockHit.getSide());
+            } else {
+                mc.interactionManager.updateBlockBreakingProgress(pos, blockHit.getSide());
+            }
+        } else if (autobotChatBreakingBlock != null) {
+            mc.interactionManager.cancelBlockBreaking();
+            autobotChatBreakingBlock = null;
+        }
+    }
+
     private static void tickAutoBotPlayback(MinecraftClient mc) {
         if (mc == null || mc.player == null || mc.world == null || mc.interactionManager == null) {
             finishAutoBotPlayback(mc, false, "мир или соединение недоступны"); return;
@@ -5049,8 +5099,10 @@ public final class AutoFarexPull implements ClientModInitializer {
             mc.player.getInventory().setSelectedSlot(selected);
             mc.player.setYaw(a.yaw); mc.player.setPitch(a.pitch);
             setHubReplayKeys(mc, a);
+            replayAutoBotChatActions(mc, a);
             autobotPlaybackTicksLeft = Math.max(1, a.durationTicks);
         }
+        if (mc.currentScreen instanceof ChatScreen) replayAutoBotChatActions(mc, a);
         autobotPlaybackTicksLeft--;
         if (autobotPlaybackTicksLeft <= 0) autobotPlaybackIndex++;
     }
