@@ -328,6 +328,7 @@ public final class AutoFarexPull implements ClientModInitializer {
     private static long autobotLastBlockInteractionTick = Long.MIN_VALUE;
     private static int autobotBlockInteractionRetries;
     private static BlockPos autobotChatBreakingBlock;
+    private static boolean autobotChatUseTriggered;
     private static int hubReplayIndex, hubReplayTicksLeft;
     private static String hubLastScreenTitle;
     private static long hubReplayWaitStartedAt;
@@ -4920,9 +4921,13 @@ public final class AutoFarexPull implements ClientModInitializer {
         }
 
         if (action.use) {
-            mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
-        } else if (mc.player.isUsingItem()) {
-            mc.player.stopUsingItem();
+            if (!autobotChatUseTriggered) {
+                autobotChatUseTriggered = true;
+                mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+            }
+        } else {
+            autobotChatUseTriggered = false;
+            if (mc.player.isUsingItem()) mc.player.stopUsingItem();
         }
 
         if (!action.attack) {
@@ -5111,6 +5116,7 @@ public final class AutoFarexPull implements ClientModInitializer {
         if (mc != null && mc.interactionManager != null && autobotChatBreakingBlock != null)
             mc.interactionManager.cancelBlockBreaking();
         autobotChatBreakingBlock = null;
+        autobotChatUseTriggered = false;
         if (mc != null && mc.player != null && mc.player.isUsingItem()) mc.player.stopUsingItem();
         autobotPlaybackActive = false;
         autobotPlaybackActions = List.of();
